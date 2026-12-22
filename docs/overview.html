@@ -1,0 +1,24 @@
+<!doctype html><meta charset=utf-8><style>
+*{box-sizing:border-box;margin:0}body{width:1200px;padding:44px 48px 40px;background:#fbfaf8;color:#1f1e1c;font:17px/1.45 Inter,system-ui,sans-serif}
+h1{font-size:30px;letter-spacing:-.01em;margin-bottom:26px}
+.g{display:grid;grid-template-columns:300px 1fr 300px;column-gap:0;position:relative}
+.h{padding:14px 18px;border-radius:10px 10px 0 0;font-weight:650;font-size:19px}.h small{display:block;font-weight:400;font-size:15px;opacity:.8}
+.a{background:#dfe9f7}.r{background:#e3f0e4}.m{background:#efece5;margin:0 28px;text-align:center}
+.lane{border-radius:0 0 10px 10px;padding:0 18px}.row{display:contents}
+.c{padding:15px 18px;min-height:92px;display:flex;flex-direction:column;justify-content:center}
+.ca{background:#eef4fb}.cr{background:#f0f7f0}.cm{position:relative;padding:15px 0;display:flex;align-items:center;justify-content:center;text-align:center;font-size:16px}
+.cm span{background:#fbfaf8;border:1.5px solid #1f1e1c;border-radius:9px;padding:8px 14px;position:relative;z-index:1;max-width:390px}
+.cm:before{content:"";position:absolute;left:6px;right:6px;top:50%;border-top:2px solid #1f1e1c}
+.cm.R:after,.cm.L:after{content:"";position:absolute;top:50%;width:11px;height:11px;border:solid #1f1e1c;border-width:2px 2px 0 0;margin-top:-4.5px}
+.cm.R:after{right:6px;transform:rotate(45deg)}.cm.L:after{left:6px;transform:rotate(-135deg)}
+.cm.N:before{display:none}.cm.N span{border:0;background:none}
+b.q{font-weight:600}.d{color:#5d5a54;font-size:15px;margin-top:2px}.last{border-radius:0 0 10px 10px}
+.f{margin-top:26px;display:grid;grid-template-columns:repeat(3,1fr);gap:28px;font-size:16px}.f b{display:block}.f div{border-top:2px solid #1f1e1c;padding-top:10px}
+</style><h1>“Send this to Renyi”, and what happens when Renyi has a question</h1>
+<div class=g>
+<div class="h a">Alex<small>uses Claude Code</small></div><div class="h m">Your server<small>one mailbox per person</small></div><div class="h r">Renyi<small>uses any other MCP tool</small></div>
+<div class="c ca"><b class=q>“Send this to Renyi.”</b></div><div class="cm R"><span>Goal, context, evidence, decisions, open questions, files</span></div><div class="c cr">Renyi sees a notification<div class=d>“Alex handed you work”, and Renyi’s AI has all of it</div></div>
+<div class="c ca">Alex sees a notification<div class=d>“Renyi asked you a question”</div></div><div class="cm L"><span>“Why 7 attempts and not 5?”</span></div><div class="c cr"><b class=q>“Ask Alex why.”</b><div class=d>and carries on working</div></div>
+<div class="c ca last">Alex reopens the session it came from<div class=d>one command, then “tell Renyi”</div></div><div class="cm R"><span>“The vendor said by phone that the limit resets after 90 seconds.”</span></div><div class="c cr last">Renyi sees a notification<div class=d>“Alex answered you”</div></div>
+</div>
+<div class=f><div><b>Nobody changes tools</b>Baton adds itself to the AI tools you already have.</div><div><b>Your own private mail server</b>No outside mail in or out. The real sender is always checked.</div><div><b>You hear about it</b>On screen while an AI tool is open, and from your AI in the chat.</div></div>
