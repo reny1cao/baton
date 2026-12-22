@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -13,6 +15,7 @@ const { findSecret, isSecretFile } = await import('../../src/guard.ts')
 const { verifiedSender, toMsg } = await import('../../src/mailbox.ts')
 const { newId, parseEnvelope, projectSlug, renderEnvelope } = await import('../../src/protocol.ts')
 const { newFor, popupText, summary } = await import('../../src/notice.ts')
+const { Hub } = await import('../../src/hub.ts')
 const { findPerson } = await import('../../src/team.ts')
 const { quoted } = await import('../../src/view.ts')
 type Msg = import('../../src/protocol.ts').Msg
@@ -218,4 +221,31 @@ test('a different skill with the same name is left alone', async () => {
   } finally {
     process.env.HOME = before
   }
+})
+
+test('behind a proxy the mail server gets an address it accepts, also for someone on the proxy\'s own machine', async () => {
+  const got: unknown[] = []
+  const mail = createServer((req, res) => {
+    got.push(req.headers['x-forwarded-for'])
+    res.end('{"username":"nobody@t.i"}')
+  }).listen(0, '127.0.0.1')
+  await new Promise((r) => mail.once('listening', r))
+  const dir = mkdtempSync(join(tmpdir(), 'baton-hub-'))
+  writeFileSync(join(dir, 'x.tgz'), '')
+  const hub = await new Hub({
+    stalwartUrl: `http://127.0.0.1:${(mail.address() as AddressInfo).port}`, adminUser: 'admin', adminPassword: 'x', domain: 't.i',
+    publicUrl: 'https://t.example', team: 'T', trustProxy: true, statePath: join(dir, 'hub.json'), tarballPath: join(dir, 'x.tgz'),
+  }).listen(0, '127.0.0.2')
+  const { port } = hub.address() as AddressInfo
+  const ask = (path: string, from: string) => fetch(`http://127.0.0.2:${port}${path}`, { headers: { authorization: `Basic ${btoa(`${from}@t.i:x`)}`, 'x-forwarded-for': from } })
+  for (const path of ['/api/team', '/jmap/session']) {
+    got.length = 0
+    for (const from of ['203.0.113.7', '6.6.6.6, 100.100.1.1', '::ffff:10.0.0.4']) await ask(path, from)
+    assert.deepEqual(got, ['203.0.113.7', '100.100.1.1', '10.0.0.4'], path)
+    got.length = 0
+    for (const from of ['127.0.0.1', '::1', '::ffff:127.0.0.1', 'nonsense']) await ask(path, from)
+    // The address the hub itself saw. In Docker that is the network's gateway.
+    assert.ok(got.length === 4 && new Set(got).size === 1, `${path}: ${got}`)
+  }
+  hub.closeAllConnections(); hub.close(); mail.closeAllConnections(); mail.close()
 })

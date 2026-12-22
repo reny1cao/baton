@@ -119,8 +119,9 @@ export class Hub {
   #clientIp(req: IncomingMessage): string {
     const peer = (req.socket.remoteAddress ?? '').replace(/^::ffff:/, '')
     if (!this.#o.trustProxy) return peer
-    const last = String(req.headers['x-forwarded-for'] ?? '').split(',').at(-1)?.trim() ?? ''
-    return isIP(last) ? last : peer
+    const last = (String(req.headers['x-forwarded-for'] ?? '').split(',').at(-1)?.trim() ?? '').replace(/^::ffff:/i, '')
+    // Someone on the proxy's own machine shows up as 127.0.0.1, and the mail server refuses that here.
+    return isIP(last) && !/^127\.|^::1$/.test(last) ? last : peer
   }
 
   /** Who is asking, checked with the mail server: the hub keeps no passwords. */

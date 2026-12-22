@@ -53,6 +53,14 @@ That address works only on this computer, which is good for a try. For a team, c
 | A server with a domain, ports 80 and 443 open | `--domain team.example.com` (gets its own certificate) |
 | Behind your own proxy, Tailscale Serve or a tunnel | `--url https://baton.your-network.example` and point it at port 7460 on this machine |
 
+No domain? Use the server's own address with dashes: for 203.0.113.5, add `--domain 203-0-113-5.sslip.io --mail-domain team.internal`. [sslip.io](https://sslip.io) is a free service that points such names at that address.
+
+On a new Ubuntu 26.04 server, this installs everything needed first. Older Ubuntu versions come with a Node that is too old.
+
+```bash
+apt update && apt install -y git docker.io docker-compose-v2 nodejs npm
+```
+
 No mail DNS records and no port 25: mail stays inside your server.
 
 **2. Join.** Paste the line it prints. It finds the AI tools on your computer, sets each one up, and leaves your other settings alone.
@@ -120,7 +128,7 @@ What it does **not** protect against:
 
 | Tested for real | Not tested yet |
 |---|---|
-| Deploy with the official images on Linux, and the `--domain` setup with a locally signed certificate | A public domain with a public certificate |
+| Deploy on Linux, also from a clean Ubuntu 26.04. `--domain` and `--url` over https with a locally signed certificate | A public domain with a public certificate, sslip.io, Tailscale and other tunnels |
 | All four examples at the top, with real Claude Code sessions | Codex with a real account |
 | Being told about new mail: a real Linux desktop notification, and a real Claude Code chat | Notifications on macOS and Windows |
 | Settings accepted by the Claude Code, Codex, Gemini and OpenCode command-line tools | Cursor, Antigravity, VS Code, Windsurf and Claude Desktop: settings are written, but the apps were not opened |
