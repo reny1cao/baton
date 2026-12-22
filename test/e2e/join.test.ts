@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { platform, tmpdir } from 'node:os'
@@ -125,6 +125,12 @@ test('Claude Code has the same program, and its hook mentions the new mail', asy
 })
 
 test('Claude Code itself can start it', { skip: !process.env.BATON_TEST_CLAUDE && 'set BATON_TEST_CLAUDE where Claude Code is installed' }, async () => {
+  // It starts nothing in a folder the person has not trusted yet, so answer that question for them.
+  const path = join(home, '.claude.json')
+  const work = join(home, 'work')
+  const trusted = [work, realpathSync.native(work)].flatMap((d) => [d, d.replaceAll('\\', '/')]).map((d) => [d, { hasTrustDialogAccepted: true }])
+  const now = settings('.claude.json')
+  writeFileSync(path, JSON.stringify({ ...now, projects: { ...now.projects, ...Object.fromEntries(trusted) } }))
   const [cmd, args, { shell }] = shellCommand('claude', ['mcp', 'list'])
   const r = shell ? await run('cmd.exe', ['/d', '/s', '/c', `"${cmd}"`], {}, true) : await run(cmd, args)
   assert.match(r.out, /baton:.*Connected/, r.out)

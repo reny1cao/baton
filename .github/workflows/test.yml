@@ -33,22 +33,27 @@ jobs:
         run: node --test --test-timeout=240000 test/e2e/join.test.ts
         env:
           BATON_TEST_CLAUDE: ${{ runner.os == 'Windows' && '1' || '' }}
-      # Only eyes can tell whether a notification looks right.
+      # Only eyes can tell whether a notification looks right. Do not disturb is on
+      # there, so it is in the notification center, which Win+N opens.
       - name: Picture of a Windows notification
-        if: runner.os == 'Windows' && !cancelled()
+        if: matrix.os == 'windows-latest' && !cancelled()
         continue-on-error: true
-        shell: pwsh
+        shell: powershell
         run: |
-          node -e "import('./src/notice.ts').then((n) => console.log(n.popup('Alex Kim: 登录页改版', '新版已经能用了，还差手机上的排版。')))"
-          Start-Sleep 2
+          node -e "import('./src/notice.ts').then((n) => console.log('sent:', n.popup('Alex Kim: Login page', 'It works. Only the phone layout is left.')))"
+          $m = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
+          "waiting there: $($m::History.GetHistory('io.github.reny1cao.baton').Count)"
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          Add-Type -Name Keys -Namespace Baton -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);'
+          foreach ($k in @(0x5B, 0), @(0x4E, 0), @(0x4E, 2), @(0x5B, 2)) { [Baton.Keys]::keybd_event($k[0], 0, $k[1], [UIntPtr]::Zero) }
+          Start-Sleep 4
           $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
           $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height
           [System.Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
-          $i.Save("$pwd/notification.png")
-      - if: runner.os == 'Windows' && !cancelled()
+          $i.Save("$pwd\notification.png")
+      - if: matrix.os == 'windows-latest' && !cancelled()
         uses: actions/upload-artifact@v7
         with:
-          name: notification-${{ matrix.os }}
+          name: notification
           path: notification.png
           if-no-files-found: ignore
