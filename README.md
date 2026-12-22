@@ -128,11 +128,11 @@ What it does **not** protect against:
 
 | Tested for real | Not tested yet |
 |---|---|
-| Deploy on Linux, also from a clean Ubuntu 26.04. `--domain` and `--url` over https with a locally signed certificate | A public domain with a public certificate, sslip.io, Tailscale and other tunnels |
+| Deploy on Linux, also from a clean Ubuntu 26.04. `--url` on a public domain behind Caddy, `--domain` with a locally signed certificate | `--domain` with a public certificate, sslip.io, Tailscale and other tunnels |
 | All four examples at the top, with real Claude Code sessions | Codex with a real account |
 | Being told about new mail: real desktop notifications on Linux, macOS and Windows, and a real Claude Code chat | The banner on Windows: seen so far only in its notification center |
 | Settings accepted by the Claude Code, Codex, Gemini and OpenCode command-line tools | Cursor, Antigravity, VS Code, Windsurf and Claude Desktop: settings are written, but the apps were not opened |
-| Joining on Linux with Node 20.11 and 22. On macOS and on Windows (PowerShell and cmd) against a stand-in for the team server | Joining on macOS and Windows with a real team server |
+| Joining on Linux with Node 20.11 and 22, and on macOS. On Windows (PowerShell and cmd) against a stand-in for the team server | Joining on Windows with a real team server |
 
 ## Change it
 
