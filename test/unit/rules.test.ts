@@ -256,8 +256,9 @@ test('only the hub is published, and only on this computer unless there is a dom
 
 test('a different skill with the same name is left alone', async () => {
   const home = mkdtempSync(join(tmpdir(), 'baton-home-'))
-  const before = process.env.HOME
-  process.env.HOME = home
+  // Windows reads the second one.
+  const before = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE }
+  Object.assign(process.env, { HOME: home, USERPROFILE: home })
   try {
     mkdirSync(join(home, '.cursor', 'skills', 'baton'), { recursive: true })
     writeFileSync(join(home, '.cursor', 'skills', 'baton', 'SKILL.md'), 'mine')
@@ -268,7 +269,7 @@ test('a different skill with the same name is left alone', async () => {
     assert.equal(readFileSync(join(home, '.cursor', 'skills', 'baton', 'SKILL.md'), 'utf8'), 'mine')
     assert.ok(existsSync(join(home, '.cursor', 'mcp.json')))
   } finally {
-    process.env.HOME = before
+    for (const [k, v] of Object.entries(before)) if (v === undefined) delete process.env[k]; else process.env[k] = v
   }
 })
 
@@ -300,7 +301,7 @@ test('behind a proxy the mail server gets an address it accepts, also for someon
   }
 })
 
-test('settings point at a Node that is still there after a Homebrew upgrade', () => {
+test('settings point at a Node that is still there after a Homebrew upgrade', { skip: process.platform === 'win32' && 'no Homebrew there' }, () => {
   const brew = mkdtempSync(join(tmpdir(), 'baton-brew-'))
   const versioned = join(brew, 'Cellar', 'node@24', '24.15.0', 'bin', 'node')
   assert.equal(steadyNode(versioned), versioned, 'no such link: keep what works')

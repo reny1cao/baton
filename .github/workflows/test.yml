@@ -24,11 +24,31 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - run: npm run build
       - run: npm run typecheck
       - run: npm test
-      - run: npm run build
-      - if: runner.os == 'Windows'
+      - if: runner.os == 'Windows' && !cancelled()
         run: npm install --global @anthropic-ai/claude-code
-      - run: node --test --test-timeout=240000 test/e2e/join.test.ts
+      - if: '!cancelled()'
+        run: node --test --test-timeout=240000 test/e2e/join.test.ts
         env:
           BATON_TEST_CLAUDE: ${{ runner.os == 'Windows' && '1' || '' }}
+      # Only eyes can tell whether a notification looks right.
+      - name: Picture of a Windows notification
+        if: runner.os == 'Windows' && !cancelled()
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          node -e "import('./src/notice.ts').then((n) => console.log(n.popup('Alex Kim: 登录页改版', '新版已经能用了，还差手机上的排版。')))"
+          Start-Sleep 2
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          [System.Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $i.Save("$pwd/notification.png")
+      - if: runner.os == 'Windows' && !cancelled()
+        uses: actions/upload-artifact@v7
+        with:
+          name: notification-${{ matrix.os }}
+          path: notification.png
+          if-no-files-found: ignore
