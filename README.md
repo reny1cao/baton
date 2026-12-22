@@ -79,7 +79,7 @@ It works like mail: nothing is answered for you, and nothing gets lost.
 
 | When | What you see |
 |---|---|
-| Any AI tool with Baton is open | A desktop notification as it arrives: "Alex Kim handed you work" |
+| Any AI tool with Baton is open | A desktop notification as it arrives, like mail: who, the subject, how it begins |
 | You send your next message in Claude Code | Your AI says it in one line, then does what you asked |
 | You start a new session, or use Baton in any tool | Your AI says it too |
 | Every AI tool is closed | Nothing pops up. You are told when you open one. |
@@ -130,7 +130,7 @@ What it does **not** protect against:
 |---|---|
 | Deploy on Linux, also from a clean Ubuntu 26.04. `--domain` and `--url` over https with a locally signed certificate | A public domain with a public certificate, sslip.io, Tailscale and other tunnels |
 | All four examples at the top, with real Claude Code sessions | Codex with a real account |
-| Being told about new mail: a real Linux desktop notification, and a real Claude Code chat | Notifications on macOS and Windows |
+| Being told about new mail: real Linux and macOS desktop notifications, and a real Claude Code chat | Notifications on Windows |
 | Settings accepted by the Claude Code, Codex, Gemini and OpenCode command-line tools | Cursor, Antigravity, VS Code, Windsurf and Claude Desktop: settings are written, but the apps were not opened |
 | Joining on Linux with Node 20.11 and 22 | Joining on macOS and Windows |
 

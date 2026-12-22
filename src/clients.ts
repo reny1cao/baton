@@ -9,6 +9,8 @@ import { delimiter, dirname, join } from 'node:path'
 
 import { applyEdits, modify, parse, type ParseError } from 'jsonc-parser'
 
+import { shellCommand } from './config.ts'
+
 export const SERVER = 'baton'
 export interface Launch { command: string; args: string[]; env?: Record<string, string> }
 
@@ -21,6 +23,13 @@ interface Client {
   format: { type: 'json'; at: string; entry: (l: Launch) => object } | { type: 'codex' }
   /** Folder that holds skills, when the client reads them. */
   skills?: () => string
+}
+
+/** Homebrew removes a version's folder when it upgrades Node. Its opt folder always leads to the current one. */
+export const steadyNode = (path: string): string => {
+  const m = /^(.+)\/Cellar\/(node(?:@\d+)?)\/[^/]+\/bin\/node$/.exec(path)
+  const steady = m && join(m[1] as string, 'opt', m[2] as string, 'bin', 'node')
+  return steady && existsSync(steady) ? steady : path
 }
 
 const h = (...p: string[]): string => join(homedir(), ...p)
@@ -94,12 +103,14 @@ export const editCodex = (text: string, l: Launch | null): string => {
  * Adds or removes the Claude Code hook that runs `baton notice` when the user
  * sends a message. Other hooks stay as they are.
  */
-export const editHook = (text: string, l: Launch | null): string => {
+export const editHook = (text: string, l: Launch | null, os: string = platform()): string => {
   const at = ['hooks', 'UserPromptSubmit']
   const all = (parse(text || '{}', [], { allowTrailingComma: true }) as { hooks?: { UserPromptSubmit?: unknown[] } } | undefined)?.hooks?.UserPromptSubmit ?? []
   const ours = all.map((h, i) => (/baton\.mjs\W+notice/.test(JSON.stringify(h)) ? i : -1)).filter((i) => i >= 0)
   const env = Object.entries(l?.env ?? {}).map(([k, v]) => `${k}="${v}" `).join('')
-  const hook = l && { hooks: [{ type: 'command', command: `${env}"${l.command}" "${l.args[0]}" notice`, timeout: 5 }] }
+  // On Windows a hook runs in Git Bash, or in PowerShell where that is missing, and no line suits both. With args there is no shell.
+  const run = os === 'win32' && !env ? { command: l?.command, args: [l?.args[0], 'notice'] } : { command: `${env}"${l?.command}" "${l?.args[0]}" notice` }
+  const hook = l && { hooks: [{ type: 'command', ...run, timeout: 5 }] }
   if (hook && ours.length === 1 && JSON.stringify(all[ours[0] as number]) === JSON.stringify(hook)) return text
   let out = text
   for (const i of ours.reverse()) out = editJson(out, [...at, i], undefined)
@@ -122,7 +133,10 @@ const apply = (c: Client, path: string, l: Launch | null): void => {
   if (c.id === 'claude-code' && onPath('claude')) {
     // Running sessions write this file too, so let Claude Code's own command edit it.
     if (text && !existsSync(`${path}.before-baton`)) copyFileSync(path, `${path}.before-baton`)
-    const claude = (...args: string[]): string => execFileSync('claude', ['mcp', ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 30_000, shell: platform() === 'win32' })
+    const claude = (...args: string[]): void => {
+      const [cmd, rest, shell] = shellCommand('claude', ['mcp', ...args])
+      execFileSync(cmd, rest, { stdio: ['ignore', 'pipe', 'pipe'], timeout: 30_000, ...shell })
+    }
     try {
       claude('remove', '--scope', 'user', SERVER)
     } catch { /* was not there */ }

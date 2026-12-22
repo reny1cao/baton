@@ -4,7 +4,7 @@
 
 import assert from 'node:assert/strict'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, chmodSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync, chmodSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join, resolve } from 'node:path'
 import { after, before, test } from 'node:test'
@@ -12,7 +12,8 @@ import { after, before, test } from 'node:test'
 import { Client } from '@modelcontextprotocol/client'
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
 
-const root = mkdtempSync(join(tmpdir(), 'baton-e2e-'))
+// The real path: on macOS the temporary folder is behind a link, and programs report the real one.
+const root = realpathSync(mkdtempSync(join(tmpdir(), 'baton-e2e-')))
 const bundle = resolve('dist/baton.mjs')
 const PORT = '7461'
 const url = `http://localhost:${PORT}`
@@ -22,8 +23,14 @@ const composeEnv = { ...process.env, COMPOSE_PROJECT_NAME: 'baton-e2e' }
 // Stands in for the desktop: writes down every notification, and on whose computer.
 const bin = join(root, 'bin')
 mkdirSync(bin)
-writeFileSync(join(bin, 'notify-send'), '#!/bin/sh\nprintf "%s | %s\\n" "$3" "$4" >> "$HOME/popups"\n')
-chmodSync(join(bin, 'notify-send'), 0o755)
+// The title and text are the last two arguments, on Linux and on macOS.
+for (const tool of ['notify-send', 'osascript']) {
+  writeFileSync(join(bin, tool), '#!/bin/sh\nwhile [ $# -gt 2 ]; do shift; done\nprintf "%s | %s\\n" "$1" "$2" >> "$HOME/popups"\n')
+  chmodSync(join(bin, tool), 0o755)
+}
+// On macOS, no app of our own: its notifications would really appear.
+writeFileSync(join(bin, 'osacompile'), '#!/bin/sh\nexit 1\n')
+chmodSync(join(bin, 'osacompile'), 0o755)
 const popups = (p: Person): string[] => (existsSync(join(p.home, 'popups')) ? readFileSync(join(p.home, 'popups'), 'utf8').trim().split('\n') : [])
 const eventually = async (what: string, ok: () => boolean, ms = 10_000): Promise<number> => {
   for (const start = Date.now(); ; await new Promise((r) => setTimeout(r, 50))) {
@@ -44,6 +51,8 @@ const makePerson = (user: string): Person => {
   mkdirSync(join(home, 'work'), { recursive: true })
   writeFileSync(join(home, '.cursor', 'mcp.json'), '{\n  // keep me\n  "mcpServers": { "mine": { "command": "x" } }\n}\n')
   writeFileSync(join(home, '.codex', 'config.toml'), 'model = "keep-me"\n')
+  // Claude Code is recognised by this file, wherever its command is installed.
+  writeFileSync(join(home, '.claude.json'), '{}\n')
   writeFileSync(join(home, '.claude', 'settings.json'), '{ "hooks": { "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "keep-me" }] }] } }')
   return (people[user] = {
     user, home,
@@ -137,7 +146,7 @@ test('"Send this to Renyi": Renyi is told at once, everything arrives, and Alex 
     decisions: [{ decision: 'Back off exponentially', why: 'Fixed delays overloaded the API' }], open_questions: ['Alert after how many failures?'], files: ['api.patch'],
   })
   const h = id(sent, 'h')
-  const ms = await eventually('a notification', () => popups(r).includes('Alex Kim handed you work | Retry logic'))
+  const ms = await eventually('a notification', () => popups(r).includes('Alex Kim: Retry logic | Stop losing webhooks'))
   assert.ok(ms < 5_000, `${ms} ms`)
 
   // In Claude Code, the next message the user types brings it up, once, and never in a scripted run.
@@ -153,12 +162,12 @@ test('"Send this to Renyi": Renyi is told at once, everything arrives, and Alex 
 
   // A follow-up. Alex is told, and can reopen the session that knows the answer.
   const q = id(await renyi('ask', { about: h, question: 'When do retries stop?' }), 'q')
-  await eventually('a notification', () => popups(a).includes('Renyi asked you a question | When do retries stop?'))
+  await eventually('a notification', () => popups(a).includes('Renyi: Re: Retry logic | When do retries stop?'))
   const seen = await alex('read', { id: q })
   assert.ok(seen.includes(`cd "${join(a.home, 'work')}" && claude --resume session-of-alex`), seen)
   assert.ok(!(await writer('read', { id: q })).includes('claude --resume'), 'not said inside that very session')
   await writer('reply', { id: q, body: 'After 5 attempts.' })
-  await eventually('a notification', () => popups(r).includes('Alex Kim answered you | After 5 attempts.'))
+  await eventually('a notification', () => popups(r).includes('Alex Kim: Re: When do retries stop? | After 5 attempts.'))
 })
 
 test('one notification per message, however many tools are open or close', async () => {

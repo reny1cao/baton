@@ -56,6 +56,13 @@ export const desktopEnv = (): NodeJS.ProcessEnv => {
   return { ...process.env, XDG_RUNTIME_DIR: dir, ...(bus ? { DBUS_SESSION_BUS_ADDRESS: bus } : {}) }
 }
 
+/**
+ * How to start npm, npx or claude. On Windows those are scripts that only a shell
+ * can start, and a shell splits a path like C:\Program Files at the space.
+ */
+export const shellCommand = (cmd: string, args: string[], os: string = platform()): [cmd: string, args: string[], shell: { shell: boolean }] =>
+  os === 'win32' ? [[cmd, ...args].map((a) => (/^[\w.:/\\@=-]+$/.test(a) ? a : `"${a}"`)).join(' '), [], { shell: true }] : [cmd, args, { shell: false }]
+
 // ---- Password ---------------------------------------------------------------
 
 const SERVICE = 'baton'

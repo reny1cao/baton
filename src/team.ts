@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { type Config, home, readJson, writePrivate } from './config.ts'
 import type { Member } from './hub.ts'
 import { basic } from './jmap.ts'
+import { proxyHint, useProxy } from './proxy.ts'
 
 export interface Team { team: string; domain: string; members: Member[]; program?: string }
 export class NoSuchPerson extends Error {}
@@ -47,6 +48,7 @@ export class HubError extends Error {
 
 export const hubCall = async <T>(url: string, method: string, path: string, body?: unknown, auth?: string): Promise<T> => {
   let res: Response
+  useProxy(url)
   try {
     res = await fetch(url + path, {
       method, redirect: 'error', signal: AbortSignal.timeout(30_000),
@@ -54,7 +56,7 @@ export const hubCall = async <T>(url: string, method: string, path: string, body
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     })
   } catch {
-    throw new Error(`Cannot reach the team server at ${url}.`)
+    throw new Error(`Cannot reach the team server at ${url}.${proxyHint()}`)
   }
   const data = (await res.json().catch(() => ({ error: `The team server answered ${res.status}.` }))) as T & { error?: string }
   if (!res.ok) throw new HubError(res.status, data.error ?? `The team server answered ${res.status}.`)

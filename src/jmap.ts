@@ -1,5 +1,7 @@
 // A small JMAP client (RFC 8620/8621): only the calls Baton makes.
 
+import { proxyHint, useProxy } from './proxy.ts'
+
 const USING = ['urn:ietf:params:jmap:core', 'urn:ietf:params:jmap:mail', 'urn:ietf:params:jmap:submission']
 
 export type Call = [method: string, args: Record<string, unknown>, id: string]
@@ -35,6 +37,7 @@ export class Jmap {
 
   async #fetch(url: string, init: RequestInit = {}): Promise<Response> {
     let res: Response
+    useProxy(url)
     try {
       res = await fetch(url, {
         signal: AbortSignal.timeout(30_000), ...init, redirect: 'error',
@@ -42,7 +45,7 @@ export class Jmap {
       })
     } catch (e) {
       const cause = (e as { cause?: { code?: string } }).cause?.code
-      throw new JmapError('unreachable', `Cannot reach the team server at ${this.#base}${cause ? ` (${cause})` : ''}.`)
+      throw new JmapError('unreachable', `Cannot reach the team server at ${this.#base}${cause ? ` (${cause})` : ''}.${proxyHint()}`)
     }
     if (res.status === 401 || res.status === 403) {
       throw new JmapError('auth', 'The team server rejected this device. Its access may have been revoked: ask an admin for a new invite.')

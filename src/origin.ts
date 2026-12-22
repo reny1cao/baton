@@ -4,7 +4,7 @@
 
 import { randomBytes } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { homedir } from 'node:os'
+import { homedir, platform } from 'node:os'
 import { join } from 'node:path'
 
 import { type Board, threadOf } from './board.ts'
@@ -77,4 +77,8 @@ export const originFor = (id: string, board: Board): Origin | undefined => {
 }
 
 /** The command that reopens a session, for the person to run. */
-export const reopen = (o: Origin): string => `cd ${JSON.stringify(o.cwd)} && ${o.agent === 'codex' ? 'codex resume' : 'claude --resume'} ${o.session}`
+export const reopen = (o: Origin, os: string = platform()): string => {
+  const resume = `${o.agent === 'codex' ? 'codex resume' : 'claude --resume'} ${o.session}`
+  // Two lines on Windows: its own PowerShell has no &&, and pushd changes the drive in both of its shells.
+  return os === 'win32' ? `pushd "${o.cwd}"\n${resume}` : `cd ${JSON.stringify(o.cwd)} && ${resume}`
+}

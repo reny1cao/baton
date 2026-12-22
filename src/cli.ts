@@ -9,14 +9,14 @@ import { parseArgs } from 'node:util'
 
 import { Baton, UserError } from './baton.ts'
 import { waitingFor } from './board.ts'
-import { CLIENTS, genericEntry, install, type Launch, type Result, uninstall } from './clients.ts'
-import { type Config, forgetPassword, home, loadConfig, loadPassword, NotJoined, saveConfig, savePassword } from './config.ts'
+import { CLIENTS, genericEntry, install, type Launch, type Result, steadyNode, uninstall } from './clients.ts'
+import { type Config, forgetPassword, home, loadConfig, loadPassword, NotJoined, saveConfig, savePassword, shellCommand } from './config.ts'
 import { deploy, hubSetup, isLoopback, packageRoot, runHub, toUsername } from './deploy.ts'
 import { SecretError } from './guard.ts'
 import type { Member } from './hub.ts'
 import { JmapError } from './jmap.ts'
 import { serveMcp, VERSION } from './mcp.ts'
-import { hookNotice, popup, POPUP_HELP } from './notice.ts'
+import { forgetApp, hookNotice, popup, POPUP_HELP } from './notice.ts'
 import { originFor, reopen } from './origin.ts'
 import { projectSlug } from './protocol.ts'
 import type { Device } from './stalwart.ts'
@@ -79,7 +79,7 @@ const appDir = (): string => join(home(), 'app')
 const program = (): string => join(appDir(), 'dist', 'baton.mjs')
 const launch = (): Launch => ({
   // A full path: tools opened from the desktop do not see a shell's PATH.
-  command: process.execPath, args: [program(), 'mcp'],
+  command: steadyNode(process.execPath), args: [program(), 'mcp'],
   ...(process.env.BATON_HOME ? { env: { BATON_HOME: process.env.BATON_HOME } } : {}),
 })
 const installSelf = (): void => {
@@ -89,7 +89,7 @@ const installSelf = (): void => {
   const next = `${appDir()}.new`
   rmSync(next, { recursive: true, force: true })
   mkdirSync(next, { recursive: true, mode: 0o700 })
-  for (const f of ['package.json', 'dist', 'skill', 'README.md', 'LICENSE']) if (existsSync(join(root, f))) cpSync(join(root, f), join(next, f), { recursive: true })
+  for (const f of ['package.json', 'dist', 'skill', 'assets', 'README.md', 'LICENSE']) if (existsSync(join(root, f))) cpSync(join(root, f), join(next, f), { recursive: true })
   rmSync(appDir(), { recursive: true, force: true })
   renameSync(next, appDir())
 }
@@ -112,12 +112,14 @@ const installCommand = (): void => {
     if (existsSync(join(dir, 'baton'))) continue
     try {
       mkdirSync(dir, { recursive: true })
-      writeFileSync(join(dir, 'baton'), `#!/bin/sh\nexec "${process.execPath}" "${program()}" "$@"\n`, { mode: 0o755, flag: 'wx' })
+      writeFileSync(join(dir, 'baton'), `#!/bin/sh\nexec "${steadyNode(process.execPath)}" "${program()}" "$@"\n`, { mode: 0o755, flag: 'wx' })
       return
     } catch { /* not writable: try the next one */ }
   }
 }
-const self = (): string => (commandDirs().some(ourCommand) ? 'baton' : `node ${program().replace(homedir(), '~')}`)
+const self = (): string =>
+  // Windows shells do not read ~ in a command.
+  commandDirs().some(ourCommand) ? 'baton' : platform() === 'win32' ? `node "${program()}"` : `node ${program().replace(homedir(), '~')}`
 const setUp = (only?: string[]): void => showClients(install(launch(), join(appDir(), 'skill', 'baton'), only))
 const showClients = (results: Result[]): void => {
   for (const r of results) say(`  ${r.ok ? '✓' : '✗'} ${r.client.name}${r.ok ? '' : `: ${r.detail}`}`)
@@ -213,6 +215,9 @@ const confirm = async (q: string): Promise<boolean> => {
   return /^y(es)?$/i.test(a.trim())
 }
 
+/** PowerShell prefers npx.ps1 to npx.cmd, and a new Windows refuses to run it. */
+const onWindows = (command: string): string => `\n\nThe same for Windows:\n\n  ${command.replace(/^npx /, 'npx.cmd ')}`
+
 const commands: Record<string, () => Promise<void> | void> = {
   mcp: serveMcp,
   hub: runHub,
@@ -237,12 +242,12 @@ const commands: Record<string, () => Promise<void> | void> = {
       user: toUsername(need(args[0], 'invite USER [--name "Alex Kim"] [--role …] [--knows a,b]')), ...(values.name ? { name: values.name } : {}), ...(values.role ? { role: values.role } : {}),
       ...(values.knows ? { knows: list(values.knows) } : {}), ...(values.admin ? { admin: true } : {}), ...(values.hours ? { hours: number(values.hours, 'hours', 720) } : {}),
     })
-    say(`Send this to them privately. It works once, for ${r.hours} hours:\n\n  ${r.command}`)
+    say(`Send this to them privately. It works once, for ${r.hours} hours:\n\n  ${r.command}${onWindows(r.command)}`)
   },
   device: async () => {
     const b = new Baton()
     const r = await b.hub.call<{ command: string }>('POST', '/api/invites', { user: b.me })
-    say(`Paste this on your other computer:\n\n  ${r.command}`)
+    say(`Paste this on your other computer:\n\n  ${r.command}${onWindows(r.command)}`)
   },
   team: async () => {
     const t = await new Baton().team()
@@ -324,6 +329,7 @@ const commands: Record<string, () => Promise<void> | void> = {
       say(`The server did not confirm: ${(e as Error).message} Ask an admin to revoke this device.`)
     }
     showClients(uninstall())
+    forgetApp()
     forgetPassword(cfg.address)
     for (const d of commandDirs().filter(ourCommand)) rmSync(join(d, 'baton'), { force: true })
     rmSync(home(), { recursive: true, force: true })
@@ -334,7 +340,8 @@ const commands: Record<string, () => Promise<void> | void> = {
     if (packageRoot() === appDir()) {
       // Runs the new version, which then copies itself into place.
       const { program } = await new Baton().hub.call<{ program: string }>('GET', '/api/team')
-      process.exitCode = spawnSync('npx', ['-y', `${loadConfig().url}/${program}`, 'update'], { stdio: 'inherit', shell: platform() === 'win32' }).status ?? 1
+      const [npx, rest, shell] = shellCommand('npx', ['-y', `${loadConfig().url}/${program}`, 'update'])
+      process.exitCode = spawnSync(npx, rest, { stdio: 'inherit', ...shell }).status ?? 1
       return
     }
     installSelf()
@@ -346,8 +353,9 @@ const commands: Record<string, () => Promise<void> | void> = {
     const cfg = loadConfig()
     // Starts Langmail with the saved password, so it is in no settings file. It
     // may not send by itself: sending goes through Baton's checks.
-    const r = spawnSync('npx', ['-y', 'langmail-mcp@3.1.0'], {
-      stdio: 'inherit', shell: platform() === 'win32',
+    const [npx, rest, shell] = shellCommand('npx', ['-y', 'langmail-mcp@3.1.0'])
+    const r = spawnSync(npx, rest, {
+      stdio: 'inherit', ...shell,
       env: { ...process.env, STALWART_URL: cfg.url, STALWART_USERNAME: cfg.address, STALWART_PASSWORD: loadPassword(cfg.address), MCP_ACCESS: 'no-send' },
     })
     process.exitCode = r.status ?? 1

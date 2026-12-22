@@ -5,7 +5,7 @@
   "license": "MIT",
   "type": "module",
   "bin": { "baton": "dist/baton.mjs" },
-  "files": ["dist", "skill", "README.md", "LICENSE"],
+  "files": ["dist", "skill", "assets/baton.icns", "assets/baton.png", "README.md", "LICENSE"],
   "engines": { "node": ">=20.11" },
   "scripts": {
     "build": "node build.mjs",

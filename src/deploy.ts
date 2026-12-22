@@ -7,7 +7,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFile
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 
-import { writePrivate } from './config.ts'
+import { writePrivate, shellCommand } from './config.ts'
 import { Hub, usernameProblem } from './hub.ts'
 import { Stalwart } from './stalwart.ts'
 
@@ -111,7 +111,8 @@ export const packageRoot = (): string => {
 const packSelf = (to: string): void => {
   const tmp = mkdtempSync(join(tmpdir(), 'baton-'))
   try {
-    execFileSync('npm', ['pack', '--ignore-scripts', '--silent', '--pack-destination', tmp], { cwd: packageRoot(), stdio: ['ignore', 'ignore', 'inherit'], shell: process.platform === 'win32' })
+    const [cmd, args, shell] = shellCommand('npm', ['pack', '--ignore-scripts', '--silent', '--pack-destination', tmp])
+    execFileSync(cmd, args, { cwd: packageRoot(), stdio: ['ignore', 'ignore', 'inherit'], ...shell })
     copyFileSync(join(tmp, readdirSync(tmp).find((f) => f.endsWith('.tgz')) as string), to)
   } finally {
     rmSync(tmp, { recursive: true, force: true })

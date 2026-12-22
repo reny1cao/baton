@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- An AI and a person, end to end, with the baton between them. Upside down it is the other one's turn. baton.icns is made from this file. -->
+  <defs><clipPath id="frame"><rect width="824" height="824" rx="186"/></clipPath></defs>
+  <g transform="translate(100 100)" clip-path="url(#frame)">
+    <rect y="240" width="824" height="584" fill="#3a1c94"/>
+    <path d="M0 0H824V250C824 540 570 580 412 412C254 244 0 284 0 574z" fill="#ff7a2e"/>
+    <g fill="#3a1c94"><rect x="590" y="212" width="48" height="116" rx="24"/><rect x="700" y="212" width="48" height="116" rx="24"/></g>
+    <g fill="#ff7a2e"><circle cx="210" cy="554" r="32"/><circle cx="100" cy="554" r="32"/></g>
+    <g transform="rotate(-45 412 412)"><rect x="272" y="372" width="280" height="80" rx="18" fill="#fff4dc"/><path d="M378 372h20v80h-20zM426 372h20v80h-20z" fill="#3a1c94"/></g>
+  </g>
+</svg>
