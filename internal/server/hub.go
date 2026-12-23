@@ -659,6 +659,15 @@ func (h *Hub) api(w http.ResponseWriter, r *http.Request) (any, error) {
 			"link": link, "command": unix, "windows": windows, "user": b.User, "name": name, "hours": b.Hours, "qr": code, "size": size,
 			"text": h.inviteText(client.English, me.Name, link),
 		}, nil
+	case "GET /api/invites":
+		if !me.Admin {
+			return nil, refuse(403, "Only a team admin can manage other people.")
+		}
+		list := []map[string]any{}
+		for _, i := range h.pending() { // never with the hash
+			list = append(list, map[string]any{"user": i.User, "name": i.Name, "late": i.Late})
+		}
+		return map[string]any{"invites": list}, nil
 	case "POST /api/claims":
 		var b struct{ ID, Holder string }
 		if err := readBody(&b); err != nil {
@@ -705,6 +714,18 @@ func (h *Hub) edit(me *client.Member, name, role *string, knows *[]string) error
 }
 
 const onlyHere = "Only the computer that runs this team server can reach it for now. To let phones and teammates in, run deploy there again with --domain or --url."
+
+// pending are the invites of people who are not on the team yet.
+func (h *Hub) pending() (out []openInvite) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, i := range h.state.Invites {
+		if h.member(i.User) == nil && !longGone(i) {
+			out = append(out, openInvite{i, expired(i)})
+		}
+	}
+	return
+}
 
 // cancel takes back an invite that nobody has used yet.
 func (h *Hub) cancel(user string) (any, error) {

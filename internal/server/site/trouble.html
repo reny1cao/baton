@@ -5,6 +5,6 @@
 {{if .Data.Again}}<p class="acts"><a class="btn" href="">{{t "Try again"}}</a></p>
 {{else}}{{if .Data.Ask}}<p class="acts"><button class="btn" data-share="{{t "I cannot open this page on Baton. Can you send it to me with Baton?"}}">{{t "Ask to have it sent"}}</button></p>
 <p class="fine">{{if .Phone}}{{t "This opens a message. You choose who gets it."}}{{else}}{{t "This copies a message. You choose who gets it."}}{{end}}</p>{{end}}
-<p class="acts"><a class="btn{{if .Data.Ask}} two{{end}}" href="/">{{if .Data.SignedIn}}{{t "See what waits for you"}}{{else}}{{t "Go to the start"}}{{end}}</a></p>{{end}}</div>
+<p class="acts"><a class="btn{{if .Data.Ask}} two{{end}}" href="/">{{if .Data.SignedIn}}{{t "See what’s waiting for you"}}{{else}}{{t "Go to the start"}}{{end}}</a></p>{{end}}</div>
 </div>
 {{template "end" .}}

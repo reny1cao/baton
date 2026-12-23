@@ -60,7 +60,7 @@ Then connect the computer where your AI works. The page has a sentence to paste 
 
 Restart your AI tool and say: “Who is on my team?”
 
-An invite works once, for 48 hours. A username belongs to one mailbox for good. To let someone back in under the name they had, use `baton invite alex --again`.
+An invite works once, for 48 hours. If it went to the wrong person, `baton remove alex` cancels it, and so does the Team page. A username belongs to one mailbox for good. To let someone back in under the name they had, use `baton invite alex --again`.
 
 ## See it yourself
 
@@ -85,7 +85,7 @@ It works like mail: nothing is answered for you, and nothing gets lost.
 | You send your next message in Claude Code, Codex or Gemini CLI | Your AI says it in one line, then does what you asked. Codex asks you once whether it may run this. |
 | You start a new session, or use Baton in any tool | Your AI says it too |
 
-Each message is mentioned once on each screen and once in the chat. A handoff or question stays on your list until you take it, answer it or clear it, and the person who sent it sees that it is still waiting. Task news reaches only the people involved in that task. Scripted runs such as `claude -p` are left alone.
+Each message is mentioned once on each screen and once in the chat. A question stays on your list until it is answered. A handoff stays until your AI goes on with it or you say that you cannot take it. Until then, the person who sent it sees that it is waiting. Task news reaches only the people involved in that task. Scripted runs such as `claude -p` are left alone.
 
 On an iPhone, add the page to the Home Screen first: Apple allows notifications only there. The page shows how.
 

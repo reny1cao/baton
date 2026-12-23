@@ -49,10 +49,10 @@ You and your devices
   baton notify [on | off]    Turn pop-ups on this computer on or off
   baton devices              List where you are signed in
   baton devices add          Create a link for another computer of yours
-  baton devices remove ID    Sign one of them out
+  baton devices remove ID    Sign that device out
 
 The team server
-  baton deploy               Set up your team's Baton server, or update it
+  baton deploy               Start a team server on this computer, or update it
 
 This computer
   baton clients              Choose the AI tools that Baton is set up in
@@ -68,11 +68,12 @@ var more = map[string]string{
                            Admins only. To cancel it: baton remove USER
 
   NAME                     Their full name, or a username such as alex
-  --role "Backend"         Their job, as teammates and their AI see it. It gives no rights
+  --role "Backend"         Their job, as teammates and their AI see it. It gives no permissions
   --knows api,billing      What people can ask them about
   --admin                  They may invite and remove people too
   --hours 48               Hours until the link expires (default 48, at most 720)
-  --again                  For someone who was on the team before. They get their old messages
+  --again                  For someone who left the team. They get their old messages back.
+                           If an invite expired, invite again without this
 
 Example: baton invite "Alex Kim" --role Backend --knows api,billing`,
 	"profile": `baton profile              Show what teammates see about you, or change it
@@ -92,7 +93,7 @@ Example: baton invite "Alex Kim" --role Backend --knows api,billing`,
 	"devices": `baton devices              List where you are signed in
 
   baton devices add        Create a link for another computer of yours
-  baton devices remove ID  Sign one of them out. Its name works too
+  baton devices remove ID  Sign that device out. Its name works too
   baton devices USER       List someone else's. Admins only`,
 	"revoke":   `baton revoke USER ID       Sign out one device of someone. Admins only. USER alone removes the person`,
 	"langmail": `baton langmail             General mail tools (Langmail MCP) for your team mailbox. An AI tool runs this, not you`,
@@ -402,7 +403,7 @@ func run(ctx context.Context, cmd string, args []string, o options) error {
 		if err != nil {
 			return err
 		}
-		say("%s\n\n%s", client.Headline(t.Name), t.List())
+		say("%s\n\n%s", client.Headline(t.Name), t.List(b.Invited(ctx)...))
 	case "profile":
 		change := map[string]any{}
 		for k, v := range map[string]any{"name": o.name, "role": o.role, "knows": split(o.knows)} {

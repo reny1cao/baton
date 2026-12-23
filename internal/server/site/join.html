@@ -10,7 +10,7 @@
 <h1><span data-fill="first"></span>{{if eq .Lang "zh"}}，你好！<br>{{else}}, {{end}}<span data-if="by" hidden><span data-fill="by"></span> {{t "wants you on"}}</span><span data-if="noby">{{t "you’re invited to"}}</span> {{.TheTeam}}{{if ne .Lang "zh"}}.{{end}}</h1>
 <p class="lead">{{t "Your team’s AI tools can hand each other work here. You say “send this to %s”, and their AI gets the goal, the facts and what was decided. Only what you send is shared." "§"}}</p>
 <div class="crew" data-if="people"><span data-fill="faces"></span><span data-fill="crew"></span></div>
-{{if .WeChat}}<p class="note plainnote"><b>{{t "Better not join inside WeChat."}}</b>{{sp}}<span>{{t "It shows no notifications, and this invite works only once. Tap ··· at the top right, choose “Open in browser”, and join there."}}</span></p>
+{{if .WeChat}}<p class="note plainnote"><b>{{t "Better not join inside WeChat."}}</b>{{sp}}<span>{{t "It shows no notifications, and this invite works only once. Tap ··· at the top right and choose “Open in browser”, or copy the link into Safari or Chrome, and join there."}}</span></p>
 <p class="acts"><button class="btn" data-act="copy">{{t "Copy the invite link"}}</button><button class="btn two" data-act="join">{{t "Join here anyway"}}</button></p>
 {{else}}<p class="acts"><button class="btn" data-act="join">{{t "Join %s" .Team}}</button>
 {{if .Phone}}<button class="btn two" data-act="send" data-text="{{t "My invite to %s on Baton. Open it on the computer." .Team}}">{{t "Open this on my computer instead"}}</button>{{end}}</p>{{end}}
@@ -29,7 +29,7 @@
 
 <div data-state="used" hidden>
 <h1>{{t "This invite was used already."}}</h1>
-<p class="lead">{{t "Each one works once, so that nobody else can take your place."}}</p>
+<p class="lead">{{t "On Baton, %s’s AI tools hand each other work." .Team}}{{sp}}{{t "Each invite works once, so that nobody else can take your place."}}</p>
 <ul class="ways">
 <li><b>{{t "Was that you?"}}</b>{{sp}}<span>{{t "Then you are on the team. On the device where you joined, open Baton and choose Team, then “Add a phone” or “Add a computer”."}}</span></li>
 <li><b>{{t "It was not you?"}}</b>{{sp}}<span data-if="by" hidden>{{t "Tell %s at once, and ask for a new invite." "§"}}</span><span data-if="noby">{{t "Tell whoever invited you at once, and ask for a new invite."}}</span></li>
@@ -38,9 +38,9 @@
 
 <div data-state="gone" hidden>
 <div data-if="by" hidden><h1>{{t "This invite to %s has expired." .TheTeam}}</h1>
-<p class="lead">{{t "%s can send you a new one. It takes ten seconds." "§"}}</p></div>
+<p class="lead">{{t "On Baton, %s’s AI tools hand each other work." .Team}}{{sp}}{{t "%s can send you a new invite. It takes ten seconds." "§"}}</p></div>
 <div data-if="noby"><h1>{{t "This invite no longer works."}}</h1>
-<p class="lead">{{t "It expired, a newer one replaced it, or a part of the link is missing."}}</p></div>
+<p class="lead">{{t "On Baton, %s’s AI tools hand each other work." .Team}}{{sp}}{{t "The invite expired, a newer one replaced it, or a part of the link is missing."}}</p></div>
 <ul class="ways" data-if="noby">
 <li><b>{{t "Look for a newer message"}}</b> <span>{{t "with an invite to %s, and open the whole link." .Team}}</span></li>
 <li><b>{{t "Or ask for a new one"}}</b> <span>{{t "from the person who invited you. It takes them ten seconds."}}</span></li>
@@ -50,9 +50,9 @@
 </div>
 
 <div data-state="none" hidden>
-<h1>{{t "The key is missing from this link."}}</h1>
-<p class="lead">{{t "An invite to %s ends in # and a long code. Some apps cut it off. Go back to the message and copy the whole link." .TheTeam}}</p>
-<p class="acts"><button class="btn" data-act="ask" data-text="{{t "My invite to %s on Baton arrived without its key. Can you send the whole link again?" .Team}}">{{t "Ask for the whole link"}}</button></p>
+<h1>{{t "The end of this link is missing."}}</h1>
+<p class="lead">{{t "On Baton, %s’s AI tools hand each other work." .Team}}{{sp}}{{t "An invite to %s ends in # and a long code. Some apps cut it off. Go back to the message, copy the whole link and paste it into your browser." .TheTeam}}</p>
+<p class="acts"><button class="btn" data-act="ask" data-text="{{t "My invite to %s on Baton arrived cut short. Can you send the whole link again?" .Team}}">{{t "Ask for the whole link"}}</button></p>
 <p class="fine">{{if .Phone}}{{t "This opens a message. You choose who gets it."}}{{else}}{{t "This copies a message. You choose who gets it."}}{{end}}</p>
 </div>
 

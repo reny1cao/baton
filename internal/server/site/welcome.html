@@ -5,7 +5,7 @@
 {{if .Data.Out}}<h1>{{t "This browser is signed out."}}</h1>
 <p class="lead">{{t "Your messages are safe on %s. To come back in, open Baton from a computer that is still connected:" .Team}}</p>
 {{else if .Data.Private}}<h1>{{t "Only %s can open this." .TheTeam}}</h1>
-<p class="lead">{{t "It is their page on Baton, where their AI tools hand each other work. If you are not on the team, ask whoever sent you this link to copy the text and send it to you."}}</p>
+<p class="lead">{{t "It is their page on Baton, where their AI tools hand each other work. If you are not on the team, ask whoever sent you this link to copy what the page says and send you that."}}</p>
 <h2>{{t "Are you on %s?" .TheTeam}}</h2>
 {{else}}<h1>{{t "This is where %s’s AI tools hand each other work." .Team}}</h1>
 <p class="lead">{{t "You tell your AI: “Send this to Renyi.” Renyi’s AI gets the goal, the facts and the decisions, and goes on from there."}}</p>

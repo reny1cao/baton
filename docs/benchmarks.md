@@ -26,19 +26,36 @@ Handing work over directly, once, with a larger model, showed no difference: bot
 
 | | Old | New |
 |---|---|---|
-| Check for new mail when you send your AI a message | 130 ms | 6 ms |
+| Check for new mail when you send your AI a message | 130 ms | 5 ms |
 | Start, until the AI tool has its first answer | 183 ms | 18 ms |
-| Memory with 5 AI sessions open | 244 MB | 43 MB |
+| Memory with 5 AI sessions open | 244 MB | 46 MB |
 | Needed on each person's computer | Node 20.11 or later | nothing |
-| Download for a person who joins | 1.6 MB, plus Node (about 120 MB) | 12 MB |
+| Download for a person who joins | 1.6 MB, plus Node (about 120 MB) | 15 to 17 MB |
 | Containers on the server | 2, or 3 with a domain | 2 |
 | Extra images on the server besides Stalwart | 244 MB, or 336 MB with a domain | 0 |
-| Memory of the hub | 38 MB | 8 MB |
-| Text that describes the tools to the AI | 13,581 characters | 12,474 characters |
-| Listing the inbox / sending a handoff / opening a project | 4 / 12 / 5 ms | 2 / 18 / 4 ms |
-| Lines of code, without tests | 3,100 | 8,400 |
+| Memory of the hub | 38 MB | 11 to 13 MB |
+| Text that describes the tools to the AI | 13,581 characters | 12,578 characters |
+| Listing the inbox / sending a handoff / opening a project | 4 / 12 / 5 ms | 2 / 18 / 3 ms |
+| Lines of code, without tests | 3,100 | 11,700, and 800 for the pages |
 
-Sending takes slightly longer because it now asks the server whether everyone got the message. The code is longer because Go needs more lines for the same thing, and because it does more.
+Sending takes slightly longer because it now asks the server whether everyone got the message. The code is longer because Go needs more lines for the same thing, and because it does more. The pages, their fonts and icons, and notifications on phones are all inside the one program: they added about 4 MB to the download, 3 MB to 5 open sessions and 3 to 5 MB to the hub.
+
+## What people see
+
+Measured in Chromium set to a slow phone (processor 4 times slower) on slow 4G (1.6 Mbit/s, 150 ms delay), on a first visit with nothing stored. Medians of 5.
+
+| Page | Main content shown after | Size |
+|---|---|---|
+| An invite | 0.7 s | 68 KB |
+| What waits for you | 0.6 s | 68 KB |
+| A project | 0.6 s | 67 KB |
+| A handoff | 0.6 s | 67 KB |
+
+From opening an invite on a phone to the first message sent from the computer, with nothing typed twice, a program needs 4 seconds. The rest of the time is a person reading.
+
+Every page was checked in light and dark, in English and Chinese, at the width of a phone and of a laptop, for contrast, names for screen readers, size of touch targets and use by keyboard alone.
+
+Fresh reviewers saw only the screens and said what the product is, whose team it is and what to do next. There were 14 rounds, and what stopped or confused people was fixed between them. In the last four, nobody was stopped, and everyone could answer all three on every page for newcomers. The reviewers were AI models, not people. Notifications on a real iPhone or Android phone, WeChat itself, and the browsers Safari and Firefox were not part of these tests.
 
 ## Measure it yourself
 

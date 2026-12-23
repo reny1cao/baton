@@ -211,7 +211,7 @@ func (v *view) tries() []string {
 			break
 		}
 	}
-	return []string{v.say("Send this to %s.", name), firstOf(ask, v.say("Ask %s what is still open.", name)), v.say("Continue the work %s handed over.", name)}
+	return []string{v.say("Send this to %s.", name), firstOf(ask, v.say("Ask %s what is still open.", name)), v.say("What is my team working on?")}
 }
 
 // firstName is what people say, in a language that puts it first.
@@ -917,7 +917,15 @@ func (h *Hub) members(w http.ResponseWriter, r *http.Request, route string, v *v
 		text := field(r, "text")
 		switch path[2] {
 		case "reply":
-			err = b.Write(ctx, id, text)
+			no := field(r, "no") != "" && m != nil
+			if no {
+				text = strings.TrimSpace(v.say("I cannot take this.") + " " + text)
+			}
+			if err = b.Write(ctx, id, text); err == nil && no {
+				if err = b.Handled(ctx, m); err == nil {
+					return back("/?off=" + id)
+				}
+			}
 		case "review":
 			if text == "" && field(r, "verdict") == "approve" {
 				text = v.say("Approved.") // and not a word that they did not say
@@ -1042,6 +1050,7 @@ func (h *Hub) home(w http.ResponseWriter, r *http.Request, v *view, b *client.Bo
 type projectView struct {
 	*client.Project
 	Lanes, Closed, Shared, Questions []row
+	Handed                           []row // and nobody has gone on with it yet
 	Plan                             *row
 	Final                            bool
 	PlanText                         string
@@ -1085,6 +1094,13 @@ func (v *view) projectView(p *client.Project, b *client.Board, team *client.Team
 		}
 		if m.Env.Kind == wire.Question && !b.Answered(m.Env.ID) {
 			d.Questions = append(d.Questions, v.row(m, b, team))
+		}
+		if to := b.WaitsFor(m); len(to) > 0 {
+			x := v.row(m, b, team)
+			if !slices.Contains(to, v.Me.User) {
+				x.What = v.say("%s handed this to %s", v.name(m.From), strings.Join(each(to, v.name), ", "))
+			}
+			d.Handed = append(d.Handed, x)
 		}
 	}
 	for _, m := range slices.Backward(p.Shares) {
@@ -1359,7 +1375,7 @@ func (h *Hub) teamPage(w http.ResponseWriter, r *http.Request, v *view, b *clien
 	for _, m := range v.people {
 		p := personView{Member: m, Face: v.face(m.User)}
 		for _, t := range b.AllTasks() {
-			if t.Owner == m.User && t.IsOpen() && t.State != client.InReview && t.State != client.Open {
+			if t.Owner == m.User && t.IsOpen() && t.State != client.Open {
 				p.On = append(p.On, v.task(t))
 			}
 		}
@@ -1375,13 +1391,7 @@ func (h *Hub) teamPage(w http.ResponseWriter, r *http.Request, v *view, b *clien
 		d.Devices = append(d.Devices, deviceView{x, label, web, x.ID == this})
 	}
 	if v.Me.Admin {
-		h.mu.Lock()
-		for _, i := range h.state.Invites {
-			if h.member(i.User) == nil && !longGone(i) {
-				d.Invites = append(d.Invites, openInvite{i, expired(i)})
-			}
-		}
-		h.mu.Unlock()
+		d.Invites = h.pending()
 	}
 	v.Here, v.Title, v.Data = "team", v.Team, d
 	return h.render(w, 200, "team", v)

@@ -356,6 +356,12 @@ func TestAnInviteCanBeTakenBack(t *testing.T) {
 	if code, _ := ask(t, "DELETE", hub.URL+"/api/invites/mei", "alex@t.i", ""); code != 403 {
 		t.Error("only an admin may", code)
 	}
+	if code, _ := ask(t, "GET", hub.URL+"/api/invites", "alex@t.i", ""); code != 403 {
+		t.Error("only an admin sees who is invited", code)
+	}
+	if _, text := ask(t, "GET", hub.URL+"/api/invites", "renyi@t.i", ""); strings.TrimSpace(text) != `{"invites":[{"late":false,"name":"Mei Chen","user":"mei"}]}` {
+		t.Error("who is invited, and nothing that opens the invite:", text)
+	}
 	if code, text := ask(t, "DELETE", hub.URL+"/api/invites/mei", "renyi@t.i", ""); code != 200 || !strings.Contains(text, "Mei Chen") {
 		t.Error(code, text)
 	}

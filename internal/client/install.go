@@ -572,12 +572,18 @@ func (b *Baton) show(ctx context.Context, what, arg string) (string, error) {
 }
 
 // List is the team as a person reads it, one teammate to a line.
-func (t *Team) List() string {
+func (t *Team) List(invited ...Invited) string {
 	wide := 0
 	for _, m := range t.Members {
 		wide = max(wide, cells(m.Name))
 	}
-	return strings.Join(each(t.Members, func(m Member) string {
+	for _, i := range invited {
+		wide = max(wide, cells(i.Name))
+	}
+	line := func(name, painted, about string) string {
+		return "  " + painted + strings.Repeat(" ", wide-cells(name)+3) + dim(plain(about))
+	}
+	rows := each(t.Members, func(m Member) string {
 		admin, knows := "", ""
 		if m.Admin {
 			admin = "admin"
@@ -585,9 +591,29 @@ func (t *Team) List() string {
 		if len(m.Knows) > 0 {
 			knows = "ask about " + strings.Join(m.Knows, ", ")
 		}
-		name := plain(m.Name)
-		return "  " + t.paint(m.User, name) + strings.Repeat(" ", wide-cells(name)+3) + dim(plain(Join(" · ", m.User, admin, m.Role, knows)))
-	}), "\n")
+		return line(m.Name, t.paint(m.User, plain(m.Name)), Join(" · ", m.User, admin, m.Role, knows))
+	})
+	for _, i := range invited {
+		state := "invited, not here yet"
+		if i.Late {
+			state = "invite expired. For a new one: baton invite " + i.User
+		}
+		rows = append(rows, line(i.Name, plain(i.Name), i.User+" · "+state))
+	}
+	return strings.Join(rows, "\n")
+}
+
+// Invited is someone who has not come yet.
+type Invited struct {
+	User, Name string
+	Late       bool
+}
+
+// Invited lists them for admins. Anyone else, and a server from before this, gets nothing.
+func (b *Baton) Invited(ctx context.Context) []Invited {
+	var open struct{ Invites []Invited }
+	_ = b.Hub.Call(ctx, "GET", "/api/invites", nil, &open)
+	return open.Invites
 }
 
 // cells is how many columns a terminal needs: Chinese, Japanese and Korean letters take two.

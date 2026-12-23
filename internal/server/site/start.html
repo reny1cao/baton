@@ -7,7 +7,7 @@
 <ul class="lines">
 {{range .Data.Try}}<li><q>{{.}}</q></li>{{end}}
 </ul>
-<p class="acts"><a class="btn" href="/">{{t "See what waits for you"}}</a>{{if .Me.Admin}}{{if not .Data.Lane}}<a class="btn two" href="/team#invite">{{t "Invite a teammate"}}</a>{{end}}{{end}}</p>
+<p class="acts"><a class="btn" href="/">{{t "See what’s waiting for you"}}</a>{{if .Me.Admin}}{{if not .Data.Lane}}<a class="btn two" href="/team#invite">{{t "Invite a teammate"}}</a>{{end}}{{end}}</p>
 {{else}}
 {{if .Data.First}}<p class="step">{{t "You’re on %s." .Team}}</p>{{end}}
 <h1>{{if .Phone}}{{t "Now your computer, where your AI works."}}{{else}}{{t "Connect the AI tools on this computer."}}{{end}}</h1>
@@ -17,11 +17,11 @@
 <p class="fine">{{t "Send it only to yourself. Whoever opens it can read your messages here and answer as you. It works once, for 48 hours."}}</p>
 {{else}}
 <div class="tabs" role="group" aria-label="{{t "How to connect"}}"><button aria-pressed="true" data-tab="ai">{{t "Paste into your AI"}}</button><button aria-pressed="false" data-tab="term">{{t "Paste into a terminal"}}</button></div>
-<div data-pane="ai"><p>{{t "For AI tools that can run commands on this computer, such as Claude Code, Codex or Cursor. The command downloads a small script from your team’s server and runs it."}}{{sp}}<a href="/install.sh">{{t "Read the script first"}}</a></p>
-<div class="copy tall"><pre data-link="prompt" data-text="{{t "Set up Baton for me. It is the inbox my team’s AI tools share, and it comes from my team’s own server. Run this in the terminal, then tell me what it says and which AI tools I have to restart:"}}">{{t "Getting your line ready…"}}</pre><button class="btn" data-link="copy-prompt" disabled>{{t "Copy"}}</button></div></div>
+<div data-pane="ai"><p>{{t "Copy all of this into an AI tool that can run commands on this computer, such as Claude Code, Codex or Cursor. The command in it downloads a small script from your team’s server and runs it. Your AI may ask you first."}}{{sp}}<a href="/install.sh">{{t "Read the script first"}}</a></p>
+<div class="copy tall"><pre data-link="prompt" data-text="{{t "Set up Baton for me. With it, my team’s AI tools hand each other work. It comes from my team’s own server. Run this in the terminal, then tell me what it says and which AI tools I have to restart:"}}">{{t "Getting your line ready…"}}</pre><button class="btn" data-link="copy-prompt" disabled>{{t "Copy"}}</button></div></div>
 <div data-pane="term" hidden><p>{{t "It finds the AI tools on this computer, sets each one up, and leaves your other settings alone."}}{{sp}}<a href="/install.sh">{{t "Read the script first"}}</a></p>
 <div class="copy tall"><pre data-link="command">{{t "Getting your line ready…"}}</pre><button class="btn" data-link="copy-command" disabled>{{t "Copy"}}</button></div></div>
-<p class="fine"><b>{{t "The long code is your own key. Paste it only into your own AI or terminal, and send it to nobody."}}</b>{{sp}}{{t "It works once, for 48 hours."}}</p>
+<p class="fine"><b>{{t "The long code is your own key. Paste it only into your own AI or terminal, and send it to nobody."}}</b>{{sp}}{{t "It works once, for 48 hours. For a new one, open this page again."}}</p>
 <p class="fine">{{t "It installs one small program, baton, from your team’s server, and adds it to the settings of your AI tools. It sends only what you tell it to, and your AI does nothing with what arrives until you say so. To undo everything, type baton leave in a terminal."}}</p>
 <p class="fine">{{t "This computer runs"}} <select data-link="system" aria-label="{{t "This computer runs"}}"><option value="unix">macOS / Linux</option><option value="windows">Windows</option></select></p>
 {{end}}
