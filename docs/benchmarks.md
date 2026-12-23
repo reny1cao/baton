@@ -55,7 +55,7 @@ From opening an invite on a phone to the first message sent from the computer, w
 
 Every page was checked in light and dark, in English and Chinese, at the width of a phone and of a laptop, for contrast, names for screen readers, size of touch targets and use by keyboard alone.
 
-Fresh reviewers saw only the screens and said what the product is, whose team it is and what to do next. There were 14 rounds, and what stopped or confused people was fixed between them. In the last four, nobody was stopped, and everyone could answer all three on every page for newcomers. The reviewers were AI models, not people. Notifications on a real iPhone or Android phone, WeChat itself, and the browsers Safari and Firefox were not part of these tests.
+Fresh reviewers saw only the screens and said what the product is, whose team it is and what to do next. There were 14 rounds, and what stopped or confused them was fixed in between. In the last four, nobody was stopped. The pages for an expired and a shortened invite did not say what Baton is, so they were changed again and shown to two more reviewers, who could answer all three. What those two still stumbled over was changed after that. The reviewers were AI models, not people. Notifications on a real iPhone or Android phone, WeChat itself, and the browsers Safari and Firefox were not part of these tests.
 
 ## Measure it yourself
 
