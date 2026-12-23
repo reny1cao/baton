@@ -42,6 +42,7 @@ Settings
   baton device               Add another computer of yours
   baton devices [USER] | baton revoke USER [DEVICE]
   baton doctor               Check everything
+  baton resend               Send again what the server once refused
   baton update               Get the version your team server has
   baton leave                Undo everything on this computer
   baton langmail             General mail tools (Langmail MCP) for this mailbox, over stdio
@@ -206,7 +207,7 @@ func run(ctx context.Context, cmd string, args []string, o options) error {
 	case "langmail":
 		return langmail()
 	}
-	known := []string{"invite", "device", "team", "profile", "inbox", "read", "search", "project", "devices", "revoke"}
+	known := []string{"resend", "invite", "device", "team", "profile", "inbox", "read", "search", "project", "devices", "revoke"}
 	if !slices.Contains(known, cmd) {
 		return fmt.Errorf("Unknown command %q.\n\n"+help, cmd, version)
 	}
@@ -239,6 +240,8 @@ func run(ctx context.Context, cmd string, args []string, o options) error {
 			say("Send one of these to them privately. It works once, for %d hours.\n", i.Hours)
 		}
 		show(i)
+	case "resend":
+		return b.Resend(ctx, say)
 	case "team":
 		t, err := b.Team(ctx)
 		if err != nil {

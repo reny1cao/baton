@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -46,6 +48,13 @@ func Doctor(ctx context.Context, say Printer) (bad int, err error) {
 		m, err := r.Sync(ctx)
 		return fmt.Sprintf("%d project messages, the same for everyone", len(m)), err
 	})
+	check("Delivery", func() (string, error) {
+		m, err := b.mailbox.Missed(ctx)
+		if err != nil || len(m) == 0 {
+			return "everything you sent arrived", err
+		}
+		return "", fmt.Errorf("%s. Send them again with: %s resend", listMissed(m), CommandName())
+	})
 	check("Sender check", func() (string, error) { return b.forge(ctx) })
 	check("Program", func() (string, error) {
 		if !exists(program()) {
@@ -71,6 +80,49 @@ func Doctor(ctx context.Context, say Printer) (bad int, err error) {
 		TestPopup(say)
 	}
 	return bad, nil
+}
+
+func listMissed(all []Missed) string {
+	n := map[string]int{}
+	for _, m := range all {
+		for _, to := range m.To {
+			who, _, _ := strings.Cut(to, "@")
+			if who == recordUser {
+				who = "the shared record"
+			}
+			n[who]++
+		}
+	}
+	var say []string
+	for _, who := range slices.Sorted(maps.Keys(n)) {
+		say = append(say, fmt.Sprintf("%d never reached %s", n[who], who))
+	}
+	return strings.Join(say, ", ")
+}
+
+// Resend delivers what the server once refused.
+func (b *Baton) Resend(ctx context.Context, say Printer) error {
+	before, err := b.mailbox.Missed(ctx)
+	if err != nil {
+		return err
+	}
+	if len(before) == 0 {
+		say("Everything you sent arrived.")
+		return nil
+	}
+	say("Sending again: %s.", listMissed(before))
+	if err := b.mailbox.Resend(ctx, before); err != nil {
+		return err
+	}
+	after, err := b.mailbox.Missed(ctx)
+	if err != nil {
+		return err
+	}
+	if len(after) > 0 {
+		return fmt.Errorf("Still refused: %s. Someone who has left has no mailbox. Otherwise try again in an hour.", listMissed(after))
+	}
+	say("All of it has arrived now.")
+	return nil
 }
 
 // forge sends this person a message that claims to be from someone else, and sees that it is caught.

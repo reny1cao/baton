@@ -402,7 +402,7 @@ func (b *Mailbox) Send(ctx context.Context, env *Envelope, files []attachment, a
 		}
 		slices.Sort(say)
 		if n < len(env.To)+len(also) {
-			return &jmap.Error{Type: "partly", Message: "Sent as " + env.ID + ", but these did not get it: " + strings.Join(say, "; ") + ". Tell the user. Do not send it to everyone again."}
+			return &jmap.Error{Type: "partly", Message: "Sent as " + env.ID + ", but these did not get it: " + strings.Join(say, "; ") + ". Tell the user. Do not send it to everyone again: `baton resend` in a terminal gives it to those who missed it."}
 		}
 		problem = refusal{"refused", strings.Join(say, "; ")}
 	}
@@ -410,6 +410,88 @@ func (b *Mailbox) Send(ctx context.Context, env *Envelope, files []attachment, a
 		_ = b.Do(ctx, jmap.Call{Method: "Email/set", Args: map[string]any{"destroy": []string{id}}})
 	}
 	return &jmap.Error{Type: problem.Type, Message: "Not sent: " + first(problem.Description, problem.Type)}
+}
+
+// Missed is a message that the server did not deliver to everyone.
+type Missed struct {
+	Msg *Msg
+	To  []string
+}
+
+// Missed asks the server who did not get something this person sent.
+func (b *Mailbox) Missed(ctx context.Context) ([]Missed, error) {
+	msgs, err := b.Sync(ctx)
+	if err != nil {
+		return nil, err
+	}
+	sent := map[string]*Msg{}
+	for _, m := range msgs {
+		if m.Mine {
+			sent[m.EID] = m
+		}
+	}
+	missed := map[string][]string{}
+	for at := 0; ; {
+		var q struct{ IDs []string }
+		if err := b.Do(ctx, jmap.Call{Method: "EmailSubmission/query", Args: map[string]any{"sort": []any{map[string]any{"property": "sentAt", "isAscending": true}}, "position": at, "limit": 200}, Out: &q}); err != nil {
+			return nil, err
+		}
+		if len(q.IDs) == 0 {
+			break
+		}
+		at += len(q.IDs)
+		type submission struct {
+			ID, EmailID    string
+			DeliveryStatus map[string]struct{ Delivered string }
+		}
+		var r struct{ List []submission }
+		if err := b.Do(ctx, jmap.Call{Method: "EmailSubmission/get", Args: map[string]any{"ids": q.IDs, "properties": []string{"id", "emailId", "deliveryStatus"}}, Out: &r}); err != nil {
+			return nil, err
+		}
+		slices.SortFunc(r.List, func(x, y submission) int {
+			return slices.Index(q.IDs, x.ID) - slices.Index(q.IDs, y.ID)
+		})
+		for _, s := range r.List {
+			for to, d := range s.DeliveryStatus {
+				// Sent again since, it may have arrived.
+				rest := slices.DeleteFunc(missed[s.EmailID], func(x string) bool { return x == to })
+				if d.Delivered == "no" {
+					rest = append(rest, to)
+				}
+				missed[s.EmailID] = rest
+			}
+		}
+	}
+	var out []Missed
+	for id, to := range missed {
+		if m := sent[id]; m != nil && len(to) > 0 {
+			slices.Sort(to)
+			out = append(out, Missed{m, to})
+		}
+	}
+	slices.SortFunc(out, func(x, y Missed) int {
+		return strings.Compare(x.Msg.ReceivedAt+x.Msg.Env.At, y.Msg.ReceivedAt+y.Msg.Env.At)
+	})
+	return out, nil
+}
+
+// Resend gives these to the people who missed them. Whoever already has one
+// sees no second one, because the message keeps its id.
+func (b *Mailbox) Resend(ctx context.Context, missed []Missed) error {
+	for some := range slices.Chunk(missed, 50) {
+		create := map[string]any{}
+		for i, m := range some {
+			var to []any
+			for _, a := range m.To {
+				to = append(to, map[string]any{"email": a})
+			}
+			create[fmt.Sprint("s", i)] = map[string]any{"identityId": b.identity, "emailId": m.Msg.EID, "envelope": map[string]any{"mailFrom": map[string]any{"email": b.address}, "rcptTo": to}}
+		}
+		if err := b.Do(ctx, jmap.Call{Method: "EmailSubmission/set", Args: map[string]any{"create": create}}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func whyRefused(reply string) string {
