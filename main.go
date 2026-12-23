@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -36,23 +37,104 @@ See it yourself
   baton team                 Who is on the team
 
 Bring people in
-  baton invite "Alex Kim"    A link to send them
-                             [--role "Backend"] [--knows api,auth] [--admin] [--again]
-  baton deploy               Start a team server
-                             [--domain team.example.com | --url https://…] [--team NAME] [--owner USER]
+  baton invite "Alex Kim"    A link to send them. Options: baton help invite
+  baton deploy               Start a team server. Options: baton help deploy
 
 Settings
-  baton profile [--name …] [--role …] [--knows a,b]
+  baton profile              What teammates see about you
+                             [--name …] [--role …] [--knows a,b]
   baton notify [on | off]    Tell you when something arrives. Alone, it shows a test
-  baton clients [--add ID | --print]   AI tools set up on this computer
+  baton clients              AI tools set up on this computer. [--add ID | --print]
   baton device               A link for another computer of yours
-  baton devices [USER] | baton revoke USER [DEVICE]
+  baton devices [USER]       What is signed in as you
+  baton revoke USER [DEVICE] Sign out a device, or remove someone from the team
   baton doctor               Check everything
   baton resend               Send again what the server once refused
   baton update               Get the version your team server has
   baton leave                Undo everything on this computer
   baton langmail             General mail tools (Langmail MCP) for this mailbox, over stdio
 `
+
+// more is what a command says about itself when its line above is not enough.
+var more = map[string]string{
+	"invite": `baton invite NAME          A link that brings someone into the team. It works once.
+
+  "Alex Kim" or alex       Their name, or the username they get
+  --role "Backend"         What they do. Teammates and their AI see it
+  --knows api,billing      What people can ask them about
+  --admin                  They may invite and remove people too
+  --hours 48               How long the link works, up to 720
+  --again                  The same person, coming back to their old mailbox
+
+Example: baton invite "Alex Kim" --role Backend --knows api,billing`,
+	"deploy": `baton deploy               Start a team server on this computer. It needs Docker.
+
+  --team "Harbor"          What the team is called
+  --owner renyi            Your username. --name "Renyi" if they differ
+  --domain team.example.com   A server with a domain, ports 80 and 443 open.
+                           It gets its own certificate
+  --url https://…          The address people use, behind your own proxy or tunnel
+  --port 7460              The port on this computer
+  --mail-domain NAME       What comes after the @. It cannot change later
+  --dir ~/baton-server     Where the settings are kept
+
+Without --domain or --url only this computer can reach it, which is good for a try.
+Run it again to update: people, mail and settings stay.
+
+Example: baton deploy --team Harbor --owner renyi --domain team.example.com`,
+}
+
+// about finds what the help says about one command.
+func about(cmd string) string {
+	if text := more[cmd]; text != "" {
+		return text
+	}
+	var out []string
+	for _, line := range strings.Split(help, "\n") {
+		mine := strings.HasPrefix(line, "  baton "+cmd+" ")
+		if mine || len(out) > 0 && strings.HasPrefix(line, "       ") {
+			out = append(out, strings.TrimPrefix(line, "  "))
+		} else if len(out) > 0 {
+			break
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
+// unknown says what the person may have meant, not everything there is.
+func unknown(cmd string) error {
+	best, off := "", 3
+	for _, m := range regexp.MustCompile(`(?m)^  baton (\w+)`).FindAllStringSubmatch(help, -1) {
+		if d := distance(strings.ToLower(cmd), m[1]); d < off {
+			best, off = m[1], d
+		}
+	}
+	if best != "" {
+		return fmt.Errorf("Unknown command %q. Did you mean \"baton %s\"?\nAll commands: baton help", cmd, best)
+	}
+	return fmt.Errorf("Unknown command %q.\nAll commands: baton help", cmd)
+}
+
+// distance counts the letters to add, take away or change to get from a to b.
+func distance(a, b string) int {
+	row := make([]int, len(b)+1)
+	for j := range row {
+		row[j] = j
+	}
+	for i := range len(a) {
+		diagonal := row[0]
+		row[0] = i + 1
+		for j := range len(b) {
+			change := diagonal
+			if a[i] != b[j] {
+				change++
+			}
+			diagonal = row[j+1]
+			row[j+1] = min(change, row[j]+1, diagonal+1)
+		}
+	}
+	return row[len(b)]
+}
 
 type options struct {
 	yes, admin, again, print, help, version                                                bool
@@ -206,7 +288,7 @@ func run(ctx context.Context, cmd string, args []string, o options) error {
 	}
 	known := []string{"resend", "open", "phone", "invite", "device", "team", "profile", "inbox", "read", "search", "project", "devices", "revoke"}
 	if !slices.Contains(known, cmd) {
-		return fmt.Errorf("Unknown command %q.\n\n"+help, cmd, version)
+		return unknown(cmd)
 	}
 
 	b, err := client.Load()
@@ -348,13 +430,29 @@ func main() {
 		case o.version:
 			fmt.Println(version)
 			return
+		case len(words) > 0 && words[0] == "help":
+			words, o.help = words[1:], true
+			fallthrough
 		case o.help || len(words) == 0:
+			if len(words) > 0 {
+				if text := about(words[0]); text != "" {
+					fmt.Println(text)
+					return
+				}
+				err = unknown(words[0])
+				break
+			}
 			fmt.Printf(help, version)
 			return
 		}
+	}
+	if err == nil {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 		err = run(ctx, words[0], words[1:], o)
 		stop()
+	}
+	if name, isOption := strings.CutPrefix(fmt.Sprint(err), "flag provided but not defined: -"); isOption {
+		err = fmt.Errorf("Unknown option --%s. What there is: %s --help", name, strings.TrimSpace("baton "+strings.Join(words, " ")))
 	}
 	if err != nil {
 		text := err.Error()

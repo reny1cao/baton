@@ -7,7 +7,7 @@
 <ul class="people">{{range $d.People}}<li>{{template "face" .Face}}<div><b>{{.Name}}</b>{{if .Face.Me}} <small>{{t "you"}}</small>{{end}}{{with .Role}} <small>{{.}}</small>{{end}}
 {{if .Knows}}<p class="fine">{{t "Ask about"}} {{range $i, $k := .Knows}}{{if $i}}, {{end}}{{$k}}{{end}}</p>{{end}}
 {{range .On}}<p class="on"><a href="/m/{{.ID}}">{{.Title}}</a> {{template "lane" .Lane}}</p>{{end}}</div></li>{{end}}
-{{range $d.Invites}}<li class="ghost"><span class="face c8" aria-hidden="true">…</span><div><b>{{.Name}}</b> <small>{{t "invited, not here yet"}}</small><p class="fine">{{t "The invite works for another"}} {{left .ExpiresAt}}{{t "."}}</p></div></li>{{end}}</ul>
+{{range $d.Invites}}<li class="ghost"><span class="face c8" aria-hidden="true">…</span><div><b>{{.Name}}</b> {{if .Late}}<small>{{t "did not come: the invite expired"}}</small><form method="post" action="/team/invite"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="user" value="{{.User}}"><button class="btn small two">{{t "Make a new one"}}</button></form>{{else}}<small>{{t "invited, not here yet"}}</small><p class="fine">{{t "The invite works for another"}} {{left .ExpiresAt}}{{t "."}}</p>{{end}}</div></li>{{end}}</ul>
 {{if .Me.Admin}}{{if not $d.First}}{{template "invite" .}}{{end}}{{else}}<p class="fine">{{t "Someone missing? Only these can invite people:"}} {{range $d.People}}{{if .Admin}}{{.Name}} {{end}}{{end}}</p>{{end}}
 </div>
 <div>
@@ -31,7 +31,7 @@
 <p class="ok" data-if="in" role="status" hidden>{{t "%s is in." .Name}} {{t "Say to your AI: “Send this to %s.”" .Name}}</p></div>
 <h2>{{t "Invite someone else"}}</h2>{{else}}<h2>{{t "Invite someone"}}</h2>{{end}}
 {{with $d.Local}}<p class="fine">{{t .}}</p>{{end}}
-<form method="post" action="/team/invite" class="line"><label for="who">{{t "Name"}}</label><input id="who" name="name" value="{{$d.Name}}" autocomplete="off" required placeholder="Alex Kim">
+<form method="post" action="/team/invite" class="line"><label for="who">{{t "Name"}}</label><input id="who" name="name" value="{{$d.Name}}" autocomplete="off" required>
 {{if $d.Problem}}<p class="wrong" role="alert">{{$d.Problem}}</p><label for="user">{{t "Username, in letters a to z"}}</label><input id="user" name="user" autocomplete="off" autocapitalize="none" spellcheck="false" pattern="[a-z][a-z0-9._\-]*">
 {{if $d.Taken}}<label class="tick"><input type="checkbox" name="again" value="1"> {{t "It is the same person, coming back. They get their old mail."}}</label>{{end}}{{end}}
 <button class="btn">{{t "Make an invite"}}</button></form></section>{{end}}

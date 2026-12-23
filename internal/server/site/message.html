@@ -16,7 +16,7 @@
 {{template "packet" .}}
 {{if .Tasks}}<section><h2 class="h">{{t "Tasks"}}</h2><ul class="rows small">{{range .Tasks}}{{template "row" .}}{{end}}</ul></section>{{end}}
 {{with .Repo}}<section><h2 class="h">{{t "The code at that moment"}}</h2><p class="src">{{.}}</p></section>{{end}}
-{{if .Files}}{{$id := .Env.ID}}<section><h2 class="h">{{t "Files"}}</h2><ul class="files">{{range $n, $f := .Files}}<li><a href="/m/{{$id}}/{{$n}}" download>{{$f.Name}}</a> <small>{{size $f.Size}}</small></li>{{end}}</ul></section>{{end}}
+{{if .Files}}{{$id := .Env.ID}}<section><h2 class="h">{{t "Files"}}</h2>{{range .Shown}}{{if .Text}}<details class="file"{{if lt .Size 4000}} open{{end}}><summary><b>{{.Name}}</b> <small>{{size .Size}}</small></summary>{{if .Markdown}}<div class="body">{{md .Text}}</div>{{else}}<pre tabindex="0">{{.Text}}</pre>{{end}}<a href="/m/{{$id}}/{{.N}}" download>{{t "Download"}}<span class="sr"> {{.Name}}</span></a></details>{{else if .Picture}}<figure class="file"><a href="/m/{{$id}}/{{.N}}?look"><img src="/m/{{$id}}/{{.N}}?look" alt="{{.Name}}" loading="lazy"></a><figcaption>{{.Name}} <small>{{size .Size}}</small></figcaption></figure>{{else}}<p class="files"><a href="/m/{{$id}}/{{.N}}" download>{{.Name}}</a> <small>{{size .Size}}</small></p>{{end}}{{end}}</section>{{end}}
 {{range .Passed}}<details><summary>{{template "face" .Who}}<span>{{.What}}{{with .P}}{{with .Title}} <b>{{.}}</b>{{end}}{{end}}</span></summary>{{template "said" .}}</details>{{end}}
 {{end}}
 
@@ -34,8 +34,8 @@
 {{if not $d.CanReview}}{{template "tell" .}}{{end}}
 {{if $d.CanAnswer}}{{template "answer" $d}}{{end}}
 {{if $d.CanReview}}{{with $d.Task.Acceptance}}<section><h2 class="h">{{t "Done when"}}</h2>{{md .}}</section>{{end}}
-{{with $d.Work}}<div class="work">{{template "by" .}}{{if .Body}}{{template "said" .}}{{else}}<p>{{t "They wrote nothing about the result. Ask what to look at."}}</p>{{end}}</div>{{end}}
-<form method="post" action="/m/{{$d.ID}}/review" class="write"><label for="text">{{t "Your review"}}</label><textarea id="text" name="text" rows="3" placeholder="{{t "What must change, or what you checked"}}"></textarea><p class="acts"><button class="btn" name="verdict" value="approve">{{t "Approve"}}</button><button class="btn two" name="verdict" value="request_changes" data-needs="{{t "Write what must change first."}}">{{t "Ask for changes"}}</button></p></form>
+{{with $d.Work}}<div class="work">{{template "by" .}}{{if .Body}}{{template "said" .}}{{else}}<p>{{t "They wrote nothing about the result. Ask what to look at."}}</p>{{end}}{{if not .Files}}{{if not .Repo}}<p class="fine">{{t "No file came with this. To see it, ask for it under “Ask for changes”."}}</p>{{end}}{{end}}</div>{{end}}
+<form method="post" action="/m/{{$d.ID}}/review" class="write"><label for="text">{{t "Your review"}}</label><textarea id="text" name="text" rows="3" placeholder="{{t "What must change, or what you checked"}}"></textarea><p class="acts"><button class="btn" name="verdict" value="approve">{{t "Approve"}}</button><button class="btn two" name="verdict" value="request_changes" data-needs="{{t "Write what must change first."}}">{{t "Ask for changes"}}</button></p><p class="fine">{{t "Approving finishes the task. The whole team can see your review."}}</p></form>
 {{template "tell" .}}{{end}}
 {{with $d.Task}}{{with .Detail}}<section><h2 class="h">{{t "What to do"}}</h2>{{md .}}</section>{{end}}{{if not $d.CanReview}}{{with .Acceptance}}<section><h2 class="h">{{t "Done when"}}</h2>{{md .}}</section>{{end}}{{end}}{{end}}
 {{if $d.After}}<section><h2 class="h">{{t "Comes after"}}</h2><ul class="rows small">{{range $d.After}}{{template "row" .}}{{end}}</ul></section>{{end}}
@@ -43,10 +43,10 @@
 {{if $d.Rest}}<h2>{{t "Since then"}}</h2>{{range $d.Rest}}<div class="later">{{template "by" .}}{{template "said" .}}</div>{{end}}{{end}}
 <div id="last"></div>
 {{if and $d.CanReply (not $d.CanAnswer) (not $d.CanReview)}}{{template "answer" $d}}{{end}}
-{{if or $d.CanTake $d.CanAnswer}}<form method="post" action="/m/{{$d.ID}}/done" class="acts"><button class="plain">{{t "Take this off my list. Nobody is told."}}</button></form>{{end}}
+{{if $d.IsOff}}<form method="post" action="/m/{{$d.ID}}/done?back" class="acts"><p>{{t "This is off your list."}}</p><button class="btn small two">{{t "Put it back"}}</button></form>{{else if or $d.CanTake $d.CanAnswer}}<form method="post" action="/m/{{$d.ID}}/done" class="acts"><button class="plain">{{t "Take this off my list. Nobody is told."}}</button></form>{{end}}
 </article>
 {{template "end" .}}
 
-{{define "tell"}}{{with .Data.Tell}}<div class="tell"><p>{{if $.Data.CanReview}}{{if $.Phone}}{{t "Or let your AI look first, on the computer. Say:"}}{{else}}{{t "Or let your AI look first. Say:"}}{{end}}{{else if $.Phone}}{{t "To go on, say this to your AI on the computer:"}}{{else}}{{t "To go on, say this to your AI:"}}{{end}}</p><div class="copy"><q>{{.}}</q>{{if $.Phone}}<button class="btn small two" data-share="{{.}}">{{t "Send it there"}}</button>{{else}}<button class="btn small" data-copy="{{.}}">{{t "Copy"}}</button>{{end}}</div></div>{{end}}{{end}}
+{{define "tell"}}{{with .Data.Tell}}<div class="tell"><p>{{if $.Data.CanReview}}{{if $.Phone}}{{t "Or let your AI look first, on the computer. Say:"}}{{else}}{{t "Or let your AI look first. Say:"}}{{end}}{{else if $.Phone}}{{t "To go on, say this to your AI on the computer:"}}{{else}}{{t "To go on, say this to your AI:"}}{{end}}</p><div class="copy{{if $.Phone}} stack{{end}}"><q>{{.}}</q>{{if $.Phone}}<button class="btn small two" data-share="{{.}}">{{t "Send to my computer"}}</button>{{else}}<button class="btn small" data-copy="{{.}}">{{t "Copy"}}</button>{{end}}</div></div>{{end}}{{end}}
 
-{{define "answer"}}<form method="post" action="/m/{{.ID}}/reply" class="write"><label for="text">{{if .CanAnswer}}{{t "Your answer"}}{{else}}{{t "Write back"}}{{end}}</label><textarea id="text" name="text" rows="3" required></textarea><p class="acts"><button class="btn">{{if .CanAnswer}}{{t "Send the answer"}}{{else}}{{t "Send"}}{{end}}</button></p></form>{{end}}
+{{define "answer"}}<form method="post" action="/m/{{.ID}}/reply" class="write"><label for="text">{{if .CanAnswer}}{{t "Your answer"}}{{else if .First}}{{if .First.Msg.Mine}}{{t "Add something"}}{{else}}{{t "Reply to %s" .First.Who.First}}{{end}}{{else}}{{t "Write about this task"}}{{end}}</label><textarea id="text" name="text" rows="3" required></textarea><p class="acts"><button class="btn">{{if .CanAnswer}}{{t "Send the answer"}}{{else}}{{t "Send"}}{{end}}</button></p></form>{{end}}

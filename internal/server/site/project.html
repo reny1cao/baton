@@ -4,6 +4,7 @@
 <p class="crumb"><a href="/projects">← {{t "Projects"}}</a></p>
 <h1>{{$d.Name}}</h1>
 {{if $d.Tasks}}<h2>{{t "Who does what"}}{{if $d.Open}} <small>{{t "%d of %d tasks done" (len $d.Closed) (len $d.Tasks)}}</small>{{end}}</h2>
+<p class="fine key">{{t "Left: who does it. Right: who checks it."}}</p>
 <ul class="field">{{range $d.Lanes}}<li><a href="/m/{{.ID}}">{{template "face" .Who}}<span><small>{{.Who.Name}}</small>{{.Title}}</span>{{template "lane" .Lane}}</a></li>{{end}}{{range $d.Closed}}<li class="over"><a href="/m/{{.ID}}">{{template "face" .Who}}<span><small>{{.Who.Name}}</small>{{.Title}}</span>{{template "lane" .Lane}}</a></li>{{end}}</ul>{{end}}
 <div class="cols">
 {{with $d.Plan}}<section><h2>{{if $d.Final}}{{t "The plan"}}{{else}}{{t "Proposed, not final"}}{{end}}</h2><p><a href="/m/{{.ID}}"><b>{{.Title}}</b></a></p>{{with $d.PlanText}}<div class="short">{{md .}}</div>{{end}}<p class="fine">{{.Who.Name}} · {{ago .At}}</p></section>{{end}}

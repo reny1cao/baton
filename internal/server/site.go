@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
@@ -342,6 +343,7 @@ type trouble struct {
 	Status          int
 	Title, Text     string
 	Again, SignedIn bool
+	Ask             bool
 }
 
 // sorry is a refusal as a page. It always says what to do next.
@@ -351,6 +353,7 @@ func (h *Hub) sorry(w http.ResponseWriter, r *http.Request, status int, message 
 	d := trouble{Status: status, Title: v.say("That did not work"), Text: v.say(message), SignedIn: me != nil}
 	switch {
 	case status == 404:
+		d.Ask = true
 		d.Title, d.Text = v.say("This page is private or gone."), v.say("Only the people it was sent to can open it. Ask whoever gave you the address to send it to you with Baton.")
 	case status == 401:
 		_ = h.render(w, 401, "welcome", h.stranger(v, r))
@@ -615,7 +618,7 @@ func (h *Hub) signIn(w http.ResponseWriter, r *http.Request, v *view) error {
 		return "/start", nil
 	}
 	// Someone who is here already keeps the invite for the device that needs it.
-	if i, _ := h.look(b.Token); i != nil && v.Me != nil && i.User == v.Me.User {
+	if i, _ := h.look(b.Token); i != nil && !expired(*i) && v.Me != nil && i.User == v.Me.User {
 		to, err := next(i.User)
 		if err == nil {
 			answer(w, 200, map[string]string{"next": to})
@@ -659,6 +662,9 @@ func (h *Hub) peek(r *http.Request, token string) seen {
 			return seen{State: "used", By: v.name(used.By), Here: me != nil && me.User == used.User}
 		}
 		return seen{State: "gone", Here: me != nil}
+	}
+	if expired(*i) {
+		return seen{State: "gone", By: v.name(i.By), Here: me != nil}
 	}
 	s := seen{State: "open", Name: i.Name, First: firstName(i.Name), User: i.User, By: v.name(i.By), Left: v.left(i.ExpiresAt), Own: v.color(i.User) < 8, Here: me != nil && me.User == i.User}
 	for _, m := range v.people {
@@ -886,22 +892,29 @@ func (h *Hub) members(w http.ResponseWriter, r *http.Request, route string, v *v
 			err = b.Write(ctx, id, text)
 		case "review":
 			if text == "" && field(r, "verdict") == "approve" {
-				text = v.say("Looks good.")
+				text = v.say("Approved.") // and not a word that they did not say
 			}
 			err = b.Judge(ctx, id, field(r, "verdict"), text)
 		case "done":
 			if m == nil {
 				return refuse(404, "Not found.")
 			}
-			err = b.Handled(ctx, m)
+			if r.URL.Query().Has("back") {
+				err = b.NotHandled(ctx, m)
+			} else {
+				err = b.Handled(ctx, m)
+			}
 		default:
 			return refuse(404, "Not found.")
 		}
 		if err != nil && !jmap.Is(err, "partly") {
 			return refuse(400, "%s", err.Error())
 		}
+		if path[2] == "done" && r.URL.Query().Has("back") {
+			return back("/m/" + id)
+		}
 		if path[2] == "done" {
-			return back("/")
+			return back("/?off=" + id)
 		}
 		return back("/m/" + id + "?sent#last")
 	}
@@ -914,15 +927,17 @@ type home struct {
 	Computer, Alone        bool
 	Try                    []string // things to say to one's AI
 	Joined                 []face
+	Off                    *row         // what was just taken off the list
+	Devices                []deviceView // that can read this person\'s mail since yesterday
 }
 
 func (h *Hub) home(w http.ResponseWriter, r *http.Request, v *view, b *client.Board, team *client.Team) error {
-	have, err := h.computers(r.Context(), v.Me.User)
+	have, err := h.mail.devices(r.Context(), v.Me.User, h.o.Domain)
 	if err != nil {
 		return err
 	}
 	x := b.For(v.Me.User)
-	d := home{Computer: len(have) > 0, Alone: len(v.people) < 2}
+	d := home{Computer: slices.ContainsFunc(have, func(d client.Device) bool { return !strings.HasSuffix(d.Name, browserMark) }), Alone: len(v.people) < 2}
 	add := func(ms []*wire.Msg) {
 		for _, m := range ms {
 			d.Rows = append(d.Rows, v.row(m, b, team))
@@ -963,6 +978,19 @@ func (h *Hub) home(w http.ResponseWriter, r *http.Request, v *view, b *client.Bo
 	for _, m := range slices.Backward(v.people) { // whoever came last, first
 		if at, err := time.Parse(time.RFC3339, m.JoinedAt); err == nil && m.User != v.Me.User && time.Since(at) < 24*time.Hour && m.JoinedAt > v.Me.JoinedAt {
 			d.Joined = append(d.Joined, v.face(m.User))
+		}
+	}
+	if m := b.ByID[r.URL.Query().Get("off")]; m != nil && m.Done {
+		off := v.row(m, b, team)
+		d.Off = &off
+	}
+	this := thisDevice(r)
+	if v.Me != nil && settled(v.Me) {
+		for _, x := range have {
+			if at, err := time.Parse(time.RFC3339, x.CreatedAt); err == nil && time.Since(at) < 24*time.Hour && x.ID != this {
+				label, web := strings.CutSuffix(x.Name, browserMark)
+				d.Devices = append(d.Devices, deviceView{x, label, web, false})
+			}
 		}
 	}
 	d.Try = v.tries()
@@ -1064,6 +1092,7 @@ type said struct {
 	Tasks  []row
 	Passed []said
 	Read   []face // who has picked it up
+	Shown  []shownFile
 }
 
 type talk struct {
@@ -1077,6 +1106,7 @@ type talk struct {
 	CanAnswer          bool // it asks this person
 	CanTake            bool // it is handed to this person
 	CanReview          bool
+	IsOff              bool // this person took it off their list
 	CanReply           bool
 	Tell               string // what to say to one's AI
 	Waiting            []face
@@ -1139,7 +1169,8 @@ func (h *Hub) message(w http.ResponseWriter, r *http.Request, v *view, b *client
 		mine := slices.Contains(m.Env.To, v.Me.User)
 		d.CanAnswer = m.Env.Kind == wire.Question && mine && !board.Answered(id)
 		if m.Env.Kind == wire.Handoff {
-			d.CanTake = slices.Contains(board.WaitsFor(m), v.Me.User) && !m.Done
+			mine = slices.Contains(board.WaitsFor(m), v.Me.User)
+			d.CanTake = mine && !m.Done
 			if d.CanTake {
 				d.Tell = v.say("Continue %s’s work on “%s” from Baton.", v.name(m.From), d.Title)
 			}
@@ -1147,6 +1178,7 @@ func (h *Hub) message(w http.ResponseWriter, r *http.Request, v *view, b *client
 				d.Waiting = each(board.WaitsFor(m), v.face)
 			}
 		}
+		d.IsOff = m.Done && mine && !board.Answered(id)
 	}
 	if d.CanReview {
 		// The work comes first, then the question whether it is good.
@@ -1159,6 +1191,12 @@ func (h *Hub) message(w http.ResponseWriter, r *http.Request, v *view, b *client
 		}
 	}
 	d.Rest = each(all, func(x *wire.Msg) said { return v.said(x, board, team) })
+	open := 6 // files to show on the page
+	for _, x := range append([]*said{d.Work, d.First}, pointers(d.Rest)...) {
+		if x != nil {
+			x.Shown = h.shown(r.Context(), b, x.Msg, &open)
+		}
+	}
 	// A browser that only guesses this page may be next has not read it.
 	if !strings.Contains(r.Header.Get("Sec-Purpose"), "prefetch") {
 		if err := b.Read(r.Context(), board.About(id)); err != nil {
@@ -1169,7 +1207,51 @@ func (h *Hub) message(w http.ResponseWriter, r *http.Request, v *view, b *client
 	return h.render(w, 200, "message", v)
 }
 
-// file sends what came with a message. It is always a download: it may be a page with scripts in it.
+// shownFile is a file that came with a message, as the page shows it.
+type shownFile struct {
+	Name, Text string
+	N, Size    int
+	Picture    bool
+	Markdown   bool
+}
+
+// shown reads the files that a person can look at right here: text, as nothing but text, and pictures.
+func (h *Hub) shown(ctx context.Context, b *client.Baton, m *wire.Msg, open *int) (out []shownFile) {
+	for n, f := range m.Files {
+		x := shownFile{Name: f.Name, N: n, Size: f.Size}
+		ext := strings.ToLower(path.Ext(f.Name))
+		switch {
+		case *open <= 0:
+		case slices.Contains([]string{".png", ".jpg", ".jpeg", ".gif", ".webp"}, ext):
+			x.Picture = f.Size <= 10<<20
+			*open--
+		case f.Size <= 100<<10 && !slices.Contains([]string{".zip", ".gz", ".pdf", ".woff2"}, ext):
+			if data, err := b.File(ctx, m, f); err == nil && utf8.Valid(data) && !bytes.ContainsRune(data, 0) {
+				x.Text, x.Markdown = string(data), ext == ".md"
+			}
+			*open--
+		}
+		out = append(out, x)
+	}
+	return
+}
+
+func pointers[T any](items []T) (out []*T) {
+	for i := range items {
+		out = append(out, &items[i])
+	}
+	return
+}
+
+// picture is the type of a picture that is safe to show. It goes by what the file holds, not by its name.
+func picture(data []byte) string {
+	if kind := http.DetectContentType(data); slices.Contains([]string{"image/png", "image/jpeg", "image/gif", "image/webp"}, kind) {
+		return kind
+	}
+	return ""
+}
+
+// file sends what came with a message. It is a download, for it may be a page with scripts in it. Only pictures can be shown.
 func (h *Hub) file(w http.ResponseWriter, r *http.Request, b *client.Baton, board *client.Board, id, which string) error {
 	m := board.ByID[id]
 	n, err := strconv.Atoi(which)
@@ -1181,6 +1263,14 @@ func (h *Hub) file(w http.ResponseWriter, r *http.Request, b *client.Baton, boar
 		return err
 	}
 	head := w.Header()
+	if kind := picture(data); kind != "" && r.URL.Query().Has("look") {
+		head.Set("Content-Type", kind)
+		head.Set("Content-Security-Policy", "sandbox; default-src 'none'")
+		head.Set("X-Content-Type-Options", "nosniff")
+		head.Set("Cache-Control", "private, max-age=3600")
+		_, _ = w.Write(data)
+		return nil
+	}
 	head.Set("Content-Type", "application/octet-stream")
 	head.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": path.Base(strings.ReplaceAll(m.Files[n].Name, "\\", "/"))}))
 	head.Set("Content-Security-Policy", "sandbox")
@@ -1193,7 +1283,7 @@ func (h *Hub) file(w http.ResponseWriter, r *http.Request, b *client.Baton, boar
 type teamView struct {
 	People  []personView
 	Devices []deviceView
-	Invites []invite
+	Invites []openInvite
 	New     *newInvite
 	Problem string
 	Taken   bool
@@ -1211,6 +1301,10 @@ type deviceView struct {
 	Label   string
 	Browser bool
 	This    bool
+}
+type openInvite struct {
+	invite
+	Late bool
 }
 type newInvite struct{ Name, Link, Text, Left string }
 
@@ -1242,8 +1336,8 @@ func (h *Hub) teamPage(w http.ResponseWriter, r *http.Request, v *view, b *clien
 	if v.Me.Admin {
 		h.mu.Lock()
 		for _, i := range h.state.Invites {
-			if !expired(i) && h.member(i.User) == nil {
-				d.Invites = append(d.Invites, i)
+			if h.member(i.User) == nil && !longGone(i) {
+				d.Invites = append(d.Invites, openInvite{i, expired(i)})
 			}
 		}
 		h.mu.Unlock()

@@ -260,6 +260,13 @@ func (p *pusher) joined(by, user, name string) {
 	}
 }
 
+// device tells someone that one more device can read their mail.
+func (p *pusher) device(user, name string) {
+	for _, s := range p.of(user) {
+		go p.deliver(context.Background(), s, p.note(s.Lang, translate(s.Lang, "%s can now open %s as you", name, p.h.team().Name), translate(s.Lang, "Not you? Remove it under Team."), "/team", "device-"+name, 0))
+	}
+}
+
 func (p *pusher) allowed(endpoint string) bool {
 	u, err := url.Parse(endpoint)
 	return err == nil && u.Scheme == "https" && u.User == nil && slices.ContainsFunc(p.hosts, func(h string) bool {

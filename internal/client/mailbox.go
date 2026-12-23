@@ -529,10 +529,14 @@ func whyRefused(reply string) string {
 
 // Mark sets a keyword on messages in this person's own mailbox, on all their computers.
 func (b *Mailbox) Mark(ctx context.Context, msgs []*Msg, keyword string) error {
+	return b.mark(ctx, msgs, keyword, true)
+}
+
+func (b *Mailbox) mark(ctx context.Context, msgs []*Msg, keyword string, on bool) error {
 	update := map[string]any{}
 	for _, m := range msgs {
-		if !m.Shared && !(keyword == "$seen" && m.Seen) && !(keyword == doneKeyword && m.Done) {
-			update[m.EID] = map[string]any{"keywords/" + keyword: true}
+		if had := keyword == "$seen" && m.Seen || keyword == doneKeyword && m.Done; !m.Shared && had != on {
+			update[m.EID] = map[string]any{"keywords/" + keyword: map[bool]any{true: true}[on]}
 		}
 	}
 	if len(update) == 0 {
@@ -546,8 +550,12 @@ func (b *Mailbox) Mark(ctx context.Context, msgs []*Msg, keyword string) error {
 	for id := range update {
 		if m := b.msgs[id]; m != nil {
 			changed := *m // others may be reading the old one
-			changed.Seen = changed.Seen || keyword == "$seen"
-			changed.Done = changed.Done || keyword == doneKeyword
+			switch keyword {
+			case "$seen":
+				changed.Seen = on
+			case doneKeyword:
+				changed.Done = on
+			}
 			b.msgs[id] = &changed
 		}
 	}

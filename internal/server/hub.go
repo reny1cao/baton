@@ -308,6 +308,10 @@ func (h *Hub) Invite(ctx context.Context, r inviteRequest) (string, error) {
 	who := client.Member{User: user, Name: strings.ToUpper(user[:1]) + user[1:], Knows: []string{}}
 	if m := h.member(user); m != nil {
 		who = *m
+	} else if at := slices.IndexFunc(h.state.Invites, func(i invite) bool { return i.User == user && (r.Name == nil || i.Name == *r.Name) }); at >= 0 {
+		// The same person again, after an invite they did not use.
+		i := h.state.Invites[at]
+		who.Name, who.Role, who.Knows = i.Name, i.Role, i.Knows
 	}
 	if taken != "" {
 		if h.member(user) != nil || had == "" {
@@ -335,7 +339,7 @@ func (h *Hub) Invite(ctx context.Context, r inviteRequest) (string, error) {
 		if i.User == user && i.Use == r.use {
 			same--
 		}
-		if i.User == user && i.Use == r.use && same <= 0 || expired(i) {
+		if i.User == user && i.Use == r.use && same <= 0 || expired(i) && (i.Use != "" || h.member(i.User) != nil || longGone(i)) {
 			h.state.Invites = slices.Delete(h.state.Invites, at, at+1)
 		}
 	}
@@ -352,19 +356,25 @@ func expired(i invite) bool {
 	return err != nil || time.Now().After(at)
 }
 
+// longGone is true a month after an invite expired. Until then its pages say what happened to it.
+func longGone(i invite) bool {
+	at, err := time.Parse(time.RFC3339, i.ExpiresAt)
+	return err != nil || time.Since(at) > 30*24*time.Hour
+}
+
 func (h *Hub) Empty() bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return len(h.state.Members) == 0
 }
 
-// look finds an open invite, or the note that it was used.
+// look finds an invite, which may have expired, or the note that it was used.
 func (h *Hub) look(token string) (*invite, *spent) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	hash := sha(token)
 	for _, i := range h.state.Invites {
-		if i.Hash == hash && !expired(i) {
+		if i.Hash == hash {
 			return &i, nil
 		}
 	}
@@ -410,6 +420,9 @@ func (h *Hub) join(ctx context.Context, token, device string) (map[string]string
 			who.JoinedAt, who.By = old.JoinedAt, old.By
 			*old = who
 		}
+		if settled(old) {
+			go h.push.device(i.User, strings.TrimSuffix(device, browserMark))
+		}
 	} else {
 		h.state.Members = append(h.state.Members, who)
 		if i.By != "" {
@@ -420,6 +433,12 @@ func (h *Hub) join(ctx context.Context, token, device string) (map[string]string
 	close(h.arrived)
 	h.arrived = make(chan struct{})
 	return map[string]string{"device": id, "user": i.User, "address": i.User + "@" + h.o.Domain, "password": password, "url": h.o.PublicURL, "team": h.state.Team}, h.save()
+}
+
+// settled is true once someone has had time to add their first devices.
+func settled(m *client.Member) bool {
+	at, err := time.Parse(time.RFC3339, m.JoinedAt)
+	return err == nil && time.Since(at) > time.Hour
 }
 
 // setUpRecord gives the team its shared record, once.

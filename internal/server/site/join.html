@@ -34,19 +34,23 @@
 </div>
 
 <div data-state="gone" hidden>
-<h1>{{t "This invite no longer works."}}</h1>
-<p class="lead">{{t "It expired, a newer one replaced it, or a part of the link is missing."}}</p>
-<ul class="ways">
+<div data-if="by"><h1>{{t "This invite has expired."}}</h1>
+<p class="lead">{{t "%s can send you a new one. It takes ten seconds." "§"}}</p></div>
+<div data-if="noby"><h1>{{t "This invite no longer works."}}</h1>
+<p class="lead">{{t "It expired, a newer one replaced it, or a part of the link is missing."}}</p></div>
+<ul class="ways" data-if="noby">
 <li><b>{{t "Look for a newer message"}}</b> <span>{{t "with an invite to %s, and open the whole link." .Team}}</span></li>
 <li><b>{{t "Or ask for a new one"}}</b> <span>{{t "from the person who invited you. It takes them ten seconds."}}</span></li>
 </ul>
 <p class="acts"><button class="btn two" data-act="ask" data-text="{{t "My invite to %s on Baton no longer works. Can you send me a new one?" .Team}}">{{t "Ask for a new invite"}}</button></p>
+<p class="fine">{{if .Phone}}{{t "This opens a message. You choose who gets it."}}{{else}}{{t "This copies a message. You choose who gets it."}}{{end}}</p>
 </div>
 
 <div data-state="none" hidden>
 <h1>{{t "The key is missing from this link."}}</h1>
 <p class="lead">{{t "An invite to %s ends in # and a long code. Some apps cut it off. Go back to the message and copy the whole link." .Team}}</p>
 <p class="acts"><button class="btn two" data-act="ask" data-text="{{t "My invite to %s on Baton arrived without its key. Can you send the whole link again?" .Team}}">{{t "Ask for the whole link"}}</button></p>
+<p class="fine">{{if .Phone}}{{t "This opens a message. You choose who gets it."}}{{else}}{{t "This copies a message. You choose who gets it."}}{{end}}</p>
 </div>
 
 <div data-state="off" hidden>

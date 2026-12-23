@@ -103,7 +103,7 @@ type updateInput struct {
 	ID      string   `json:"id"`
 	Status  string   `json:"status"`
 	Summary string   `json:"summary" jsonschema:"What changed, and how it was checked: the command and its result, or that it was not checked."`
-	Files   []string `json:"files,omitempty"`
+	Files   []string `json:"files,omitempty" jsonschema:"With ready_for_review, attach what the reviewer has to look at. They may be on a phone."`
 }
 type reviewInput struct {
 	ID       string `json:"id"`

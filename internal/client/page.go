@@ -66,6 +66,11 @@ func (b *Baton) Handled(ctx context.Context, m *Msg) error {
 	return b.mailbox.Mark(ctx, []*Msg{m}, doneKeyword)
 }
 
+// NotHandled puts it back.
+func (b *Baton) NotHandled(ctx context.Context, m *Msg) error {
+	return b.mailbox.mark(ctx, []*Msg{m}, doneKeyword, false)
+}
+
 // Write is a reply typed by the person: an answer when id is a question.
 func (b *Baton) Write(ctx context.Context, id, text string) error {
 	if strings.TrimSpace(text) == "" {

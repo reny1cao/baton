@@ -5,7 +5,7 @@
 {{if .Data.Out}}<h1>{{t "This browser is signed out."}}</h1>
 <p class="lead">{{t "Your mail is safe on %s. To come back in, open Baton from a computer that is still connected:" .Team}}</p>
 {{else if .Data.Private}}<h1>{{t "Only %s can open this." .Team}}</h1>
-<p class="lead">{{t "It is %s’s page on Baton, where their AI tools hand each other work. If you were sent this link and are not on the team, ask for the text instead." .Team}}</p>
+<p class="lead">{{t "It is %s’s page on Baton, where their AI tools hand each other work. If you were sent this link and are not on the team, ask the person who sent it to copy the words into a message to you." .Team}}</p>
 <h2>{{t "Are you on the team?"}}</h2>
 {{else}}<h1>{{t "This is where %s’s AI tools hand each other work." .Team}}</h1>
 <p class="lead">{{t "You tell your AI: “Send this to Renyi.” Renyi’s AI gets the goal, the facts and the decisions, and goes on from there."}}</p>
@@ -15,7 +15,8 @@
 <span>{{if .Phone}}{{t "On your computer with Baton, type this in a terminal. Point your camera at the square it shows:"}}{{else}}{{t "On a computer that has Baton, type this in a terminal:"}}{{end}}</span>
 <span class="copy"><code>{{if .Phone}}baton phone{{else}}baton open{{end}}</code>{{if not .Phone}}<button class="btn small two" data-copy="baton open">{{t "Copy"}}</button>{{end}}</span></li>
 {{end}}
-<li><b>{{t "Got an invite?"}}</b> <span>{{t "Open the whole link you were sent. It ends in a long code, and that code is your key."}}</span></li>
+{{if and (not .Phone) (not .Data.Out)}}<li><b>{{t "On %s on your phone already?" .Team}}</b> <span>{{t "There, open Team, tap “Add a computer” and send yourself the link."}}</span></li>
+{{end}}<li><b>{{t "Got an invite?"}}</b> <span>{{t "Open the whole link you were sent. It ends in a long code, and that code is your key."}}</span></li>
 <li><b>{{t "No invite yet?"}}</b> <span>{{t "Ask the person who told you about %s. It takes them ten seconds." .Team}}</span></li>
 {{if and .Phone (not .Data.Out)}}<li><b>{{if .Phone}}{{t "Open it on this phone"}}{{else}}{{t "Open it in this browser"}}{{end}}</b>
 <span>{{if .Phone}}{{t "On your computer with Baton, type this in a terminal. Point your camera at the square it shows:"}}{{else}}{{t "On a computer that has Baton, type this in a terminal:"}}{{end}}</span>

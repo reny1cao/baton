@@ -145,7 +145,7 @@ if (alerts) {
   const tell = (sub, method) => send('/push', { endpoint: sub.endpoint, keys: sub.toJSON().keys }, method)
   const see = async () => {
     if (!able) return state(ios && !navigator.standalone ? 'install' : 'no')
-    if (Notification.permission === 'denied') return state('blocked')
+    if (Notification.permission === 'denied') { all('[data-on]', alerts).forEach((x) => show(x, (x.dataset.on === 'app') === !!navigator.standalone)); return state('blocked') }
     const reg = await navigator.serviceWorker.getRegistration()
     state(Notification.permission === 'granted' && await reg?.pushManager.getSubscription() ? 'on' : 'ask')
   }

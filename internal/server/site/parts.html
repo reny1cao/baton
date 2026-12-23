@@ -22,7 +22,7 @@
 <body{{if .Me}} class="in" data-user="{{.Me.User}}"{{end}}>
 <a class="skip" href="#main">{{t "Skip to the content"}}</a>
 {{if .Me}}<header class="bar">
-<a class="home" href="/"><img src="{{asset "icon.svg"}}" alt="" width="32" height="32"><span>{{.Team}}</span></a>
+<a class="home" href="/"><img src="{{asset "icon.svg"}}" alt="" width="32" height="32"><span>{{.Team}} <small>{{t "on Baton"}}</small></span></a>
 <nav aria-label="{{t "Main"}}">
 <a href="/"{{if eq .Here "home"}} aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 13.5 6 5h12l3 8.5V19H3zM3 13.5h5.5L10 16h4l1.500-2.500H21"/></svg>{{t "Waiting"}}</a>
 <a href="/projects"{{if eq .Here "projects"}} aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18M7 4v4M15 10v4M10 16v4"/></svg>{{t "Projects"}}</a>
@@ -54,7 +54,7 @@
 <div data-when="ask" hidden><p><b>{{t "Know when a teammate needs you"}}</b> {{t "A notification on this device, also when Baton is closed."}}</p><p class="acts"><button class="btn small" data-alerts="on">{{t "Turn on notifications"}}</button><button class="plain" data-alerts="later">{{t "Not now"}}</button></p></div>
 <div data-when="install" hidden><p><b>{{t "Know when a teammate needs you"}}</b> {{t "iPhone and iPad allow this for apps on the Home Screen:"}}</p><ol><li>{{t "Tap Share"}} <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3m-4 4 4-4 4 4M7 11H5v10h14V11h-2"/></svg></li><li>{{t "Choose “Add to Home Screen”"}}</li><li>{{t "Open Baton from there and turn on notifications"}}</li></ol><p class="acts"><button class="plain" data-alerts="later">{{t "Not now"}}</button></p></div>
 <div data-when="on" hidden><p><b>{{t "Notifications are on for this device."}}</b></p><p class="acts"><button class="plain" data-alerts="off">{{t "Turn off"}}</button></p></div>
-<div data-when="blocked" hidden><p><b>{{t "Notifications are blocked for this site."}}</b> {{t "Allow them in the browser’s settings for this page, then come back here."}}</p></div>
+<div data-when="blocked" hidden><p><b>{{t "Notifications are blocked for this site."}}</b> <span data-on="browser">{{t "Click the symbol to the left of the address, open the settings for this site and allow notifications. Then come back here."}}</span><span data-on="app" hidden>{{t "Open Settings on this device, then Notifications, then Baton, and allow them."}}</span></p></div>
 <div data-when="no" hidden><p>{{t "This browser cannot show notifications here. Your computer still does, while an AI tool is open."}}</p></div>
 <p class="wrong" role="alert" hidden></p>
 </section>{{end}}

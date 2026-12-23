@@ -17,6 +17,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	webpush "github.com/SherClockHolmes/webpush-go"
 )
@@ -285,5 +286,48 @@ func TestPhonesAreTold(t *testing.T) {
 	}
 	if len(h.push.of("renyi")) != 0 {
 		t.Error("a removed device is still told")
+	}
+}
+
+func TestALateInviteSaysWhoCanMakeANewOne(t *testing.T) {
+	hub, _ := stand(t, false)
+	h := hub.Config.Handler.(*Hub)
+	token := invitation(t, hub.URL, "renyi", `{"user":"mei","name":"Mei Chen","role":"Research","knows":["users"]}`)
+	h.mu.Lock()
+	for i := range h.state.Invites {
+		h.state.Invites[i].ExpiresAt = time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)
+	}
+	h.mu.Unlock()
+	if s := h.peek(httptest.NewRequest("POST", "/api/look", nil), token); s.State != "gone" || s.By != "Renyi" || s.Name != "" {
+		t.Errorf("%+v", s)
+	}
+	if code, text, _ := surf(t, "POST", hub.URL+"/in", "", `{"token":"`+token+`"}`); code != 403 {
+		t.Error("a late invite opens nothing", code, text)
+	}
+	_, _, head := surf(t, "POST", hub.URL+"/in", "", `{"token":"`+invitation(t, hub.URL, "renyi", `{"user":"renyi"}`)+`"}`)
+	cookie, _, _ := strings.Cut(head.Get("Set-Cookie"), ";")
+	if _, page, _ := surf(t, "GET", hub.URL+"/team", cookie, ""); !strings.Contains(page, "the invite expired") {
+		t.Error("the inviter does not learn that Mei never came")
+	}
+	// The new one is for the same person, with what was said about them.
+	surf(t, "POST", hub.URL+"/team/invite", cookie, "name=Mei+Chen&user=mei", "Content-Type", "application/x-www-form-urlencoded", "Sec-Fetch-Site", "same-origin")
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var mei []invite
+	for _, i := range h.state.Invites {
+		if i.User == "mei" {
+			mei = append(mei, i)
+		}
+	}
+	if len(mei) != 1 || expired(mei[0]) || mei[0].Role != "Research" || len(mei[0].Knows) != 1 {
+		t.Errorf("%+v", mei)
+	}
+}
+
+func TestOnlyRealPicturesAreShown(t *testing.T) {
+	for data, want := range map[string]string{"\x89PNG\r\n\x1a\n....": "image/png", "\xff\xd8\xff\xe0": "image/jpeg", "<svg xmlns='http://www.w3.org/2000/svg'><script>1</script></svg>": "", "<html><script>1</script>": "", "hello": ""} {
+		if got := picture([]byte(data)); got != want {
+			t.Errorf("%q is %q", data, got)
+		}
 	}
 }

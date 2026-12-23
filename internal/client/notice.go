@@ -152,7 +152,7 @@ func Happened(m *Msg, t *Team, b *Board, me string, say Say) (what, about string
 	case Share:
 		if e.Share != nil && e.Share.Type == "design" {
 			if e.Share.Final {
-				return say("%s settled a design", who), p.Title
+				return say("%s decided the plan", who), p.Title
 			}
 			return say("%s proposes a design", who), p.Title
 		}
