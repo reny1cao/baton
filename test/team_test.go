@@ -330,6 +330,48 @@ func TestTeam(t *testing.T) {
 		}
 	})
 
+	t.Run("what the server refused is reported, and can be sent again", func(t *testing.T) {
+		limit := func(n int) {
+			out, err := exec.Command("docker", "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", "baton-e2e-stalwart-1").Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Nothing but the hub gets here, except from the server itself.
+			admin := &jmap.Client{Base: "http://" + strings.TrimSpace(string(out)) + ":8080", Auth: jmap.Basic("admin", regexp.MustCompile(`ADMIN_PASSWORD='(.+)'`).FindStringSubmatch(read(dir, ".env"))[1]),
+				Using: []string{"urn:ietf:params:jmap:core", "urn:stalwart:jmap"}, HTTP: &http.Client{Transport: &http.Transport{}}}
+			var old struct{ IDs []string }
+			var done struct{ Created map[string]any }
+			err = admin.Do(t.Context(), jmap.Call{Method: "x:MtaInboundThrottle/query", Args: in{}, Out: &old})
+			if err == nil {
+				err = admin.Do(t.Context(), jmap.Call{Method: "x:MtaInboundThrottle/set", Out: &done, Args: in{"destroy": old.IDs, "create": in{"a": in{"description": "test", "enable": true,
+					"key": in{"sender": true, "rcpt": true}, "match": in{"match": in{}, "else": "true"}, "rate": in{"count": n, "period": 3_600_000}}}}})
+			}
+			if err != nil || done.Created["a"] == nil {
+				t.Fatal("the limit was not changed", err)
+			}
+			// It reads its settings when it starts, which is why deploying restarts it too.
+			if err := exec.Command("docker", "restart", "baton-e2e-stalwart-1").Run(); err != nil {
+				t.Fatal(err)
+			}
+			eventually(t, "the mail server is back", 30*time.Second, func() bool { _, ok := dana("inbox", in{}); return ok })
+		}
+		limit(1)
+		dana.ok(t, "ask", in{"to": "busy", "question": "Are you there?"})
+		dana.refused(t, "ask", in{"to": "busy", "question": "And now?"}, "too many messages")
+		dana.refused(t, "assign", in{"project": "late", "tasks": []in{{"title": "Refused at first", "owner": "busy", "reviewer": "kim"}}}, "baton resend")
+		p := &person{t: t, home: filepath.Join(root, "busy"), env: teammate(t, root, "busy").env}
+		if s := p.cursor().ok(t, "inbox", in{"query": "refused at first"}); strings.Contains(s, "from Dana") {
+			t.Error("it was not refused:", s)
+		}
+		if out, ok := d.run(nil, filepath.Join(d.home, ".baton", "bin", "baton"), "doctor"); ok || !strings.Contains(out, "1 never reached busy") {
+			t.Error("doctor does not say so:", out)
+		}
+		limit(300)
+		want(t, d.baton("resend"), "1 never reached busy", "All of it has arrived now")
+		want(t, d.baton("resend"), "Everything you sent arrived")
+		want(t, p.baton("inbox"), "Refused at first")
+	})
+
 	t.Run("the program ends when its AI tool closes", func(t *testing.T) {
 		cmd := exec.Command(filepath.Join(a.home, ".baton", "bin", "baton"), "mcp")
 		cmd.Env = a.env

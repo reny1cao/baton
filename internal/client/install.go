@@ -57,28 +57,23 @@ func installSelf() error {
 	if err != nil {
 		return err
 	}
-	if b != nil {
-		old := to + ".previous"
-		if runtime.GOOS == "windows" {
-			// A running program can be moved there, but not replaced. Each gets its own name, because any of them may still run.
-			gone, _ := filepath.Glob(to + ".old-*")
-			for _, f := range gone {
-				os.Remove(f)
-			}
-			old = fmt.Sprintf("%s.old-%d", to, time.Now().UnixNano())
-			if err := rename(to, old); err != nil {
-				return err
-			}
-			if err := replaceFile(to, data, 0o700); err != nil {
-				_ = rename(old, to)
-				return err
-			}
-			return nil
-		}
-		os.Remove(old)
-		_ = os.Link(to, old)
+	if b == nil || runtime.GOOS != "windows" {
+		return replaceFile(to, data, 0o700)
 	}
-	return replaceFile(to, data, 0o700)
+	// A running program can be moved there, but not replaced. Each gets its own name, because any of them may still run.
+	gone, _ := filepath.Glob(to + ".old-*")
+	for _, f := range gone {
+		os.Remove(f)
+	}
+	old := fmt.Sprintf("%s.old-%d", to, time.Now().UnixNano())
+	if err := rename(to, old); err != nil {
+		return err
+	}
+	if err := replaceFile(to, data, 0o700); err != nil {
+		_ = rename(old, to)
+		return err
+	}
+	return nil
 }
 
 // ---- The baton command --------------------------------------------------------

@@ -408,14 +408,14 @@ func (s *server) addTools(to *mcp.Server) {
 			if strings.TrimSpace(in.Understood) == "" {
 				return "", fmt.Errorf("Nothing was claimed. First read %s and tell the user what you understood: the goal, the first step, what must not be done and what is unclear. Then call this again with that in understood, so %s can correct a misunderstanding before work starts.", in.Claim, who.Name)
 			}
-			board, told, err := c.claim(c, in.Claim, in.Understood, c.from())
+			board, _, err := c.claim(c, in.Claim, in.Understood, c.from())
 			if err != nil {
 				return "", err
 			}
 			if t := board.Tasks[in.Claim]; t != nil {
 				return "It is now the user's task, and the team was told.\n" + c.team.task(board, t), nil
 			}
-			return fmt.Sprintf("The user has it now. %s got what you understood, and may correct it.", c.team.names(told)), nil
+			return fmt.Sprintf("The user has it now. %s got what you understood, and may correct it.", c.team.Named(board.ByID[in.Claim].From)), nil
 		}
 		board, err := c.Board(c)
 		if err != nil {

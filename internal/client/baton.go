@@ -368,8 +368,12 @@ func (b *Baton) passOn(ctx context.Context, id string, to *Member) ([]Passed, []
 		if m.From == "" || m.From == to.User || slices.Contains(m.Env.To, to.User) {
 			continue // no teammate wrote it, or they have it
 		}
-		out = append(out, m.Env.Passed...)
-		out = append(out, Passed{ID: m.Env.ID, Kind: m.Env.Kind, From: m.From, At: m.Env.At, Body: m.Env.Body, Packet: m.Env.Packet})
+		for _, p := range append(slices.Clone(m.Env.Passed), Passed{ID: m.Env.ID, Kind: m.Env.Kind, From: m.From, At: m.Env.At, Body: m.Env.Body, Packet: m.Env.Packet}) {
+			// The same message can arrive along two ways.
+			if !slices.ContainsFunc(out, func(x Passed) bool { return x.ID == p.ID }) {
+				out = append(out, p)
+			}
+		}
 		files = append(files, m.Files...)
 	}
 	return out, files, nil
