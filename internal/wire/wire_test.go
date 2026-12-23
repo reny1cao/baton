@@ -127,3 +127,26 @@ func TestLimitsComeFirstWhenWorkIsPassedOn(t *testing.T) {
 		t.Error("a damaged one was accepted")
 	}
 }
+
+func TestTheFirstVersionShowsTheLimitsToo(t *testing.T) {
+	e := Envelope{V: 1, ID: "h-bbbbbbbb", Kind: Handoff, At: "2026-12-23T00:00:00Z", From: "noa", To: []string{"cleo"}, Thread: "h-bbbbbbbb",
+		Packet: &Packet{Title: "Rest", Intent: "Finish it", Stops: []Stop{{Stop: "Do not restart it"}}, Tried: []Tried{{What: "A queue"}}},
+		Passed: []Passed{{ID: "h-aaaaaaaa", Kind: Handoff, From: "ada", At: "2026-12-20T00:00:00Z", Packet: &Packet{Stops: []Stop{{Stop: "Do not run migrate.sh"}}}}}}
+	data, err := Encode(&e)
+	var seen struct{ Body string } // it knows this field, and shows it
+	if err != nil || json.Unmarshal(data, &seen) != nil {
+		t.Fatal(err)
+	}
+	for _, x := range []string{"Do not restart it", "A queue", "Do not run migrate.sh (said by ada)"} {
+		if !strings.Contains(seen.Body, x) {
+			t.Errorf("%q is missing in: %s", x, seen.Body)
+		}
+	}
+	if got := Parse(data); got == nil || got.Body != "" || got.Own != nil || got.Render() != e.Render() {
+		t.Error("this version reads something else:", got)
+	}
+	plain := Envelope{V: 1, ID: "n-bbbbbbbb", Kind: Note, Body: "Hello"}
+	if data, _ = Encode(&plain); strings.Contains(string(data), "own") {
+		t.Error("said twice without a need:", string(data))
+	}
+}

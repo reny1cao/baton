@@ -147,6 +147,8 @@ type Envelope struct {
 	Repo    *Repo      `json:"repo,omitempty"`
 	// Where this work came from, oldest first.
 	Passed []Passed `json:"passed,omitempty"`
+	// Only on the way, see Encode.
+	Own *string `json:"own,omitempty"`
 }
 
 type File struct {
@@ -409,6 +411,21 @@ func (e *Envelope) Subject() string {
 
 var IDFormat = regexp.MustCompile(`^[a-z]{1,2}-[a-z0-9]{6,16}$`)
 
+// Encode writes a message's data. The first version of Baton ignores what it does
+// not know, and somebody on the team may still have it. So that no limit gets
+// lost there, its body also says those things, and Own is what the body really is.
+func Encode(e *Envelope) ([]byte, error) {
+	unknown := Envelope{From: e.From, Repo: e.Repo, Passed: e.Passed}
+	if p := e.Packet; p != nil {
+		unknown.Packet = &Packet{Stops: p.Stops, DoneWhen: p.DoneWhen, NeededBy: p.NeededBy, Tried: p.Tried}
+	}
+	c := *e
+	if text := unknown.Render(); text != "" {
+		c.Own, c.Body = &e.Body, Cut(Join("\n\n", e.Body, text), maxText)
+	}
+	return json.Marshal(c)
+}
+
 // Parse reads a message's data, or nil when it is not one of ours. It comes from another person, so everything is checked.
 func Parse(data []byte) *Envelope {
 	var e Envelope
@@ -417,6 +434,9 @@ func Parse(data []byte) *Envelope {
 	}
 	if _, err := time.Parse(time.RFC3339, e.At); err != nil || e.From == "" || e.To == nil || e.Thread == "" {
 		return nil
+	}
+	if e.Own != nil {
+		e.Body, e.Own = *e.Own, nil
 	}
 	one := func(s string, of []string) bool { return s == "" || slices.Contains(of, s) }
 	if !one(e.Status, TaskStatuses) || !one(e.Verdict, Verdicts) || !one(e.Wants, []string{"answer", "handoff"}) || (e.Share != nil && !slices.Contains(ShareTypes, e.Share.Type)) {

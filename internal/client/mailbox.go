@@ -332,7 +332,7 @@ func (b *Mailbox) Send(ctx context.Context, env *Envelope, files []attachment, a
 		}
 		return
 	}
-	data, err := json.Marshal(env)
+	data, err := Encode(env)
 	if err != nil {
 		return err
 	}
