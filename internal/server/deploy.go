@@ -20,6 +20,7 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -261,10 +262,17 @@ func Deploy(ctx context.Context, o DeployOptions, say client.Printer) (*Invitati
 	envPath := filepath.Join(dir, ".env")
 	keys, env := readEnv(envPath)
 	url := o.URL
+	local := url == "" && o.Domain == "" && (env["PUBLIC_URL"] == "" || client.IsLoopback(env["PUBLIC_URL"]))
+	moved := o.Port != 0
+	if !moved {
+		if o.Port, _ = strconv.Atoi(env["PORT"]); o.Port == 0 {
+			o.Port = 7460
+		}
+	}
 	switch {
 	case o.Domain != "":
 		url = "https://" + o.Domain
-	case url == "" && env["PUBLIC_URL"] != "":
+	case url == "" && env["PUBLIC_URL"] != "" && !(local && moved):
 		url = env["PUBLIC_URL"]
 	case url == "":
 		url = fmt.Sprintf("http://localhost:%d", o.Port)

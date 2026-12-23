@@ -68,7 +68,7 @@ func parse(args []string) (words []string, o options, err error) {
 		f.StringVar(to, name, "", "")
 	}
 	f.StringVar(&o.dir, "dir", filepath.Join(home, "baton-server"), "")
-	f.IntVar(&o.port, "port", 7460, "")
+	f.IntVar(&o.port, "port", 0, "")
 	f.IntVar(&o.hours, "hours", 0, "")
 	for err = f.Parse(args); err == nil && f.NArg() > 0; err = f.Parse(f.Args()[1:]) {
 		words = append(words, f.Arg(0)) // options may also come after words

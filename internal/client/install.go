@@ -427,12 +427,16 @@ func Leave(ctx context.Context, say Printer) error {
 func removeHome() error {
 	if runtime.GOOS == "windows" {
 		// Windows does not delete a program that is running, but lets it be moved.
-		away := filepath.Join(os.TempDir(), fmt.Sprintf("baton-removed-%d.exe", os.Getpid()))
-		if self, err := os.Executable(); err == nil && filepath.Dir(self) == Home("bin") && os.Rename(self, away) == nil {
-			cmd := exec.Command("cmd.exe", "/d", "/c", "ping -n 4 127.0.0.1 >nul & del /q "+away)
-			hideWindow(cmd)
-			_ = cmd.Start()
+		// This one runs, and so may those that AI tools have open.
+		away := fmt.Sprintf("baton-removed-%d-", os.Getpid())
+		programs, _ := filepath.Glob(filepath.Join(Home("bin"), "*.exe*"))
+		for i, f := range programs {
+			_ = os.Rename(f, filepath.Join(os.TempDir(), fmt.Sprintf("%s%d.exe", away, i)))
 		}
+		cmd := exec.Command("cmd.exe", "/d", "/c", "ping -n 4 127.0.0.1 >nul & del /q "+away+"*.exe")
+		cmd.Dir = os.TempDir() // its path may have spaces
+		hideWindow(cmd)
+		_ = cmd.Start()
 	}
 	return os.RemoveAll(Home())
 }
