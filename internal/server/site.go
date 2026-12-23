@@ -135,6 +135,7 @@ type view struct {
 	Here                   string // which part of the site, for the menu
 	Title                  string
 	Phone                  bool
+	WeChat                 bool   // its own browser shares no sign-in with the phone's
 	Push                   string // the key a browser needs to ask for notifications
 	Data                   any
 	people                 []client.Member
@@ -305,7 +306,7 @@ func (h *Hub) view(r *http.Request, me *client.Member) *view {
 		path = r.URL.RequestURI()
 	}
 	return &view{
-		Lang: language(r), Name: "Baton", Team: h.state.Team, Home: h.o.PublicURL, Me: me, Path: path, Phone: phoneAgent.MatchString(r.UserAgent()),
+		Lang: language(r), Name: "Baton", Team: h.state.Team, Home: h.o.PublicURL, Me: me, Path: path, Phone: phoneAgent.MatchString(r.UserAgent()), WeChat: strings.Contains(r.UserAgent(), "MicroMessenger"),
 		Push: h.push.key(), people: slices.Clone(h.state.Members),
 	}
 }
@@ -761,6 +762,7 @@ func (v *view) lane(t *client.TaskNow) *lane {
 	return l
 }
 
+// task is a row for a list. Pages about the work itself draw its lane; elsewhere the words are enough.
 func (v *view) task(t *client.TaskNow) row {
 	return row{ID: t.ID, Title: t.Title, Lane: v.lane(t), Who: v.face(t.Owner), At: t.History[len(t.History)-1].ReceivedAt, Tag: t.Project}
 }
@@ -956,7 +958,7 @@ func (h *Hub) home(w http.ResponseWriter, r *http.Request, v *view, b *client.Bo
 	add(x.Handoffs)
 	for _, t := range x.Reviews {
 		n := v.task(t)
-		n.What = v.say("%s wants your review", v.name(t.Owner))
+		n.What, n.Lane = v.say("%s wants your review", v.name(t.Owner)), nil
 		d.Rows = append(d.Rows, n)
 	}
 	add(x.Answers)
@@ -1165,7 +1167,7 @@ func (h *Hub) message(w http.ResponseWriter, r *http.Request, v *view, b *client
 			d.Tell = v.say("Start on my task ‘%s’ in Baton.", t.Title)
 		}
 		if d.CanReview {
-			d.Tell = v.say("Review %s’s work on ‘%s’ in Baton.", v.name(t.Owner), t.Title)
+			d.Tell = v.say("Look at %s’s work on ‘%s’ in Baton and tell me what you find. Do not send a review yet.", v.name(t.Owner), t.Title)
 		}
 		all = slices.DeleteFunc(all, func(x *wire.Msg) bool { return x.Env.Kind == wire.Assign })
 	} else {

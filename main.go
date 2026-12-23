@@ -41,7 +41,6 @@ See it yourself
 Bring people in
   baton invite NAME          Create a link to send them
   baton remove USER          Remove someone from the team. It asks first
-  baton deploy               Start or update a team server
 
 You and your devices
   baton profile              Show or change what teammates see about you
@@ -50,12 +49,15 @@ You and your devices
   baton devices add          Create a link for another computer of yours
   baton devices remove ID    Sign one of them out
 
+The team server
+  baton deploy               Set up your team's Baton server, or update it
+
 This computer
   baton clients              Choose the AI tools that Baton is set up in
   baton doctor               Check that everything works
-  baton resend               Try again to send what failed
-  baton update               Get the version your team server has
-  baton leave                Disconnect this computer and remove Baton from it
+  baton resend               Send messages again that failed to send
+  baton update               Update Baton here to the version of your team server
+  baton leave                Sign out and remove Baton from this computer. You stay on the team
 `
 
 // more is what a command says about itself when its line above is not enough.
@@ -63,11 +65,11 @@ var more = map[string]string{
 	"invite": `baton invite NAME          Create a link that brings someone into the team. It works once.
 
   NAME                     Their full name, or a username such as alex
-  --role "Backend"         What they do. Teammates and their AI see it
+  --role "Backend"         Their job, as teammates and their AI see it. It gives no rights
   --knows api,billing      What people can ask them about
   --admin                  They may invite and remove people too
   --hours 48               Hours until the link expires (default 48, at most 720)
-  --again                  Bring back someone who left. They get their old messages
+  --again                  For someone who was on the team before. They get their old messages
 
 Example: baton invite "Alex Kim" --role Backend --knows api,billing`,
 	"profile": `baton profile              Show what teammates see about you, or change it

@@ -10,9 +10,9 @@
 {{else if $d.Mine}}
 {{else if $d.Alone}}<p class="lead">{{t "Baton gets useful with the second person."}}</p>{{if .Me.Admin}}<p class="acts"><a class="btn" href="/team#invite">{{t "Invite a teammate"}}</a></p>{{else}}<p class="lead">{{t "Ask your admin who else is coming."}}</p>{{end}}
 {{else}}<p class="lead">{{t "When a teammate asks you something or hands you work, it is here and stays until you deal with it."}}</p>
-<p>{{if $d.On}}{{t "Things to say to your AI on %s:" $d.On}}{{else}}{{t "Things to say to your AI:"}}{{end}}</p><ul class="lines">{{range $d.Try}}<li><q>{{.}}</q></li>{{end}}</ul>{{end}}
+<p>{{if $d.On}}{{t "While you work with your AI on %s, you can say:" $d.On}}{{else}}{{t "While you work with your AI, you can say:"}}{{end}}</p><ul class="lines">{{range $d.Try}}<li><q>{{.}}</q></li>{{end}}</ul>{{end}}
 {{template "alerts" .}}
-{{if $d.Joined}}<p class="note plainnote"><span class="crew" aria-hidden="true">{{range $d.Joined}}{{template "face" .}}{{end}}</span><b>{{t "%s joined." (names $d.Joined)}}</b>{{sp}}<span>{{t "Say to your AI: “Send this to %s.”" (index $d.Joined 0).First}}</span></p>{{end}}
+{{if $d.Joined}}<p class="note plainnote"><span class="crew" aria-hidden="true">{{range $d.Joined}}{{template "face" .}}{{end}}</span><b>{{t "%s joined." (names $d.Joined)}}</b>{{sp}}<span>{{t "To hand %[1]s what you are working on, tell your AI: “Send this to %[1]s.”" (index $d.Joined 0).First}}</span></p>{{end}}
 {{if $d.Mine}}<h2>{{t "Your tasks"}}</h2><ul class="rows">{{range $d.Mine}}{{template "row" .}}{{end}}</ul>{{end}}
 </div>
 <div>

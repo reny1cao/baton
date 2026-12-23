@@ -331,3 +331,20 @@ func TestOnlyRealPicturesAreShown(t *testing.T) {
 		}
 	}
 }
+
+// A sentence that names whoever invited stays hidden until a name is known, so that nobody ever reads "§".
+func TestANameIsNeverMissingFromASentence(t *testing.T) {
+	page, err := siteFiles.ReadFile("site/join.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tag := range regexp.MustCompile(`<[a-z]+ [^>]*data-if="by"[^>]*>`).FindAllString(string(page), -1) {
+		if !strings.Contains(tag, "hidden") {
+			t.Errorf("%s shows before the name is known", tag)
+		}
+	}
+	none := string(page)[strings.Index(string(page), `data-state="none"`):]
+	if none = none[:strings.Index(none, `data-state="off"`)]; strings.Contains(none, "§") {
+		t.Error("a link without its key cannot know who invited")
+	}
+}

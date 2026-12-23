@@ -140,11 +140,12 @@ if (alerts) {
   const always = !!$('.devices'), later = 'baton-alerts-later', key = alerts.dataset.key
   const ios = 'standalone' in navigator, able = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window && key
   const remembered = () => { try { return localStorage.getItem(later) } catch { return null } }
-  const state = (name) => { all('[data-when]', alerts).forEach((d) => show(d, d.dataset.when === name)); show(alerts, !!name && (always || ['ask', 'install'].includes(name) && !remembered())) }
+  const state = (name) => { all('[data-when]', alerts).forEach((d) => show(d, d.dataset.when === name)); show(alerts, !!name && (always || ['ask', 'install', 'wechat'].includes(name) && !remembered())) }
   if (always) all('[data-alerts=later]', alerts).forEach((x) => x.remove())
   const bytes = (s) => Uint8Array.from(atob(s.replaceAll('-', '+').replaceAll('_', '/')), (c) => c.charCodeAt(0))
   const tell = (sub, method) => send('/push', { endpoint: sub.endpoint, keys: sub.toJSON().keys }, method)
   const see = async () => {
+    if (/MicroMessenger/.test(navigator.userAgent)) return state('wechat')
     if (!able) return state(ios && !navigator.standalone ? 'install' : 'no')
     if (Notification.permission === 'denied') { all('[data-on]', alerts).forEach((x) => show(x, (x.dataset.on === 'app') === ios)); return state('blocked') }
     const reg = await navigator.serviceWorker.getRegistration()

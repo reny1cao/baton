@@ -1,6 +1,7 @@
 {{template "top" .}}
 <div class="wide one">
 <h1>{{t "Projects"}}</h1>
+{{if .Data}}<p class="fine key">{{t "In each bar, the first colour does the task and the second checks it. The further right, the closer to done."}}</p>{{end}}
 {{range .Data}}<section class="proj"><h2><a href="/p/{{.Name}}">{{.Name}}</a></h2>
 <p class="fine">{{with .Plan}}{{.Title}} · {{end}}{{if .Tasks}}{{if .Open}}{{t "%d of %d tasks done" (len .Closed) (len .Tasks)}}{{else}}{{t "All %d tasks done" (len .Tasks)}}{{end}} · {{end}}{{ago .Last}}</p>
 {{if .Lanes}}<ul class="field">{{range .Lanes}}<li><a href="/m/{{.ID}}">{{template "face" .Who}}<span>{{.Title}}</span>{{template "lane" .Lane}}</a></li>{{end}}</ul>{{end}}</section>
