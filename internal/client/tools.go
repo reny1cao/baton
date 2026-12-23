@@ -676,11 +676,11 @@ func editHook(text string, l *Launch, t *Tool, system string) (string, error) {
 		return "", err
 	}
 	if want == nil {
-		// Leave no empty shells behind, unless somebody left a comment in there.
-		if now, err := hujson.Parse([]byte(strings.TrimPrefix(text, "\ufeff"))); err != nil || !now.Find(pointer("hooks")).IsStandard() {
-			return text, err
-		}
 		if len(ours) > 0 && left == 0 {
+			// Leave no empty shells behind, unless somebody left a comment in there.
+			if now, err := hujson.Parse([]byte(strings.TrimPrefix(text, "\ufeff"))); err != nil || !now.Find(pointer("hooks")).IsStandard() {
+				return text, err
+			}
 			if len(doc.Hooks) == 1 {
 				return editJSON(text, nil, "hooks")
 			}

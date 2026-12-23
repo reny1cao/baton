@@ -368,3 +368,27 @@ func TestCommentsBesideHooksStay(t *testing.T) {
 		same(t, len(hooksOf(t, next, "UserPromptSubmit")), 1+strings.Count(text, "mine"), next)
 	}
 }
+
+func TestNoHookMeansNoChange(t *testing.T) {
+	for _, text := range []string{"", "{}", "{ \"model\": \"x\" } // mine\n", "{ \"hooks\": {} }", "{ \"hooks\": { \"Stop\": [] /* mine */ } }", "\ufeff{ \"hooks\": { \"UserPromptSubmit\": [] } }"} {
+		for _, tl := range Tools {
+			if tl.hook == nil {
+				continue
+			}
+			for _, system := range []string{"linux", "windows"} {
+				out, err := editHook(text, nil, tl, system)
+				if err != nil {
+					t.Error(tl.ID, system, text, err)
+				}
+				same(t, out, text, tl.ID, system)
+			}
+			if tl.ID != "claude-code" { // on Windows only Claude Code gets one
+				out, err := editHook(text, launch, tl, "windows")
+				if err != nil {
+					t.Error(tl.ID, text, err)
+				}
+				same(t, out, text, tl.ID)
+			}
+		}
+	}
+}
