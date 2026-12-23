@@ -37,8 +37,12 @@ func TestEverySentenceIsInChinese(t *testing.T) {
 	}
 	verb := regexp.MustCompile(`%(?:\[\d\])?([sd])`)
 	verbs := func(s string) string {
-		n := map[string]int{}
+		n, said := map[string]int{}, map[string]bool{}
 		for _, m := range verb.FindAllStringSubmatch(s, -1) {
+			if strings.Contains(m[0], "[") && said[m[0]] {
+				continue // the same word, said twice
+			}
+			said[m[0]] = true
 			n[m[1]]++
 		}
 		return strings.Repeat("s", n["s"]) + strings.Repeat("d", n["d"])

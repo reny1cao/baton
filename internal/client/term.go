@@ -34,6 +34,9 @@ func paint(code, s string) string {
 func bold(s string) string { return paint("1", s) }
 func dim(s string) string  { return paint("2", s) }
 
+// Bold is for headings.
+func Bold(s string) string { return bold(s) }
+
 // Headline is the one thing to know, with the baton in front of it.
 func Headline(s string) string {
 	if !colors {
@@ -53,13 +56,16 @@ func (t *Team) paint(user, s string) string {
 }
 
 // lane draws where a task is: the baton on its way from the owner to the reviewer.
-func (t *Team) lane(x *TaskNow) string {
+func (t *Team) lane(x *TaskNow, me string) string {
 	const long = 14
 	at := map[State]int{Blocked: 4, InProgress: 5, ChangesRequested: 5, InReview: 9, Done: long - 4}[x.State]
 	stick := t.paint(x.Owner, "━━") + t.paint(first(x.Reviewer, x.Owner), "━━")
 	state := map[State]string{Open: "not started", InReview: "in review", ChangesRequested: "changes wanted", Blocked: "stuck", InProgress: "under way"}[x.State]
 	if state == "" {
 		state = Words(string(x.State))
+	}
+	if x.State == InReview && x.Reviewer == me {
+		state = "with you for review"
 	}
 	if w := x.Waits(); len(w) > 0 {
 		state = "waits for " + t.Named(w[0].Owner)
@@ -83,11 +89,11 @@ func (t *Team) forPerson(b *Board, w Waiting, me string) string {
 	entry := func(who, what, title, meta string) string {
 		who, what, title, meta = plain(who), plain(what), plain(title), plain(meta)
 		if what != "" {
-			what = "  " + strings.Replace(what, who, t.paint(userOf(t, who), who), 1) + "\n"
+			return "  " + strings.Replace(what, who, t.paint(userOf(t, who), who), 1) + dim(" · "+meta) + "\n" + indent(titled(title), "  ")
 		}
-		return what + indent(titled(title), "  ") + "\n  " + dim(meta)
+		return indent(titled(title), "  ") + "\n  " + dim(meta)
 	}
-	about := func(m *Msg) string { return Join(" · ", m.Env.ID, m.Env.Project, ago(age(m))) }
+	about := func(m *Msg) string { return Join(" · ", m.Env.ID, m.Env.Project, lately(age(m))) }
 	said := func(m *Msg) string {
 		what, title := Happened(m, t, b, me, English)
 		if m.Env.Kind == Answer || m.Env.Kind == Note {
@@ -101,7 +107,7 @@ func (t *Team) forPerson(b *Board, w Waiting, me string) string {
 	}
 	task := func(what string) func(x *TaskNow) string {
 		return func(x *TaskNow) string {
-			return entry(t.Named(x.Owner), what, unfence(x.Title), Join(" · ", x.ID, x.Project)) + "\n  " + t.lane(x)
+			return entry(t.Named(x.Owner), what, unfence(x.Title), Join(" · ", x.ID, x.Project)) + "\n  " + t.lane(x, me)
 		}
 	}
 	block := func(title string, items ...[]string) {
@@ -127,7 +133,7 @@ func (t *Team) forPerson(b *Board, w Waiting, me string) string {
 	block("Answers", each(w.Answers, said))
 	block("Your tasks", each(w.Tasks, task("")))
 	block("New since you last looked", each(w.Updates, said))
-	block("Others have this from you", each(w.Sent, func(m *Msg) string {
+	block("Waiting on others", each(w.Sent, func(m *Msg) string {
 		who, what := b.waitsFor(m), "has not picked it up yet"
 		if m.Env.Kind == Question {
 			who, what = m.Env.To, "has not answered yet"
@@ -137,7 +143,23 @@ func (t *Team) forPerson(b *Board, w Waiting, me string) string {
 	}), each(w.Given, func(x *TaskNow) string {
 		return entry(t.Named(x.Reviewer), t.Named(x.Reviewer)+" has your work to review", unfence(x.Title), Join(" · ", x.ID, x.Project))
 	}))
-	return strings.Join(parts, "\n\n") + "\n\n" + dim("Read one: "+CommandName()+" read ID     In a browser: "+CommandName()+" open")
+	return strings.Join(parts, "\n\n") + "\n\n" + dim("Read one: "+CommandName()+" read ID     Answer: tell your AI, or "+CommandName()+" open")
+}
+
+// Row is one line of a list: what it is, and dim what to know about it.
+func Row(name, about string) string { return "  " + bold(plain(name)) + "  " + dim(plain(about)) }
+
+// lately is ago for a person, who wants to know the minute.
+func lately(d time.Duration) string {
+	switch {
+	case d < time.Minute:
+		return "just now"
+	case d < time.Hour:
+		return fmt.Sprintf("%d min ago", int(d.Minutes()))
+	case d < 24*time.Hour:
+		return fmt.Sprintf("%d h ago", int(d.Hours()))
+	}
+	return ago(d)
 }
 
 // titled is a title in bold, and what was said about it.
@@ -242,7 +264,7 @@ func (b *Baton) Phone(ctx context.Context, say Printer) error {
 	if err != nil {
 		return err
 	}
-	say("%s\n\n%s\nIt works once, for one hour, and only for your own phone: it opens your mail.\nNo camera? Send yourself this link:\n%s", Headline("Point your phone's camera here."), code, l.Link)
+	say("%s\n\n%s\nIt works once, for one hour, and only for your own phone:\nwhoever opens it can read and answer your messages.\nNo camera? Send yourself this link:\n%s", Headline("Point your phone's camera here."), code, l.Link)
 	if !colors {
 		return nil // nobody watches
 	}

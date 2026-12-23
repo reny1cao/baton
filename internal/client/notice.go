@@ -148,7 +148,7 @@ func Happened(m *Msg, t *Team, b *Board, me string, say Say) (what, about string
 		case e.Status == "cancelled":
 			return say("%s cancelled a task", who), about
 		}
-		return say("%s is working on it", who), about
+		return say("%s is working on this", who), about
 	case Share:
 		if e.Share != nil && e.Share.Type == "design" {
 			if e.Share.Final {

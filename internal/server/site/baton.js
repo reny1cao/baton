@@ -61,7 +61,7 @@ if (join) {
     const people = i.people ?? []
     all('[data-if=people]', el).forEach((x) => show(x, people.length > 0))
     all('[data-fill=faces]', el).forEach((x) => x.replaceChildren(...people.map((p) => Object.assign(document.createElement('span'), { className: `face c${p.Color}`, textContent: p.Initials, ariaHidden: 'true' }))))
-    set('crew', new Intl.ListFormat(document.documentElement.lang, { type: 'conjunction' }).format(people.map((p) => p.Name)))
+    set('crew', new Intl.ListFormat(document.documentElement.lang, { type: 'conjunction' }).formatToParts(people.map((p) => p.Name)).map((x) => x.value === '和' ? ' 和 ' : x.value).join(''))
   }
   const enter = async (b, el) => {
     b.disabled = true
@@ -141,11 +141,12 @@ if (alerts) {
   const ios = 'standalone' in navigator, able = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window && key
   const remembered = () => { try { return localStorage.getItem(later) } catch { return null } }
   const state = (name) => { all('[data-when]', alerts).forEach((d) => show(d, d.dataset.when === name)); show(alerts, !!name && (always || ['ask', 'install'].includes(name) && !remembered())) }
+  if (always) all('[data-alerts=later]', alerts).forEach((x) => x.remove())
   const bytes = (s) => Uint8Array.from(atob(s.replaceAll('-', '+').replaceAll('_', '/')), (c) => c.charCodeAt(0))
   const tell = (sub, method) => send('/push', { endpoint: sub.endpoint, keys: sub.toJSON().keys }, method)
   const see = async () => {
     if (!able) return state(ios && !navigator.standalone ? 'install' : 'no')
-    if (Notification.permission === 'denied') { all('[data-on]', alerts).forEach((x) => show(x, (x.dataset.on === 'app') === !!navigator.standalone)); return state('blocked') }
+    if (Notification.permission === 'denied') { all('[data-on]', alerts).forEach((x) => show(x, (x.dataset.on === 'app') === ios)); return state('blocked') }
     const reg = await navigator.serviceWorker.getRegistration()
     state(Notification.permission === 'granted' && await reg?.pushManager.getSubscription() ? 'on' : 'ask')
   }

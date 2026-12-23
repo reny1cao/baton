@@ -27,46 +27,70 @@ const help = `Baton %s. Your team's AI tools hand each other work.
 
 Say it to your AI: "Send this to Alex." "Ask Alex about the API." "Anything for me?"
 
+Usage: baton COMMAND        More about one: baton help COMMAND
+
 See it yourself
-  baton open                 The team in your browser: what waits for you, who does what
-  baton phone                The same on your phone, with notifications
-  baton inbox                What waits for you, here in the terminal
-  baton read ID              One message with everything said about it
+  baton open                 Open the team in your browser: what waits, who does what
+  baton phone                Open it on your phone, with notifications
+  baton inbox                Show what waits for you, here in the terminal
+  baton read ID              Show one message and everything said about it
   baton search WORDS         Find a message
-  baton project [NAME]       One project, or all of them
-  baton team                 Who is on the team
+  baton project [NAME]       Show one project, or list them all
+  baton team                 Show who is on the team
 
 Bring people in
-  baton invite "Alex Kim"    A link to send them. Options: baton help invite
-  baton deploy               Start a team server. Options: baton help deploy
+  baton invite NAME          Create a link to send them
+  baton remove USER          Remove someone from the team. It asks first
+  baton deploy               Start or update a team server
 
-Settings
-  baton profile              What teammates see about you
-                             [--name …] [--role …] [--knows a,b]
-  baton notify [on | off]    Tell you when something arrives. Alone, it shows a test
-  baton clients              AI tools set up on this computer. [--add ID | --print]
-  baton device               A link for another computer of yours
-  baton devices [USER]       What is signed in as you
-  baton revoke USER [DEVICE] Sign out a device, or remove someone from the team
-  baton doctor               Check everything
-  baton resend               Send again what the server once refused
+You and your devices
+  baton profile              Show or change what teammates see about you
+  baton notify [on | off]    Turn pop-ups on this computer on or off
+  baton devices              List where you are signed in
+  baton devices add          Create a link for another computer of yours
+  baton devices remove ID    Sign one of them out
+
+This computer
+  baton clients              Choose the AI tools that Baton is set up in
+  baton doctor               Check that everything works
+  baton resend               Try again to send what failed
   baton update               Get the version your team server has
-  baton leave                Undo everything on this computer
-  baton langmail             General mail tools (Langmail MCP) for this mailbox, over stdio
+  baton leave                Disconnect this computer and remove Baton from it
 `
 
 // more is what a command says about itself when its line above is not enough.
 var more = map[string]string{
-	"invite": `baton invite NAME          A link that brings someone into the team. It works once.
+	"invite": `baton invite NAME          Create a link that brings someone into the team. It works once.
 
-  "Alex Kim" or alex       Their name, or the username they get
+  NAME                     Their full name, or a username such as alex
   --role "Backend"         What they do. Teammates and their AI see it
   --knows api,billing      What people can ask them about
   --admin                  They may invite and remove people too
-  --hours 48               How long the link works, up to 720
-  --again                  The same person, coming back to their old mailbox
+  --hours 48               Hours until the link expires (default 48, at most 720)
+  --again                  Bring back someone who left. They get their old messages
 
 Example: baton invite "Alex Kim" --role Backend --knows api,billing`,
+	"profile": `baton profile              Show what teammates see about you, or change it
+
+  --name "Alex Kim"        Your name
+  --role "Backend"         What you do
+  --knows api,billing      What people can ask you about`,
+	"notify": `baton notify               Say if pop-ups are on for this computer
+
+  baton notify on          Turn them on, and show one
+  baton notify off         Turn them off. New messages still wait in your inbox
+  baton notify test        Show one`,
+	"clients": `baton clients              Choose the AI tools that Baton is set up in
+
+  --add cursor,codex       Set these up, also when Baton did not find them
+  --print                  Show the entry for any other AI tool that speaks MCP`,
+	"devices": `baton devices              List where you are signed in
+
+  baton devices add        Create a link for another computer of yours
+  baton devices remove ID  Sign one of them out. Its name works too
+  baton devices USER       List someone else's. Admins only`,
+	"revoke":   `baton revoke USER ID       Sign out one device of someone. Admins only. USER alone removes the person`,
+	"langmail": `baton langmail             General mail tools (Langmail MCP) for your team mailbox. An AI tool runs this, not you`,
 	"deploy": `baton deploy               Start a team server on this computer. It needs Docker.
 
   --team "Harbor"          What the team is called
@@ -84,8 +108,13 @@ Run it again to update: people, mail and settings stay.
 Example: baton deploy --team Harbor --owner renyi --domain team.example.com`,
 }
 
+var headings = regexp.MustCompile(`(?m)^[A-Z][A-Za-z ]+$`)
+
 // about finds what the help says about one command.
 func about(cmd string) string {
+	if cmd == "device" { // its name before 0.2
+		cmd = "devices"
+	}
 	if text := more[cmd]; text != "" {
 		return text
 	}
@@ -286,7 +315,21 @@ func run(ctx context.Context, cmd string, args []string, o options) error {
 	case "langmail":
 		return langmail()
 	}
-	known := []string{"resend", "open", "phone", "invite", "device", "team", "profile", "inbox", "read", "search", "project", "devices", "revoke"}
+	// The words of the help, and the older ones for the same.
+	switch {
+	case cmd == "devices" && arg(0) == "add":
+		cmd, args = "device", args[1:]
+	case cmd == "devices" && arg(0) == "remove":
+		if cmd = "sign out"; arg(1) == "" {
+			return usage("devices remove ID")
+		}
+		args = args[1:]
+	case cmd == "remove":
+		if cmd = "revoke"; len(args) != 1 {
+			return usage("remove USER")
+		}
+	}
+	known := []string{"sign out", "resend", "open", "phone", "invite", "device", "team", "profile", "inbox", "read", "search", "project", "devices", "revoke"}
 	if !slices.Contains(known, cmd) {
 		return unknown(cmd)
 	}
@@ -329,7 +372,14 @@ func run(ctx context.Context, cmd string, args []string, o options) error {
 		if i.Text == "" { // a server from before invites had words
 			i.Text = i.Link
 		}
-		say("%s\n\n%s\n\nIt works once, for %d hours, on a phone or a computer. You will be told when they are in.%s", client.Headline("Send this to them, privately."), i.Text, i.Hours, here(i.Link))
+		if i.Name == "" {
+			i.Name = strings.Join(args, " ")
+		}
+		as := ""
+		if o.role != "" {
+			as = " (" + o.role + ")"
+		}
+		say("%s\n\n%s\n\nIt works once, for %d hours, on a phone or a computer. You get a notification when they are in.%s", client.Headline("An invite for "+i.Name+as+". Send these two lines privately:"), i.Text, i.Hours, here(i.Link))
 	case "resend":
 		return b.Resend(ctx, say)
 	case "team":
@@ -373,11 +423,27 @@ func run(ctx context.Context, cmd string, args []string, o options) error {
 			return err
 		}
 		for _, d := range all {
-			say("- %s (%s), added %.10s", d.Name, d.ID, d.CreatedAt)
+			say("%s", client.Row(d.Name, d.ID+" · since "+fmt.Sprintf("%.10s", d.CreatedAt)))
 		}
 		if len(all) == 0 {
 			say("No devices.")
+		} else if who == b.Me() {
+			say("\nAdd one: baton devices add     Sign one out: baton devices remove ID")
 		}
+	case "sign out":
+		all, err := b.Devices(ctx, b.Me())
+		if err != nil {
+			return err
+		}
+		id := strings.Join(args, " ")
+		i := slices.IndexFunc(all, func(d client.Device) bool { return d.ID == id || strings.EqualFold(d.Name, id) })
+		if i < 0 {
+			return fmt.Errorf("You have no device %q. See them all: baton devices", id)
+		}
+		if err := b.Hub.Call(ctx, "DELETE", "/api/members/"+b.Me()+"/devices/"+all[i].ID, nil, nil); err != nil {
+			return err
+		}
+		say("%s is signed out.", all[i].Name)
 	case "revoke":
 		if arg(0) == "" {
 			return usage("revoke USER [DEVICE-ID]")
@@ -442,7 +508,7 @@ func main() {
 				err = unknown(words[0])
 				break
 			}
-			fmt.Printf(help, version)
+			fmt.Print(headings.ReplaceAllStringFunc(fmt.Sprintf(help, version), client.Bold))
 			return
 		}
 	}

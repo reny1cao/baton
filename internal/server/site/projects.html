@@ -4,6 +4,6 @@
 {{range .Data}}<section class="proj"><h2><a href="/p/{{.Name}}">{{.Name}}</a></h2>
 <p class="fine">{{with .Plan}}{{.Title}} · {{end}}{{if .Tasks}}{{if .Open}}{{t "%d of %d tasks done" (len .Closed) (len .Tasks)}}{{else}}{{t "All %d tasks done" (len .Tasks)}}{{end}} · {{end}}{{ago .Last}}</p>
 {{if .Lanes}}<ul class="field">{{range .Lanes}}<li><a href="/m/{{.ID}}">{{template "face" .Who}}<span>{{.Title}}</span>{{template "lane" .Lane}}</a></li>{{end}}</ul>{{end}}</section>
-{{else}}<p class="lead">{{t "No projects yet. One starts when somebody shares something in it. Say to your AI:"}}</p><ul class="lines"><li><q>{{t "Share what we found out with the team, in the project “launch”."}}</q></li></ul>{{end}}
+{{else}}<p class="lead">{{t "No projects yet. One starts when somebody shares something in it. Say to your AI:"}}</p><ul class="lines"><li><q>{{t "Share what we found out with the team, in the project ‘launch’."}}</q></li></ul>{{end}}
 </div>
 {{template "end" .}}

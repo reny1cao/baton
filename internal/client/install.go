@@ -445,7 +445,7 @@ func Leave(ctx context.Context, say Printer) error {
 	if err := removeHome(); err != nil {
 		return fmt.Errorf("%s could not be removed: %w", Home(), err)
 	}
-	say("Removed from this computer. Your mail is still on the team server.")
+	say("Removed from this computer. Your messages are still on the team server.")
 	return nil
 }
 
@@ -474,6 +474,14 @@ func SetNotify(to string, say Printer) error {
 		return err
 	}
 	switch to {
+	case "":
+		if c.Quiet() {
+			say("Pop-ups are off on this computer. Turn them on: %s notify on", CommandName())
+		} else {
+			say("Pop-ups are on for this computer. See one: %s notify test     Turn them off: %s notify off", CommandName(), CommandName())
+		}
+		return nil
+	case "test":
 	case "on", "off":
 		on := to == "on"
 		if c.Notify = &on; on {
@@ -482,13 +490,12 @@ func SetNotify(to string, say Printer) error {
 		if err := c.Save(); err != nil {
 			return err
 		}
-	case "":
 	default:
-		return errors.New("Usage: baton notify [on | off]")
+		return errors.New("Usage: baton notify [on | off | test]")
 	}
 	switch {
 	case to == "off":
-		say("Off. New mail still waits in your inbox.")
+		say("Off. New messages still wait in your inbox.")
 	case c.Quiet():
 		say("Off. Turn it on with: %s notify on", CommandName())
 	default:

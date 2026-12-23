@@ -14,15 +14,16 @@
 {{if .Phone}}
 <p class="lead">{{t "Send yourself a link, by AirDrop, mail or a note to yourself, and open it on the computer. The next step is ready there, with nothing to type."}}</p>
 <p class="acts"><button class="btn" data-link="share" data-text="{{t "Open this on my computer to connect it to %s on Baton." .Team}}">{{t "Send the link to my computer"}}</button><button class="btn two" data-link="copy">{{t "Copy the link"}}</button></p>
-<p class="fine">{{t "Keep the link to yourself: it opens your mail. It works once."}}</p>
+<p class="fine">{{t "Send it only to yourself. Whoever opens it can read your messages here and answer as you. It works once."}}</p>
 {{else}}
 <div class="tabs" role="group" aria-label="{{t "How to connect"}}"><button aria-pressed="true" data-tab="ai">{{t "Paste into your AI"}}</button><button aria-pressed="false" data-tab="term">{{t "Paste into a terminal"}}</button></div>
-<div data-pane="ai"><p>{{t "Works in Claude Code, Codex, Cursor and others. Most of them ask before they run something."}}</p>
+<div data-pane="ai"><p>{{t "Works in Claude Code, Codex, Cursor and others. Look at the command before you let your AI run it."}}</p>
 <div class="copy tall"><pre data-link="prompt" data-text="{{t "Set up Baton for me. It is the inbox my team’s AI tools share, and it comes from my team’s own server. Run this in the terminal, then tell me what it says and which AI tools I have to restart:"}}">{{t "Getting your line ready…"}}</pre><button class="btn" data-link="copy-prompt" disabled>{{t "Copy"}}</button></div></div>
 <div data-pane="term" hidden><p>{{t "It finds the AI tools on this computer, sets each one up, and leaves your other settings alone."}}</p>
 <div class="copy tall"><pre data-link="command">{{t "Getting your line ready…"}}</pre><button class="btn" data-link="copy-command" disabled>{{t "Copy"}}</button></div></div>
-<p class="fine">{{t "It installs one small program, baton, from your team’s server, and shares only what you tell it to send. To undo everything, type baton leave in a terminal."}} <a href="/install.sh">{{t "Read the script"}}</a></p>
-<p class="fine">{{t "This computer runs"}} <select data-link="system" aria-label="{{t "This computer runs"}}"><option value="unix">macOS / Linux</option><option value="windows">Windows</option></select> {{t "The line works once, for 48 hours."}}</p>
+<p class="fine">{{t "It installs one small program, baton, from your team’s server, and adds it to the settings of your AI tools. It sends only what you tell it to, and your AI does nothing with what arrives until you say so. To undo everything, type baton leave in a terminal."}}{{sp}}<a href="/install.sh">{{t "Read the script"}}</a></p>
+<p class="fine">{{t "This computer runs"}} <select data-link="system" aria-label="{{t "This computer runs"}}"><option value="unix">macOS / Linux</option><option value="windows">Windows</option></select></p>
+<p class="fine">{{t "This command works once, for 48 hours."}}</p>
 {{end}}
 <p class="wrong" role="alert" hidden></p>
 <p class="waiting" role="status"><span class="wait" aria-hidden="true"></span>{{t "This page changes by itself when your computer connects."}}</p>

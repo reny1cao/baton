@@ -306,7 +306,7 @@ func TestALateInviteSaysWhoCanMakeANewOne(t *testing.T) {
 	}
 	_, _, head := surf(t, "POST", hub.URL+"/in", "", `{"token":"`+invitation(t, hub.URL, "renyi", `{"user":"renyi"}`)+`"}`)
 	cookie, _, _ := strings.Cut(head.Get("Set-Cookie"), ";")
-	if _, page, _ := surf(t, "GET", hub.URL+"/team", cookie, ""); !strings.Contains(page, "the invite expired") {
+	if _, page, _ := surf(t, "GET", hub.URL+"/team", cookie, ""); !strings.Contains(page, "invite expired") {
 		t.Error("the inviter does not learn that Mei never came")
 	}
 	// The new one is for the same person, with what was said about them.

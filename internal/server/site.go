@@ -72,7 +72,7 @@ func newSite() (*site, error) {
 	s.mark = sha(all.String())[:12]
 	s.pages = template.New("").Funcs(template.FuncMap{
 		// These need a page, so each page brings its own.
-		"t": fmt.Sprintf, "names": func([]face) string { return "" }, "ago": fmt.Sprint, "left": fmt.Sprint, "face": func(string) face { return face{} }, "size": sizeOf, "md": markdown, "asset": s.asset, "lower": strings.ToLower,
+		"t": fmt.Sprintf, "names": func([]face) string { return "" }, "sp": func() string { return " " }, "ago": fmt.Sprint, "left": fmt.Sprint, "face": func(string) face { return face{} }, "size": sizeOf, "md": markdown, "asset": s.asset, "lower": strings.ToLower,
 	})
 	for name, data := range files {
 		if strings.HasSuffix(name, ".html") {
@@ -315,7 +315,7 @@ func (h *Hub) render(w http.ResponseWriter, status int, name string, v *view) er
 	if err != nil {
 		return err
 	}
-	page.Funcs(template.FuncMap{"t": v.say, "ago": v.ago, "face": v.face, "left": v.left, "names": v.names})
+	page.Funcs(template.FuncMap{"t": v.say, "ago": v.ago, "face": v.face, "left": v.left, "names": v.names, "sp": v.space})
 	var b bytes.Buffer
 	if err := page.ExecuteTemplate(&b, name, v); err != nil {
 		return err
@@ -359,7 +359,7 @@ func (h *Hub) sorry(w http.ResponseWriter, r *http.Request, status int, message 
 		_ = h.render(w, 401, "welcome", h.stranger(v, r))
 		return
 	case status >= 500:
-		d.Title, d.Text, d.Again = v.say("Baton is catching its breath"), v.say("The team server is starting or has a problem. Your mail is safe. This page tries again by itself."), true
+		d.Title, d.Text, d.Again = v.say("Baton is catching its breath"), v.say("The team server is starting or has a problem. Your messages are safe. This page tries again by itself."), true
 	}
 	v.Title, v.Data = d.Title, d
 	if err := h.render(w, status, "trouble", v); err != nil {
@@ -781,6 +781,14 @@ func (v *view) row(m *wire.Msg, b *client.Board, team *client.Team) row {
 	return x
 }
 
+// space goes after a sentence or a colon. Chinese full stops and colons bring their own.
+func (v *view) space() string {
+	if v.Lang == "zh" {
+		return ""
+	}
+	return " "
+}
+
 func each[T, R any](items []T, f func(T) R) []R {
 	out := make([]R, len(items))
 	for i, x := range items {
@@ -926,6 +934,7 @@ type home struct {
 	Count                  int
 	Computer, Alone        bool
 	Try                    []string // things to say to one's AI
+	On                     string   // the computer that this AI is on, when there is one
 	Joined                 []face
 	Off                    *row         // what was just taken off the list
 	Devices                []deviceView // that can read this person\'s mail since yesterday
@@ -954,7 +963,6 @@ func (h *Hub) home(w http.ResponseWriter, r *http.Request, v *view, b *client.Bo
 	d.Count = len(x.Questions) + len(x.Handoffs) + len(x.Reviews)
 	for _, t := range x.Tasks {
 		n := v.task(t)
-		n.What = v.say("Your task")
 		d.Mine = append(d.Mine, n)
 	}
 	for _, t := range x.Given {
@@ -991,6 +999,12 @@ func (h *Hub) home(w http.ResponseWriter, r *http.Request, v *view, b *client.Bo
 				label, web := strings.CutSuffix(x.Name, browserMark)
 				d.Devices = append(d.Devices, deviceView{x, label, web, false})
 			}
+		}
+	}
+	if i := slices.IndexFunc(have, func(x client.Device) bool { return !strings.HasSuffix(x.Name, browserMark) }); i >= 0 && len(have) > 0 {
+		d.On = have[i].Name
+		if slices.ContainsFunc(have[i+1:], func(x client.Device) bool { return !strings.HasSuffix(x.Name, browserMark) }) {
+			d.On = ""
 		}
 	}
 	d.Try = v.tries()
@@ -1148,10 +1162,10 @@ func (h *Hub) message(w http.ResponseWriter, r *http.Request, v *view, b *client
 		d.After = each(t.After, v.task)
 		d.CanReview = t.Reviewer == v.Me.User && t.State == client.InReview
 		if t.Owner == v.Me.User && t.IsOpen() && t.State != client.InReview && len(t.Waits()) == 0 {
-			d.Tell = v.say("Start on my task “%s” in Baton.", t.Title)
+			d.Tell = v.say("Start on my task ‘%s’ in Baton.", t.Title)
 		}
 		if d.CanReview {
-			d.Tell = v.say("Review %s’s work on “%s” in Baton.", v.name(t.Owner), t.Title)
+			d.Tell = v.say("Review %s’s work on ‘%s’ in Baton.", v.name(t.Owner), t.Title)
 		}
 		all = slices.DeleteFunc(all, func(x *wire.Msg) bool { return x.Env.Kind == wire.Assign })
 	} else {
@@ -1172,7 +1186,7 @@ func (h *Hub) message(w http.ResponseWriter, r *http.Request, v *view, b *client
 			mine = slices.Contains(board.WaitsFor(m), v.Me.User)
 			d.CanTake = mine && !m.Done
 			if d.CanTake {
-				d.Tell = v.say("Continue %s’s work on “%s” from Baton.", v.name(m.From), d.Title)
+				d.Tell = v.say("Continue %s’s work on ‘%s’ from Baton.", v.name(m.From), d.Title)
 			}
 			if m.Mine {
 				d.Waiting = each(board.WaitsFor(m), v.face)

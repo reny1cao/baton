@@ -4,13 +4,13 @@
 <p class="crumb"><a href="/projects">← {{t "Projects"}}</a></p>
 <h1>{{$d.Name}}</h1>
 {{if $d.Tasks}}<h2>{{t "Who does what"}}{{if $d.Open}} <small>{{t "%d of %d tasks done" (len $d.Closed) (len $d.Tasks)}}</small>{{end}}</h2>
-<p class="fine key">{{t "Left: who does it. Right: who checks it."}}</p>
+<p class="fine key">{{t "In each bar, the first colour does the task and the second checks it. The further right, the closer to done."}}</p>
 <ul class="field">{{range $d.Lanes}}<li><a href="/m/{{.ID}}">{{template "face" .Who}}<span><small>{{.Who.Name}}</small>{{.Title}}</span>{{template "lane" .Lane}}</a></li>{{end}}{{range $d.Closed}}<li class="over"><a href="/m/{{.ID}}">{{template "face" .Who}}<span><small>{{.Who.Name}}</small>{{.Title}}</span>{{template "lane" .Lane}}</a></li>{{end}}</ul>{{end}}
 <div class="cols">
 {{with $d.Plan}}<section><h2>{{if $d.Final}}{{t "The plan"}}{{else}}{{t "Proposed, not final"}}{{end}}</h2><p><a href="/m/{{.ID}}"><b>{{.Title}}</b></a></p>{{with $d.PlanText}}<div class="short">{{md .}}</div>{{end}}<p class="fine">{{.Who.Name}} · {{ago .At}}</p></section>{{end}}
 {{if $d.Decisions}}<section><h2>{{t "Decided"}}</h2><ul class="facts">{{range $d.Decisions}}<li><a href="/m/{{.ID}}">{{.Decision.Decision}}</a>{{with .Why}}<small>{{.}}</small>{{end}}</li>{{end}}</ul></section>{{end}}
 {{if $d.Questions}}<section><h2>{{t "Questions without an answer"}}</h2><ul class="rows small">{{range $d.Questions}}{{template "row" .}}{{end}}</ul></section>{{end}}
-{{if $d.Shared}}<section><h2>{{t "Shared by the team"}}</h2><ul class="rows small">{{range $d.Shared}}{{template "row" .}}{{end}}</ul>{{if and $d.Missing (not $d.Final)}}<p class="fine">{{t "Nothing yet from"}} {{range $i, $f := $d.Missing}}{{if $i}}, {{end}}{{$f.Name}}{{end}}</p>{{end}}</section>{{end}}
+{{if $d.Shared}}<section><h2>{{t "Shared by the team"}}</h2><ul class="rows small">{{range $d.Shared}}{{template "row" .}}{{end}}</ul>{{if and $d.Missing (not $d.Final)}}<p class="fine">{{t "Nothing yet from"}}{{sp}}{{range $i, $f := $d.Missing}}{{if $i}}, {{end}}{{$f.Name}}{{end}}</p>{{end}}</section>{{end}}
 </div>
 {{if not $d.Tasks}}<p class="fine">{{t "No tasks yet. Say to your AI: “Turn the plan for %s into tasks and share them out.”" $d.Name}}</p>{{end}}
 </div>

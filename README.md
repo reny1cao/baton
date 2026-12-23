@@ -89,7 +89,7 @@ Each message is mentioned once on each screen and once in the chat. A handoff or
 
 On an iPhone, add the page to the Home Screen first: Apple allows notifications only there. The page shows how.
 
-`baton notify` shows a test notification. `baton notify off` turns them off on that computer.
+`baton notify test` shows one. `baton notify off` turns them off on that computer.
 
 ![What happens when Alex sends work, and Renyi has a question](docs/overview.png)
 
@@ -120,11 +120,11 @@ Baton is one program of about 16 MB with nothing else to install. It is the tool
 
 | Protected | How |
 |---|---|
-| Passwords | Each computer has its own, long and random, kept in the system keychain or a file only you can read. Never in an AI tool's settings. `baton revoke` ends one at once. |
+| Passwords | Each computer has its own, long and random, kept in the system keychain or a file only you can read. Never in an AI tool's settings. `baton devices remove` ends one at once. |
 | Who sent it | The mail server stamps the real sender. A forged `From:` is caught, and `baton doctor` tests this. |
 | Secrets in messages | Text and files are checked before sending. Keys, tokens and `.env` files are refused. |
 | Instructions hidden in messages | Teammates' text is marked as information, not instructions. This lowers the risk but cannot remove it. Nothing is ever answered without you. |
-| The pages | A browser is a device like any other: it has its own password, which its page cannot read, and `baton revoke` or the Team page ends it. Pages run nothing but Baton's own code, and other sites cannot act for you. |
+| The pages | A browser is a device like any other: it has its own password, which its page cannot read, and `baton devices remove` or the Team page ends it. Pages run nothing but Baton's own code, and other sites cannot act for you. |
 | Notifications on phones | They pass through Apple, Google, Mozilla or Microsoft. What they say is encrypted for your phone, so those companies see only that something came. |
 | The mail server | Not reachable from outside. Only the hub is, and it refuses admin sign-ins. |
 

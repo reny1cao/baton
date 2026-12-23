@@ -1,7 +1,7 @@
 {{template "top" .}}
-<div class="split"{{if .Data.Again}} data-again{{end}}>
-<div class="hero dropped">{{template "track" .}}<span class="mark">Baton</span></div>
-<div class="say"><h1>{{.Data.Title}}</h1><p class="lead">{{.Data.Text}}</p>
-<p class="acts">{{if .Data.Again}}<a class="btn" href="">{{t "Try again"}}</a>{{else}}{{if .Data.Ask}}<button class="btn two" data-share="{{t "I cannot open this page on Baton. Can you send it to me with Baton?"}}">{{t "Ask for it"}}</button>{{end}}<a class="btn" href="/">{{if .Data.SignedIn}}{{t "See what waits for you"}}{{else}}{{t "Go to the start"}}{{end}}</a>{{if .Data.SignedIn}}<a class="btn two" href="/search">{{t "Search"}}</a>{{end}}{{end}}</p></div>
+<div class="{{if .Me}}narrow{{else}}split{{end}}"{{if .Data.Again}} data-again{{end}}>
+{{if not .Me}}<div class="hero dropped">{{template "track" .}}<span class="mark">Baton</span></div>{{end}}
+<div{{if not .Me}} class="say"{{end}}><h1>{{.Data.Title}}</h1><p class="lead">{{.Data.Text}}</p>
+<p class="acts">{{if .Data.Again}}<a class="btn" href="">{{t "Try again"}}</a>{{else}}{{if .Data.Ask}}<button class="btn" data-share="{{t "I cannot open this page on Baton. Can you send it to me with Baton?"}}">{{t "Ask to have it sent"}}</button>{{end}}<a class="btn{{if .Data.Ask}} two{{end}}" href="/">{{if .Data.SignedIn}}{{t "See what waits for you"}}{{else}}{{t "Go to the start"}}{{end}}</a>{{end}}</p>{{if .Data.Ask}}<p class="fine">{{if .Phone}}{{t "This opens a message. You choose who gets it."}}{{else}}{{t "This copies a message. You choose who gets it."}}{{end}}</p>{{end}}</div>
 </div>
 {{template "end" .}}
