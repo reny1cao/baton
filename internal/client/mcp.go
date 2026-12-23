@@ -55,7 +55,7 @@ type handoffInput struct {
 	DoneWhen string  `json:"done_when,omitempty" jsonschema:"How to tell it is finished."`
 	NeededBy string  `json:"needed_by,omitempty" jsonschema:"Only a date or time the user gave."`
 	details
-	Continues string   `json:"continues,omitempty" jsonschema:"When this work, or part of it, came to the user from a teammate: the id of that handoff. What it said, its limits and its files go along by themselves. none for new work."`
+	Continues string   `json:"continues,omitempty" jsonschema:"When this work, or part of it, came to the user from a teammate: the id of that handoff. What it said, its limits and its files go along by themselves."`
 	Project   string   `json:"project,omitempty"`
 	Files     []string `json:"files,omitempty" jsonschema:"Paths of files to attach."`
 }
@@ -300,7 +300,7 @@ func (s *server) addTools(to *mcp.Server) {
 		if n := len(env.Passed); n > 0 {
 			along = fmt.Sprintf("What this work came with went along, word for word: %d earlier message(s), first from %s.", n, c.team.Named(env.Passed[0].From))
 		}
-		return say(fmt.Sprintf("Sent to %s (%s). %s will be notified, and the user will be told when it is picked up.", m.Name, env.ID, m.Name), along, notPushed(env, m.Name)), nil
+		return say(fmt.Sprintf("Sent to %s (%s). %s will be notified, and the user will be told when it is picked up.", m.Name, env.ID, m.Name), along, env.Body, notPushed(env, m.Name)), nil
 	})
 
 	addTool(s, to, sends, "ask", "Ask a teammate", "Ask a teammate a question. They are notified and answer when they can. With about, it is tied to something they sent.", func(p map[string]*jsonschema.Schema) { seconds(p["wait_seconds"]) }, func(c *call, in askInput) (string, error) {
@@ -308,11 +308,9 @@ func (s *server) addTools(to *mcp.Server) {
 		if err != nil {
 			return "", err
 		}
+		// The question is out. If waiting for the answer fails, that is no reason to say it is not.
 		answer, err := c.waitForAnswer(c, env.ID, time.Duration(in.Wait)*time.Second)
-		if err != nil {
-			return "", err
-		}
-		if answer == nil {
+		if err != nil || answer == nil {
 			return fmt.Sprintf("Sent to %s (%s). %s will be notified, and so will the user when the answer comes.", m.Name, env.ID, m.Name), nil
 		}
 		return say(asData, c.team.quoted(answer)), c.mailbox.Mark(c, []*Msg{answer}, "$seen")

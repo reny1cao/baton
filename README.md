@@ -55,7 +55,7 @@ That address works only on this computer, which is good for a try. For a team, c
 | Where | Add to the command |
 |---|---|
 | A server with a domain, ports 80 and 443 open | `--domain team.example.com` (gets its own certificate) |
-| Behind your own proxy, Tailscale Serve or a tunnel | `--url https://baton.your-network.example` and point it at port 7460 on this machine |
+| Behind your own proxy, Tailscale Serve or a tunnel | `--url https://baton.your-network.example` and point it at port 7460 on this machine. Caddy works as it is. With nginx, set `X-Forwarded-For $remote_addr` |
 
 No domain? Use the server's own address with dashes: for 203.0.113.5, add `--domain 203-0-113-5.sslip.io --mail-domain team.internal`. [sslip.io](https://sslip.io) is a free service that points such names at that address.
 
@@ -75,6 +75,8 @@ No mail DNS records and no port 25: mail stays inside your server.
 baton invite alex --name "Alex Kim" --role "Backend" --knows api,billing
 ```
 
+A username belongs to one mailbox for good. To let someone back in under the name they had, add `--again`.
+
 Restart your AI tools and ask: "Who is on my team?"
 
 ## How you find out
@@ -88,7 +90,7 @@ It works like mail: nothing is answered for you, and nothing gets lost.
 | You start a new session, or use Baton in any tool | Your AI says it too |
 | Every AI tool is closed | Nothing pops up. You are told when you open one. |
 
-Each message is mentioned once on screen and once in the chat. A handoff or question stays on your list until you take it, answer it or clear it, and the person who sent it sees that it is still waiting. Task news reaches only the people involved in that task. Scripted runs such as `claude -p` are left alone. The check when you send a message takes about 0.02 seconds.
+Each message is mentioned once on screen and once in the chat. A handoff or question stays on your list until you take it, answer it or clear it, and the person who sent it sees that it is still waiting. Task news reaches only the people involved in that task. Scripted runs such as `claude -p` are left alone. The check when you send a message takes less than 0.05 seconds.
 
 If the server refuses a message for someone, the sender is told who did not get it. `baton doctor` checks this for everything you have sent, and `baton resend` delivers it.
 
@@ -98,7 +100,7 @@ If the server refuses a message for someone, the sender is told who did not get 
 
 | Protected | How |
 |---|---|
-| Passwords | Each computer has its own, kept in the system keychain or a file only you can read. Never in an AI tool's settings. `baton revoke` ends one at once. |
+| Passwords | Each computer has its own, long and random, kept in the system keychain or a file only you can read. Never in an AI tool's settings. `baton revoke` ends one at once. |
 | Who sent it | The mail server stamps the real sender. A forged `From:` is caught, and `baton doctor` tests this. |
 | Secrets in messages | Text and files are checked before sending. Keys, tokens and `.env` files are refused. |
 | Instructions hidden in messages | Teammates' text is marked as information, not instructions. This lowers the risk but cannot remove it. Nothing is ever answered without you. |
@@ -114,6 +116,7 @@ What it does **not** protect against:
 ## Good to know
 
 - New people see everything shared in projects before they joined. They do not see handoffs and questions between two people.
+- When someone passes on a handoff, everything in it goes along word for word, with its files and what was asked and answered about it. What must not be done stays at the top. So the next person can read what you wrote to the one before.
 - When someone asks about your earlier work, Baton gives you the command that opens a copy of that session. The original stays as it was. This works for work done in Claude Code and Codex.
 - Someone can only continue work that was shared. Agents offer to save a checkpoint when you stop partway.
 - Removing someone keeps their mailbox on the server.
@@ -126,7 +129,7 @@ What it does **not** protect against:
 
 **General mail tools:** `baton langmail` starts [Langmail MCP](https://github.com/langmail/langmail-mcp) for your team mailbox, without sending rights. Langmail itself needs Node. Add it to a client as a second server with command `baton` and argument `langmail`.
 
-**Upgrade the server:** run `git pull && ./build.sh` and the same deploy command again. People, mail and passwords stay, also from the first version, which ran on Node. Then everyone runs `baton update`.
+**Upgrade the server:** run `git pull && ./build.sh` and the same deploy command again, on the same computer and as the same user. People, mail and passwords stay, also from the first version, which ran on Node. Then everyone runs `baton update`. Coming from the first version, also run `baton resend` once: that version lost messages when more than 25 went to one person within an hour. Someone who joins later sees project messages from the upgrade on.
 
 **Back up:** the folder `~/baton-server`, and the volumes `baton_stalwart-config` and `baton_stalwart-data`.
 

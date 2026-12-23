@@ -3,7 +3,6 @@ package client
 import (
 	"fmt"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 
@@ -101,15 +100,13 @@ func (t *Team) quoted(m *Msg) string {
 		from += " (NOT a teammate)"
 	}
 	// The title is the sender's text too, so it goes inside.
-	s := fmt.Sprintf("### %s | from %s | %s\n<teammate_message>\n%s\n</teammate_message>", m.Env.ID, from, when(m.ReceivedAt), unfence(strings.TrimSpace("# "+m.Env.Subject()+"\n\n"+m.Env.Render())))
+	text := strings.TrimSpace("# " + m.Env.Subject() + "\n\n" + m.Env.Render())
 	if len(m.Files) > 0 {
-		var files []string
-		for _, f := range m.Files {
-			files = append(files, fmt.Sprintf("%s (%d KB)", Cut(unfence(oneLine(f.Name)), 150), (f.Size+1023)/1024))
-		}
-		s += "\nFiles: " + strings.Join(files, ", ")
+		text += "\n\nFiles: " + strings.Join(each(m.Files, func(f File) string {
+			return fmt.Sprintf("%s (%d KB)", Cut(oneLine(f.Name), 150), (f.Size+1023)/1024)
+		}), ", ")
 	}
-	return s
+	return fmt.Sprintf("### %s | from %s | %s\n<teammate_message>\n%s\n</teammate_message>", m.Env.ID, from, when(m.ReceivedAt), unfence(text))
 }
 
 func each[T, R any](items []T, f func(T) R) []R {
@@ -150,23 +147,14 @@ func (t *Team) waiting(b *Board, w Waiting) string {
 }
 
 func (t *Team) thread(b *Board, id string) string {
-	msgs, about := b.thread(id), ""
+	about := ""
 	if x := b.Tasks[id]; x != nil {
 		about = t.task(b, x)[2:]
 		if x.Project != "" {
 			about += " | project " + x.Project
 		}
-		seen := map[*Msg]bool{}
-		msgs = nil
-		for _, m := range b.Msgs {
-			// What was said about the task, and the replies to that.
-			if slices.Contains(x.History, m) || (m.Env.Re != "" && seen[b.ByID[m.Env.Re]]) {
-				seen[m] = true
-				msgs = append(msgs, m)
-			}
-		}
 	}
-	return Join("\n\n", append([]string{about, asData}, each(msgs, t.quoted)...)...)
+	return Join("\n\n", append([]string{about, asData}, each(b.about(id), t.quoted)...)...)
 }
 
 const fullSize = 60_000

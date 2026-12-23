@@ -172,6 +172,9 @@ func TestTeam(t *testing.T) {
 			out, _ := a.run(nil, bin, args...)
 			want(t, out, "Only a team admin")
 		}
+		// A second Alex must not get the first one's mail.
+		out, _ = r.run(nil, filepath.Join(r.home, ".baton", "bin", "baton"), "invite", "alex", "--name", "Alex Two")
+		want(t, out, "taken by Alex Kim", "--again")
 		// Removing someone signs them out at once, and the team stops seeing them.
 		sam.baton("inbox")
 		want(t, r.baton("revoke", "sam", "--yes"), "Signed out 1")
@@ -292,7 +295,12 @@ func TestTeam(t *testing.T) {
 		short := in{"to": "Dana", "title": "Rest of the webhook work", "intent": "Finish it", "context": "The backoff is in"}
 		renyi.refused(t, "handoff", short, h)
 		short["continues"] = h
-		want(t, renyi.ok(t, "handoff", short), "3 earlier message(s), first from Alex Kim")
+		// What Renyi says about it is for Alex alone.
+		renyi.ok(t, "review", in{"id": h, "verdict": "comment", "comments": "Between the two of us"})
+		if s := dana.ok(t, "inbox", in{"query": "between the two"}); strings.Contains(s, "from Renyi") {
+			t.Error("Dana sees it:", s)
+		}
+		want(t, renyi.ok(t, "handoff", short), "4 earlier message(s), first from Alex Kim")
 		next := regexp.MustCompile(`h-\w{8}`).FindString(dana.ok(t, "inbox", in{"query": "webhook rest"}))
 		full := dana.ok(t, "read", in{"id": next, "save_files": true})
 		want(t, full, "migrate.sh must not run (said by alex)", "Until: Dana has approved it", "A Redis queue", "Which vendor limit?", "resets after 90 seconds", "The backoff is in")
@@ -561,6 +569,52 @@ func TestTeam(t *testing.T) {
 				t.Error("the record could be changed:", done)
 			}
 		}
+	})
+
+	t.Run("a strange request or wrong passwords lock nobody out", func(t *testing.T) {
+		password := read(a.home, ".baton", "password")
+		try := func(path, password string) {
+			req, _ := http.NewRequest("GET", teamURL+path, nil)
+			req.SetBasicAuth("alex@team.internal", password)
+			if res, err := http.DefaultClient.Do(req); err != nil {
+				t.Error(err)
+			} else {
+				res.Body.Close()
+			}
+		}
+		try("/jmap/x.php", password)
+		var all sync.WaitGroup
+		for i := range 13 {
+			all.Go(func() {
+				for j := range 10 {
+					try("/jmap/session", fmt.Sprint("wrong", i, j))
+				}
+			})
+		}
+		all.Wait()
+		want(t, dana.ok(t, "ask", in{"to": "alex", "question": "Still there?"}), "Sent")
+		want(t, a.baton("inbox"), "Still there?")
+	})
+
+	t.Run("one person can use many computers", func(t *testing.T) {
+		for i := range 7 {
+			p := teammate(t, root, fmt.Sprint("renyi-", i))
+			p.join(inviteLine.FindString(r.baton("device")))
+		}
+		if n := strings.Count(r.baton("devices"), ", added "); n != 8 {
+			t.Error(n)
+		}
+	})
+
+	t.Run("a second deploy elsewhere leaves this team alone", func(t *testing.T) {
+		cmd := exec.Command(built, "deploy", "--dir", filepath.Join(root, "other"), "--port", "7461", "--owner", "eve")
+		cmd.Env = append(os.Environ(), "COMPOSE_PROJECT_NAME=baton-e2e")
+		out, err := cmd.CombinedOutput()
+		if err == nil {
+			t.Error("it went on")
+		}
+		want(t, string(out), "already has a team server, set up in "+dir)
+		want(t, renyi.ok(t, "team", nil), "Rocket\n")
 	})
 
 	t.Run("doctor passes, including the forged sender check", func(t *testing.T) {

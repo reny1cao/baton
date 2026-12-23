@@ -26,7 +26,7 @@ const help = `baton %s: your team's AI agents, working together.
 
 Start a team
   baton deploy [--domain team.example.com | --url https://…] [--team NAME] [--owner USER]
-  baton invite USER [--name "Alex Kim"] [--role "Backend"] [--knows api,auth] [--admin]
+  baton invite USER [--name "Alex Kim"] [--role "Backend"] [--knows api,auth] [--admin] [--again]
 
 Every day (your AI tools do this for you)
   baton inbox                What is waiting for you
@@ -49,7 +49,7 @@ Settings
 `
 
 type options struct {
-	yes, admin, print, help, version                                                       bool
+	yes, admin, again, print, help, version                                                bool
 	dir, domain, url, mailDomain, team, owner, name, role, knows, device, clients, addTool string
 	port, hours                                                                            int
 	given                                                                                  map[string]bool
@@ -58,7 +58,7 @@ type options struct {
 func parse(args []string) (words []string, o options, err error) {
 	f := flag.NewFlagSet("baton", flag.ContinueOnError)
 	f.SetOutput(io.Discard)
-	for name, to := range map[string]*bool{"yes": &o.yes, "y": &o.yes, "admin": &o.admin, "print": &o.print, "help": &o.help, "h": &o.help, "version": &o.version, "v": &o.version} {
+	for name, to := range map[string]*bool{"yes": &o.yes, "y": &o.yes, "admin": &o.admin, "again": &o.again, "print": &o.print, "help": &o.help, "h": &o.help, "version": &o.version, "v": &o.version} {
 		f.BoolVar(to, name, false, "")
 	}
 	home, _ := os.UserHomeDir()
@@ -221,10 +221,10 @@ func run(ctx context.Context, cmd string, args []string, o options) error {
 		body := map[string]any{"user": b.Me()}
 		if cmd == "invite" {
 			if arg(0) == "" {
-				return usage(`invite USER [--name "Alex Kim"] [--role …] [--knows a,b]`)
+				return usage(`invite USER [--name "Alex Kim"] [--role …] [--knows a,b] [--again]`)
 			}
 			body["user"] = server.ToUsername(arg(0))
-			for k, v := range map[string]any{"name": o.name, "role": o.role, "knows": split(o.knows), "admin": o.admin, "hours": o.hours} {
+			for k, v := range map[string]any{"name": o.name, "role": o.role, "knows": split(o.knows), "admin": o.admin, "hours": o.hours, "again": o.again} {
 				if o.given[k] {
 					body[k] = v
 				}

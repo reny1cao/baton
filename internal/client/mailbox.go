@@ -557,7 +557,8 @@ func merge(own, record []*Msg) []*Msg {
 		if o := mine[r.Env.ID]; o != nil && o.From == r.From {
 			m.EID, m.Seen, m.Done, m.Files, m.Shared = o.EID, o.Seen, o.Done, o.Files, false
 		}
-		taken[r.Env.ID] = true
+		// An id that someone else used before does not hide this person's own message.
+		taken[r.Env.ID] = mine[r.Env.ID] == nil || mine[r.Env.ID].From == r.From
 		out = append(out, &m)
 	}
 	for _, m := range own {

@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -158,17 +160,31 @@ func readText(path string) string {
 	return string(data)
 }
 
-// backup keeps the first copy: it is the file as it was before Baton.
-func backup(path string) {
-	if data, err := os.ReadFile(path); err == nil && !exists(path+".before-baton") {
-		_ = writePrivate(path+".before-baton", data)
+// readSettings is empty for a file that is not there. A file that cannot be
+// read is an error: taken for empty, it would be replaced and lost.
+func readSettings(path string) (string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", fmt.Errorf("%s cannot be read, so it was left alone: %w", path, errors.Unwrap(err))
 	}
+	return string(data), nil
+}
+
+// backup keeps the first copy: it is the file as it was before Baton.
+func backup(path string) error {
+	text, err := readSettings(path)
+	if err != nil || !exists(path) || exists(path+".before-baton") {
+		return err
+	}
+	return writePrivate(path+".before-baton", []byte(text))
 }
 
 // saveSettings keeps the file's permissions, and follows a link to the real
 // file: many people keep their settings elsewhere and link to them.
 func saveSettings(path, content string) error {
-	backup(path)
+	if err := backup(path); err != nil {
+		return err
+	}
 	if real, err := filepath.EvalSymlinks(path); err == nil {
 		path = real
 	}
@@ -230,6 +246,36 @@ func editJSON(text string, value any, at ...any) (string, error) {
 		out = "\ufeff" + out
 	}
 	return out, nil
+}
+
+// editEntry puts in what Baton needs to start, and keeps what the person added
+// to it, such as which of its tools may run without asking.
+func editEntry(text string, l *Launch, t *Tool) (string, error) {
+	var keys, have map[string]any
+	data, _ := json.Marshal(t.entry(l))
+	_ = json.Unmarshal(data, &keys)
+	doc, err := hujson.Parse([]byte(strings.TrimPrefix(text, "\ufeff")))
+	if err != nil {
+		return editJSON(text, t.entry(l), t.at, entryName)
+	}
+	old := doc.Find(pointer(t.at, entryName))
+	if old == nil || readLoose(string(old.Clone().Pack()), &have) != nil || have == nil {
+		return editJSON(text, t.entry(l), t.at, entryName)
+	}
+	for _, k := range slices.Sorted(maps.Keys(keys)) {
+		if _, there := have[k]; there && k == "enabled" {
+			continue // the person may have turned it off
+		}
+		if err == nil {
+			text, err = editJSON(text, keys[k], t.at, entryName, k)
+		}
+	}
+	for _, k := range []string{"env", "environment"} {
+		if env, _ := have[k].(map[string]any); err == nil && env["BATON_HOME"] != nil && l.Env == nil {
+			text, err = editJSON(text, nil, t.at, entryName, k, "BATON_HOME")
+		}
+	}
+	return text, err
 }
 
 // equal compares what is in a file with what should be there.
@@ -308,29 +354,147 @@ func readLoose(text string, v any) error {
 
 // ---- Codex ------------------------------------------------------------------
 
-var codexTable = regexp.MustCompile(`(?m)^\[mcp_servers\.(?:baton|"baton")(?:\.[^\]]+)?\][^\n]*(?:\n(?:[^\[\n][^\n]*)?)*`)
+var (
+	codexHeader = regexp.MustCompile(`^\s*\[\[?([^\[\]]+)\]\]?\s*(?:#.*)?$`)
+	codexKey    = regexp.MustCompile(`^\s*["']?([A-Za-z0-9_-]+)["']?\s*=`)
+)
 
 func quote(s string) string { data, _ := json.Marshal(s); return string(data) }
 
-func editCodex(text string, l *Launch) string {
-	rest := strings.TrimRight(regexp.MustCompile(`\n{3,}`).ReplaceAllString(codexTable.ReplaceAllString(text, ""), "\n\n"), " \n\t")
-	if rest != "" {
-		rest += "\n"
+// table is one part of config.toml: its header, the comments right above that, and what follows.
+type table struct {
+	name               string
+	above, header, own []string
+}
+
+func (t *table) lines() []string { return slices.Concat(t.above, t.header, t.own) }
+
+func isNote(line string) bool {
+	line = strings.TrimSpace(line)
+	return line == "" || line[0] == '#'
+}
+
+// tables splits config.toml so that putting the parts together gives the same text again.
+func tables(text string) []*table {
+	out := []*table{{}}
+	start := func(t *table) {
+		last := out[len(out)-1]
+		at := len(last.own)
+		for at > 0 && isNote(last.own[at-1]) {
+			at--
+		}
+		t.above, last.own = slices.Clone(last.own[at:]), last.own[:at]
+		out = append(out, t)
 	}
-	if l == nil {
-		return rest
-	}
-	if rest != "" {
-		rest += "\n"
-	}
-	rest += fmt.Sprintf("[mcp_servers.baton]\ncommand = %s\nargs = [\"mcp\"]\n", quote(l.Command))
-	if len(l.Env) > 0 {
-		rest += "\n[mcp_servers.baton.env]\n"
-		for k, v := range l.Env {
-			rest += k + " = " + quote(v) + "\n"
+	quotes := "" // what ends a text that goes on over several lines
+	for _, line := range strings.SplitAfter(text, "\n") {
+		if m := codexHeader.FindStringSubmatch(strings.TrimRight(line, "\r\n")); m != nil && quotes == "" {
+			start(&table{name: strings.NewReplacer(`"`, "", "'", "", " ", "", "\t", "").Replace(m[1]), header: []string{line}})
+			continue
+		}
+		out[len(out)-1].own = append(out[len(out)-1].own, line)
+		for rest := line; quotes != "" || !isNote(line); {
+			if quotes != "" {
+				_, after, ended := strings.Cut(rest, quotes)
+				if !ended {
+					break
+				}
+				quotes, rest = "", after
+			}
+			a, b := strings.Index(rest, `"""`), strings.Index(rest, "'''")
+			if a < 0 && b < 0 {
+				break
+			}
+			at := max(a, b)
+			if a >= 0 && b >= 0 {
+				at = min(a, b)
+			}
+			quotes, rest = rest[at:at+3], rest[at+3:]
 		}
 	}
-	return rest
+	start(&table{}) // so that notes at the very end belong to no table
+	return out
+}
+
+// without drops these keys and what belongs to them, which may be several lines.
+func (t *table) without(keys ...string) (out []string) {
+	drop := false
+	var notes []string // after something dropped; they are part of it if it goes on
+	for _, line := range t.own {
+		if m := codexKey.FindStringSubmatch(line); m != nil {
+			drop = slices.Contains(keys, m[1])
+			out, notes = append(out, notes...), nil
+		} else if drop && isNote(line) {
+			notes = append(notes, line)
+			continue
+		} else {
+			notes = nil
+		}
+		if !drop {
+			out = append(out, line)
+		}
+	}
+	return append(out, notes...)
+}
+
+func editCodex(text string, l *Launch) string {
+	const main = "mcp_servers." + entryName
+	parts := tables(text)
+	find := func(name string) *table {
+		if i := slices.IndexFunc(parts, func(t *table) bool { return t.name == name }); i >= 0 {
+			return parts[i]
+		}
+		return nil
+	}
+	if l == nil {
+		for _, t := range parts {
+			if t.name != main && !strings.HasPrefix(t.name, main+".") {
+				continue
+			}
+			t.name, t.header, t.own = "", nil, nil
+			if !slices.ContainsFunc(t.above, func(s string) bool { return strings.TrimSpace(s) != "" }) {
+				t.above = nil
+			}
+		}
+	} else {
+		// add finds a table, or makes it after another one.
+		add := func(name string, after *table) *table {
+			if t := find(name); t != nil {
+				return t
+			}
+			t := &table{name: name, header: []string{"[" + name + "]\n"}}
+			at := len(parts) - 1
+			if after != nil {
+				at = slices.Index(parts, after) + 1
+			}
+			before := ""
+			for _, p := range parts[:at] {
+				before += strings.Join(p.lines(), "")
+			}
+			if before != "" {
+				if !strings.HasSuffix(before, "\n") {
+					t.above = []string{"\n"}
+				}
+				t.above = append(t.above, "\n")
+			}
+			parts = slices.Insert(parts, at, t)
+			return t
+		}
+		t := add(main, nil)
+		t.own = append([]string{"command = " + quote(l.Command) + "\n", "args = [\"mcp\"]\n"}, t.without("command", "args")...)
+		if env := find(main + ".env"); env != nil || len(l.Env) > 0 {
+			env = add(main+".env", t)
+			env.own = env.without(append(slices.Collect(maps.Keys(l.Env)), "BATON_HOME")...)
+			for _, k := range slices.Backward(slices.Sorted(maps.Keys(l.Env))) {
+				env.own = slices.Insert(env.own, 0, k+" = "+quote(l.Env[k])+"\n")
+			}
+		}
+	}
+	out := ""
+	for _, t := range parts {
+		out += strings.Join(t.lines(), "")
+	}
+	return out
 }
 
 // ---- Hooks ------------------------------------------------------------------
@@ -375,31 +539,43 @@ func editHook(text string, l *Launch, t *Tool, system string) (string, error) {
 	if l != nil && !(system == "windows" && t.ID != "claude-code") {
 		want = hookEntry(l, t, system)
 	}
-	var ours []int
+	// A group can hold hooks of the person's own beside ours.
+	type place struct{ group, hook int }
+	var ours []place
+	left, alone := len(all), -1 // groups that stay, and one that is ours alone
 	for i, raw := range all {
 		var group struct{ Hooks []hookCommand }
-		_ = json.Unmarshal(raw, &group)
-		if slices.ContainsFunc(group.Hooks, func(h hookCommand) bool {
-			return ourHook.MatchString(h.Command + " " + strings.Join(h.Args, " "))
-		}) {
-			ours = append(ours, i)
+		_ = readLoose(string(raw), &group)
+		before := len(ours)
+		for j, h := range group.Hooks {
+			if ourHook.MatchString(h.Command + " " + strings.Join(h.Args, " ")) {
+				ours = append(ours, place{i, j})
+			}
+		}
+		if n := len(ours) - before; n > 0 && n == len(group.Hooks) {
+			ours = append(ours[:before], place{i, -1})
+			left, alone = left-1, i
 		}
 	}
-	if want != nil && len(ours) == 1 {
-		if have, err := hujson.Parse(all[ours[0]]); err == nil && equal(&have, want) {
+	if want != nil && len(ours) == 1 && alone >= 0 {
+		if have, err := hujson.Parse(all[alone]); err == nil && equal(&have, want) {
 			return text, nil
 		}
 	}
 	var err error
-	for _, i := range slices.Backward(ours) {
-		if err == nil {
-			text, err = editJSON(text, nil, "hooks", t.hook.event, i)
+	for _, at := range slices.Backward(ours) {
+		if err != nil {
+			return "", err
+		}
+		if at.hook < 0 {
+			text, err = editJSON(text, nil, "hooks", t.hook.event, at.group)
+		} else {
+			text, err = editJSON(text, nil, "hooks", t.hook.event, at.group, "hooks", at.hook)
 		}
 	}
 	if err != nil {
 		return "", err
 	}
-	left := len(all) - len(ours)
 	if want == nil {
 		// Leave no empty shells behind.
 		if len(ours) > 0 && left == 0 {
@@ -419,7 +595,10 @@ func editHook(text string, l *Launch, t *Tool, system string) (string, error) {
 // ---- Putting it in, and taking it out ---------------------------------------
 
 func edit(path string, change func(string) (string, error)) error {
-	text := readText(path)
+	text, err := readSettings(path)
+	if err != nil {
+		return err
+	}
 	next, err := change(text)
 	if err != nil {
 		return fmt.Errorf("%s: %w", path, err)
@@ -439,7 +618,9 @@ func (t *Tool) set(path string, l *Launch) error {
 		if !strings.Contains(readText(path), `"`+entryName+`"`) && l == nil {
 			return nil
 		}
-		backup(path)
+		if err := backup(path); err != nil {
+			return err
+		}
 		claude := func(args ...string) error {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
@@ -452,14 +633,14 @@ func (t *Tool) set(path string, l *Launch) error {
 			return nil
 		}
 		_ = claude("remove", "--scope", "user", entryName) // it may not be there
-		if l == nil {
-			return nil
+		if l != nil {
+			args := []string{"add", "--scope", "user", entryName}
+			for k, v := range l.Env {
+				args = append(args, "--env", k+"="+v)
+			}
+			return claude(append(args, "--", l.Command, "mcp")...)
 		}
-		args := []string{"add", "--scope", "user", entryName}
-		for k, v := range l.Env {
-			args = append(args, "--env", k+"="+v)
-		}
-		return claude(append(args, "--", l.Command, "mcp")...)
+		// If that did not work, it is taken out below.
 	}
 	return edit(path, func(text string) (string, error) {
 		if t.at == "" {
@@ -468,7 +649,7 @@ func (t *Tool) set(path string, l *Launch) error {
 		if l == nil {
 			return editJSON(text, nil, t.at, entryName)
 		}
-		return editJSON(text, t.entry(l), t.at, entryName)
+		return editEntry(text, l, t)
 	})
 }
 

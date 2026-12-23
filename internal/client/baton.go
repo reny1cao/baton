@@ -27,6 +27,8 @@ const (
 	maxBytes = 20 << 20
 	// The hub refuses this name for people, so it can never be someone's.
 	recordUser = "team"
+	// How many earlier messages go along when work is passed on.
+	maxPassed = 100
 )
 
 var fileTypes = map[string]string{
@@ -37,6 +39,8 @@ var fileTypes = map[string]string{
 type sent struct {
 	at  time.Time
 	env *Envelope
+	// The server did not answer, so it may or may not have gone out.
+	unsure bool
 }
 
 type Baton struct {
@@ -49,6 +53,8 @@ type Baton struct {
 	mu     sync.Mutex
 	record *Mailbox
 	recent map[string]sent
+	// Handoffs that the agent was asked about when it passed work on.
+	offered map[string]bool
 }
 
 // Load opens Baton as this computer has joined it.
@@ -65,7 +71,7 @@ func Load() (*Baton, error) {
 }
 
 func Connect(c *Config, password string) (*Baton, error) {
-	b := &Baton{Config: c, auth: jmap.Basic(c.Address, password), recent: map[string]sent{}}
+	b := &Baton{Config: c, auth: jmap.Basic(c.Address, password), recent: map[string]sent{}, offered: map[string]bool{}}
 	for _, a := range c.Allow {
 		re, err := regexp.Compile(a)
 		if err != nil {
@@ -173,8 +179,8 @@ func (b *Baton) everyoneElse(ctx context.Context) ([]string, error) {
 type From struct {
 	Session *Session
 	Files   []string
-	// Files on the server that go along with work that is passed on.
-	Passed []File
+	// Files that go along with work that is passed on.
+	Passed []passedFile
 	// Add the state of the code in the session's folder.
 	Code bool
 }
@@ -236,9 +242,6 @@ func (b *Baton) send(ctx context.Context, env Envelope, f From) (*Envelope, erro
 			env.Repo = readRepo(f.Session.Cwd)
 		}
 	}
-	if err := NoSecret(env.Render()+"\n"+env.Subject(), "the message", b.allow); err != nil {
-		return nil, err
-	}
 	files, err := b.attach(f.Files)
 	if err != nil {
 		return nil, err
@@ -247,11 +250,28 @@ func (b *Baton) send(ctx context.Context, env Envelope, f From) (*Envelope, erro
 	for _, x := range files {
 		total += len(x.data)
 	}
+	var left []string
 	for _, x := range f.Passed {
-		if total += x.Size; total > maxBytes || len(files) >= maxFiles {
-			return nil, errors.New("The files that came with this work do not fit in one message with yours. Attach fewer. Nothing was sent.")
+		if total+x.Size > maxBytes || len(files) >= maxFiles {
+			left = append(left, x.Name+" (from "+x.from+")")
+			continue
 		}
-		files = append(files, attachment{name: x.Name, kind: x.Type, blob: x.BlobID})
+		total += x.Size
+		file := attachment{name: x.Name, kind: x.Type, blob: x.BlobID}
+		if x.box != b.mailbox {
+			// It is in the team's record, and only what is in one's own mailbox can be attached.
+			if file.data, err = x.box.Download(ctx, x.BlobID, x.Type); err != nil {
+				return nil, err
+			}
+			file.blob = ""
+		}
+		files = append(files, file)
+	}
+	if left != nil {
+		env.Body = Join("\n\n", env.Body, "These files that came with the work did not fit in one message, so they are not here. Ask for them: "+strings.Join(left, ", ")+".")
+	}
+	if err := NoSecret(env.Render()+"\n"+env.Subject(), "the message", b.allow); err != nil {
+		return nil, err
 	}
 	// An agent that retries after a slow reply must not send twice.
 	tasks := slices.Clone(env.Tasks)
@@ -265,18 +285,33 @@ func (b *Baton) send(ctx context.Context, env Envelope, f From) (*Envelope, erro
 	data, _ := json.Marshal([]any{env.Kind, env.To, env.Re, env.Project, env.Body, env.Packet, env.Status, env.Verdict, env.Share, tasks, f.Files, env.Passed})
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if old, ok := b.recent[string(data)]; ok && time.Since(old.at) < time.Minute {
+	old, again := b.recent[string(data)]
+	switch {
+	case again && !old.unsure && time.Since(old.at) < time.Minute:
 		return old.env, nil
+	case again && old.unsure && time.Since(old.at) < time.Hour:
+		if _, err := b.mailbox.Sync(ctx); err != nil {
+			return nil, err
+		}
+		if b.mailbox.has(old.env.ID) {
+			b.recent[string(data)] = sent{at: time.Now(), env: old.env}
+			return old.env, nil
+		}
+		env = *old.env // under the same id, so that nobody sees it twice
 	}
 	var also []string
-	if record != nil && forEveryone(env.Kind) && env.Project+env.Re != "" && !b.private(env.Re) {
+	if record != nil && public(&env) && env.Project+env.Re != "" {
 		also = []string{recordUser}
 	}
 	err = b.mailbox.Send(ctx, &env, files, also...)
+	if jmap.Is(err, "unreachable") || jmap.Is(err, "http-502") || jmap.Is(err, "http-504") {
+		b.recent[string(data)] = sent{time.Now(), &env, true}
+		return nil, fmt.Errorf("%w It is not certain whether this was sent. Trying again with the same words is safe: nobody gets it twice.", err)
+	}
 	if err != nil && !jmap.Is(err, "partly") {
 		return nil, err
 	}
-	b.recent[string(data)] = sent{time.Now(), &env}
+	b.recent[string(data)] = sent{at: time.Now(), env: &env}
 	return &env, err
 }
 
@@ -286,9 +321,15 @@ func forEveryone(k Kind) bool {
 }
 
 // private is true for a message between a few people, which only they may see news about.
-func (b *Baton) private(id string) bool {
-	return strings.HasPrefix(id, "h-") || strings.HasPrefix(id, "q-") || strings.HasPrefix(id, "a-") || strings.HasPrefix(id, "n-")
+func private(ids ...string) bool {
+	return slices.ContainsFunc(ids, func(id string) bool {
+		kind, _, _ := strings.Cut(id, "-")
+		return slices.Contains([]string{"h", "q", "a", "n", "m"}, kind)
+	})
 }
+
+// public is true for a message that belongs in the shared record.
+func public(e *Envelope) bool { return forEveryone(e.Kind) && !private(e.Re, e.Thread) }
 
 type found struct {
 	msg  *Msg
@@ -321,32 +362,40 @@ func (b *Baton) handoff(ctx context.Context, to string, p Packet, project, conti
 	}
 	f.Code = true
 	env := Envelope{Kind: Handoff, To: []string{m.User}, Packet: &p, Project: Slug(project)}
-	if continues != "none" {
-		if env.Passed, f.Passed, err = b.passOn(ctx, continues, m); err != nil {
-			return nil, nil, err
-		}
+	if env.Passed, f.Passed, err = b.passOn(ctx, continues, m); err != nil {
+		return nil, nil, err
 	}
 	e, err := b.send(ctx, env, f)
 	return e, m, err
 }
 
+type passedFile struct {
+	File
+	from string
+	box  *Mailbox // where it is
+}
+
 // passOn collects what came with work that is now passed on: the messages as
 // they were written, and their files. Asked to retell a handoff, agents drop
 // most of it, so this does not depend on them.
-func (b *Baton) passOn(ctx context.Context, id string, to *Member) ([]Passed, []File, error) {
+func (b *Baton) passOn(ctx context.Context, id string, to *Member) ([]Envelope, []passedFile, error) {
 	t, err := b.Team(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
-	if id == "" {
+	if id == "" || id == "none" {
 		board, err := b.Board(ctx)
 		if err != nil {
 			return nil, nil, err
 		}
+		b.mu.Lock()
+		defer b.mu.Unlock()
 		var from []*Msg
 		for _, m := range board.Msgs {
-			if m.Env.Kind == Handoff && !m.Mine && !m.Done && m.From != "" && m.From != to.User && age(m) < recent {
+			// "none" counts only from someone who has seen which ones there are. Agents say it without looking.
+			if m.Env.Kind == Handoff && !m.Mine && !m.Done && m.From != "" && m.From != to.User && age(m) < recent && !(id == "none" && b.offered[m.Env.ID]) {
 				from = append(from, m)
+				b.offered[m.Env.ID] = true
 			}
 		}
 		if from == nil {
@@ -358,25 +407,44 @@ func (b *Baton) passOn(ctx context.Context, id string, to *Member) ([]Passed, []
 	if err != nil {
 		return nil, nil, err
 	}
-	thread := f.thread(id)
-	if f.task != nil {
-		thread = f.task.History
-	}
-	var out []Passed
-	var files []File
-	for _, m := range thread {
-		if m.From == "" || m.From == to.User || slices.Contains(m.Env.To, to.User) {
-			continue // no teammate wrote it, or they have it
+	var out []Envelope
+	var files []passedFile
+	for _, m := range f.about(id) {
+		if m.From == "" {
+			continue // no teammate wrote it
 		}
-		for _, p := range append(slices.Clone(m.Env.Passed), Passed{ID: m.Env.ID, Kind: m.Env.Kind, From: m.From, At: m.Env.At, Body: m.Env.Body, Packet: m.Env.Packet}) {
+		e := m.Env
+		e.V, e.From, e.Origin, e.Passed = 1, m.From, nil, nil
+		if f.task != nil && e.Kind == Assign {
+			// The other tasks in the plan are not part of this work.
+			e.Tasks = []Task{f.task.Task}
+		}
+		for _, p := range append(slices.Clone(m.Env.Passed), e) {
 			// The same message can arrive along two ways.
-			if !slices.ContainsFunc(out, func(x Passed) bool { return x.ID == p.ID }) {
+			if !slices.ContainsFunc(out, func(x Envelope) bool { return x.ID == p.ID }) {
 				out = append(out, p)
 			}
 		}
-		files = append(files, m.Files...)
+		for _, x := range m.Files {
+			if !slices.ContainsFunc(files, func(y passedFile) bool { return x.Name == y.Name && x.Size == y.Size }) {
+				files = append(files, passedFile{x, m.From, b.box(m)})
+			}
+		}
+	}
+	// Far more than any real conversation has. What must not be done goes last.
+	for len(out) > maxPassed {
+		i := slices.IndexFunc(out, func(e Envelope) bool { return e.Packet == nil || e.Packet.Stops == nil })
+		out = slices.Delete(out, max(0, i), max(0, i)+1)
 	}
 	return out, files, nil
+}
+
+// box is where a message and its files are.
+func (b *Baton) box(m *Msg) *Mailbox {
+	if m.Shared {
+		return b.record
+	}
+	return b.mailbox
 }
 
 type question struct{ to, text, context, about, wants string }
@@ -448,7 +516,7 @@ func (b *Baton) reply(ctx context.Context, id, body string, p *Packet, f From) (
 		return nil, errors.New("This came from outside the team. Answer it from your mail app.")
 	}
 	kind := Note
-	if about.msg.Env.Kind == Question {
+	if about.msg.Env.Kind == Question && !about.msg.Mine {
 		kind = Answer
 	}
 	return b.send(ctx, Envelope{Kind: kind, To: to, Re: id, Thread: about.msg.Env.Thread, Project: about.msg.Env.Project, Body: body, Packet: p}, f)
@@ -543,7 +611,7 @@ func (b *Baton) assign(ctx context.Context, project string, plan []Task, f From)
 
 // findCircle names tasks that wait for each other, or returns "".
 func findCircle(tasks []Task) string {
-	byID := map[string]Task{}
+	byID, fine := map[string]Task{}, map[string]bool{}
 	for _, t := range tasks {
 		byID[t.ID] = t
 	}
@@ -553,12 +621,13 @@ func findCircle(tasks []Task) string {
 			return strings.Join(append(path[at:], t.Title), " → ")
 		}
 		for _, id := range t.DependsOn {
-			if d, ok := byID[id]; ok {
+			if d, ok := byID[id]; ok && !fine[id] {
 				if s := walk(d, append(slices.Clone(path), t.Title)); s != "" {
 					return s
 				}
 			}
 		}
+		fine[t.ID] = true
 		return ""
 	}
 	for _, t := range tasks {
@@ -613,9 +682,11 @@ func (b *Baton) review(ctx context.Context, id, verdict, body string, f From) (*
 	if t == nil && about.msg.Mine && verdict != "comment" {
 		return nil, errors.New("That is your own work. A teammate has to review it.")
 	}
-	to, err := b.everyoneElse(ctx)
-	if err != nil {
-		return nil, err
+	to := b.others(about.Board, id)
+	if t != nil || !private(id, about.msg.Env.Thread) {
+		if to, err = b.everyoneElse(ctx); err != nil {
+			return nil, err
+		}
 	}
 	env, err := b.send(ctx, Envelope{Kind: Review, To: to, Re: id, Thread: about.msg.Env.Thread, Project: about.msg.Env.Project, Verdict: verdict, Body: body}, f)
 	if err != nil {
@@ -653,7 +724,7 @@ func (b *Baton) claim(ctx context.Context, id, plan string, f From) (*Board, []s
 		return nil, nil, err // 404: a server from before this existed
 	}
 	to := b.others(about.Board, id)
-	if t != nil || !b.private(id) {
+	if t != nil || !private(id, m.Env.Thread) {
 		if to, err = b.everyoneElse(ctx); err != nil {
 			return nil, nil, err
 		}
@@ -671,10 +742,10 @@ func (b *Baton) after(ctx context.Context, env *Envelope) (*Board, error) {
 	for i := 0; ; i++ {
 		board, err := b.Board(ctx)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("This went out as %s, so do not send it again. What changed cannot be shown: %w", env.ID, err)
 		}
 		_, inRecord := board.ByID[env.ID]
-		if b.record != nil && forEveryone(env.Kind) && !b.private(env.Re) {
+		if b.record != nil && public(env) {
 			inRecord = b.record.has(env.ID)
 		}
 		if inRecord || i > 20 {
@@ -705,10 +776,6 @@ func (b *Baton) saveFiles(ctx context.Context, m *Msg) ([]string, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	box := b.mailbox
-	if m.Shared {
-		box = b.record
-	}
 	var out []string
 	for _, f := range m.Files {
 		// The sender chose the name: keep it inside the folder and off dotfiles.
@@ -731,7 +798,7 @@ func (b *Baton) saveFiles(ctx context.Context, m *Msg) ([]string, error) {
 		if exists(path) {
 			continue
 		}
-		data, err := box.Download(ctx, f.BlobID, f.Name, f.Type)
+		data, err := b.box(m).Download(ctx, f.BlobID, f.Type)
 		if err != nil {
 			return nil, err
 		}

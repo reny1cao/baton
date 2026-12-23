@@ -1,9 +1,12 @@
 package server
 
 import (
+	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/reny1cao/baton/internal/client"
 )
@@ -30,7 +34,17 @@ func stand(t *testing.T, proxied bool) (hub *httptest.Server, asked func() []str
 			w.WriteHeader(401)
 			return
 		}
-		fmt.Fprintf(w, `{"username":%q}`, user)
+		body, _ := io.ReadAll(r.Body)
+		switch has := func(s string) bool { return strings.Contains(string(body), s) }; {
+		case has("x:Account/query") && (has(`"dana"`) || has(`"left"`)): // "left" was on the team once
+			fmt.Fprint(w, `{"methodResponses":[["x:Account/query",{"ids":["1","2"]},"0"]]}`)
+		case has("x:Account/get"):
+			fmt.Fprint(w, `{"methodResponses":[["x:Account/get",{"list":[{"id":"1","emailAddress":"dana@t.i"},{"id":"2","emailAddress":"left@t.i","description":"Lee"}]},"0"]]}`)
+		case len(body) > 0:
+			fmt.Fprint(w, `{"methodResponses":[]}`)
+		default:
+			fmt.Fprintf(w, `{"username":%q,"accounts":{"a":{}},"apiUrl":"/jmap/"}`, user)
+		}
 	}))
 	t.Cleanup(mail.Close)
 	dir := t.TempDir()
@@ -76,11 +90,11 @@ func ask(t *testing.T, method, url, user, body string, headers ...string) (int, 
 
 func TestTheMailServerGetsAnAddressItAccepts(t *testing.T) {
 	hub, asked := stand(t, true)
-	n := 0 // someone new each time, because the hub remembers a login for a while
+	n := 0 // a new password each time, because the hub remembers a login for a while
 	for _, path := range []string{"/api/team", "/jmap/session"} {
 		for _, c := range [][2]string{{"203.0.113.7", "203.0.113.7"}, {"6.6.6.6, 100.100.1.1", "100.100.1.1"}, {"::ffff:10.0.0.4", "10.0.0.4"}, {"127.0.0.1", "127.0.0.1"}, {"nonsense", "127.0.0.1"}} {
 			n++
-			ask(t, "GET", hub.URL+path, fmt.Sprintf("u%d@t.i", n), "", "X-Forwarded-For", c[0])
+			ask(t, "GET", hub.URL+path, fmt.Sprintf("alex@t.i:%d", n), "", "X-Forwarded-For", c[0])
 			got := asked()
 			// The last two: the address the hub itself saw. In Docker that is the network's gateway.
 			if len(got) != 1 || !strings.HasPrefix(got[0], c[1]+" ") {
@@ -101,7 +115,8 @@ func TestWhatIsKeptIn(t *testing.T) {
 		method, path, user string
 		want               int
 	}{
-		{"GET", "/jmap/session", "", 401}, {"GET", "/jmap/session", "admin", 401}, {"GET", "/jmap/session", "ADMIN@t.i", 401}, {"GET", "/jmap/session", "team@t.i", 401},
+		{"GET", "/jmap/session", "", 401}, {"GET", "/jmap/session", "admin", 401}, {"GET", "/jmap/session", "ADMIN@t.i", 401}, {"GET", "/jmap/session", " admin", 401}, {"GET", "/jmap/session", "admin\t@t.i", 401}, {"GET", "/jmap/session", " team@t.i", 401},
+		{"GET", "/jmap/x..y", "alex@t.i", 200}, {"GET", "/jmap/../admin", "alex@t.i", 400}, {"GET", "/jmap/..", "alex@t.i", 400}, {"GET", "/jmap/session", "team@t.i", 401},
 		{"GET", "/admin", "", 404}, {"GET", "/account", "", 404}, {"GET", "/dav/cal", "", 404}, {"GET", "/api/%2e%2e/admin", "", 400}, {"GET", "/jmap/%2e%2e/admin", "alex@t.i", 400}, {"GET", "/jmap//x", "alex@t.i", 400},
 		{"GET", "/api/team", "", 401}, {"GET", "/api/team", "alex@t.i:wrong", 401}, {"GET", "/api/team", "eve@t.i", 403}, {"GET", "/api/team", "alex@other.i", 401}, {"GET", "/api/team", "alex@t.i", 200},
 		{"GET", "/team/jmap/session", "", 401}, {"GET", "/team/jmap/session", "eve@t.i", 403}, {"GET", "/team/jmap/session", "alex@t.i", 200}, {"GET", "/team/admin", "alex@t.i", 404}, {"GET", "/teamjmap", "alex@t.i", 404},
@@ -173,9 +188,18 @@ func TestInvitesAndPages(t *testing.T) {
 	if code != 200 || i.Command != "curl -fsSL https://t.example/install.sh | BATON_INVITE="+token+" sh" || i.Windows != "$env:BATON_INVITE='"+token+"'; irm https://t.example/install.ps1 | iex" {
 		t.Error(code, text)
 	}
-	for _, bad := range []string{`{"user":"team"}`, `{"user":"Sam Oneil"}`, `{"user":"sam","hours":9999}`, `{"user":"sam","name":"a\nb"}`, `nonsense`} {
+	for _, bad := range []string{`{"user":"team"}`, `{"user":"Sam Oneil"}`, `{"user":"sam","hours":9999}`, `{"user":"sam","name":"a\nb"}`, `{"user":"sam","name":"a\u2028b"}`, `{"user":"sam","name":"\u001b[2J"}`, `nonsense`} {
 		if code, _ := ask(t, "POST", hub.URL+"/api/invites", "renyi@t.i", bad); code != 400 {
 			t.Error(code, bad)
+		}
+	}
+	// A username that is taken would hand over that person's mail.
+	for user, name := range map[string]string{"dana": "Dana", "left": "Lee"} {
+		if code, text := ask(t, "POST", hub.URL+"/api/invites", "renyi@t.i", `{"user":"`+user+`","name":"Dana Two"}`); code != 409 || !strings.Contains(text, "taken by "+name+".") || !strings.Contains(text, "--again") {
+			t.Error(user, code, text)
+		}
+		if code, text := ask(t, "POST", hub.URL+"/api/invites", "renyi@t.i", `{"user":"`+user+`","again":true}`); code != 200 {
+			t.Error(user, code, text)
 		}
 	}
 	if code, _ := ask(t, "POST", hub.URL+"/api/join", "", `{"token":"nope","device":"x"}`); code != 403 {
@@ -218,5 +242,72 @@ func TestOnlyTheHubIsPublished(t *testing.T) {
 		if client.IsLoopback(u) != want {
 			t.Error(u)
 		}
+	}
+}
+
+func TestSomeoneWhoWasRemovedCannotFinishWhatTheyStarted(t *testing.T) {
+	hub, _ := stand(t, false)
+	h := hub.Config.Handler.(*Hub)
+	conn, err := net.Dial("tcp", strings.TrimPrefix(hub.URL, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	body := `{"user":"alex"}`
+	req, _ := http.NewRequest("GET", "/", nil)
+	req.SetBasicAuth("alex@t.i", "right")
+	fmt.Fprintf(conn, "POST /api/invites HTTP/1.1\r\nHost: x\r\nAuthorization: %s\r\nContent-Length: %d\r\n\r\n%s", req.Header.Get("Authorization"), len(body), body[:5])
+	time.Sleep(100 * time.Millisecond)
+	if code, text := ask(t, "DELETE", hub.URL+"/api/members/alex", "renyi@t.i", ""); code != 200 {
+		t.Fatal(code, text)
+	}
+	fmt.Fprint(conn, body[5:])
+	res, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil || res.StatusCode != 403 {
+		t.Error(err, res)
+	}
+	if n := len(h.state.Invites); n != 0 {
+		t.Error("invites:", n)
+	}
+}
+
+func TestStrangersCannotUseUpTheMailServer(t *testing.T) {
+	hub, asked := stand(t, false)
+	var open sync.Map
+	h := hub.Config.Handler.(*Hub)
+	h.http.Transport = &http.Transport{DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+		c, err := net.Dial(network, addr)
+		open.Store(c, true)
+		return c, err
+	}}
+	for i := range 50 {
+		if i%25 == 24 {
+			time.Sleep(1100 * time.Millisecond) // long enough for it to ask again
+		}
+		if code, _ := ask(t, "GET", hub.URL+"/healthz", "", ""); code != 200 {
+			t.Fatal(code)
+		}
+	}
+	if n := len(asked()); n > 4 {
+		t.Error("the mail server was asked", n, "times")
+	}
+	n := 0
+	open.Range(func(_, _ any) bool { n++; return true })
+	if n != 1 {
+		t.Error(n, "connections instead of one that is used again")
+	}
+}
+
+func TestSettingsOfAServer(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, ".env")
+	if keys, _, err := readEnv(path); err != nil || len(keys) > 0 {
+		t.Error("none yet", keys, err)
+	}
+	if err := os.Mkdir(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := readEnv(path); err == nil {
+		t.Error("what cannot be read is not the same as nothing")
 	}
 }

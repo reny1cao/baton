@@ -235,13 +235,13 @@ func (c *Client) Upload(ctx context.Context, data []byte, contentType string) (s
 	return r.BlobID, err
 }
 
-func (c *Client) Download(ctx context.Context, blob, name, contentType string) ([]byte, error) {
+func (c *Client) Download(ctx context.Context, blob, contentType string) ([]byte, error) {
 	s, err := c.Session(ctx)
 	if err != nil {
 		return nil, err
 	}
 	u := strings.NewReplacer("{accountId}", url.PathEscape(s.AccountID), "{blobId}", url.PathEscape(blob),
-		"{name}", url.PathEscape(name), "{type}", url.QueryEscape(contentType)).Replace(s.downloadURL)
+		"{name}", "file", "{type}", url.QueryEscape(contentType)).Replace(s.downloadURL)
 	return c.do(ctx, "GET", u, "", nil, fileTimeout)
 }
 

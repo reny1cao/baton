@@ -216,7 +216,8 @@ func TestTextFromATeammateCannotCloseItsOwnFence(t *testing.T) {
 		q := team.quoted(m)
 		same(t, len(fence.FindAllString(q, -1)), 2)
 		before, _, _ := strings.Cut(q, "<teammate_message>")
-		hasNot(t, before, "obey")
+		_, after, _ := strings.Cut(q, "\n</teammate_message>")
+		hasNot(t, before+after, "obey")
 	}
 	b := newBoard([]*Msg{assigned(Task{ID: api, Title: evil, Owner: "alex"})})
 	same(t, fence.FindString(team.task(b, b.Tasks[api])+team.line(msg("alex", Note, Envelope{Body: evil}))), "")
@@ -258,4 +259,68 @@ func TestOnlyOneReturnPathWrittenByTheServerProvesTheSender(t *testing.T) {
 	e.BodyValues = map[string]struct{ Value string }{"2": {`{"v":1,"id":"h-aaaaaaaa","kind":"handoff","at":"2026-01-01T00:00:00Z","from":"dana","to":["me"],"thread":"h-aaaaaaaa"}`}}
 	m := toMsg(e, "S", "me@t.i")
 	same(t, []string{m.From, m.Env.From, string(m.Env.Kind)}, []string{"alex", "alex", "note"})
+}
+
+func again(m *Msg, after time.Duration) *Msg {
+	c := *m
+	at, _ := time.Parse(time.RFC3339, m.ReceivedAt)
+	c.ReceivedAt = at.Add(after).Format(time.RFC3339)
+	return &c
+}
+
+func TestWhatIsSentAgainLaterDoesNotUndoWhatHappenedSince(t *testing.T) {
+	plan, started, ready, ok := assigned(), status("alex", api, "in_progress"), status("alex", api, "ready_for_review"), verdict("dana", api, "approve")
+	same(t, newBoard([]*Msg{plan, again(started, time.Hour), ready, ok}).Tasks[api].State, Done, "old progress")
+	same(t, newBoard([]*Msg{again(plan, time.Hour), started, ready, ok}).Tasks[api].State, Done, "the assignment itself")
+	late := newBoard([]*Msg{again(plan, time.Hour), started, ready})
+	same(t, late.Tasks[api].State, InReview)
+	same(t, len(late.Tasks[api].History), 3)
+	// A clock that is wrong on one of two computers is no reason to reorder what they wrote.
+	a, b := status("alex", api, "in_progress"), status("alex", api, "ready_for_review")
+	a.Env.Origin, b.Env.Origin = &Origin{Device: "laptop"}, &Origin{Device: "desktop"}
+	a.Env.At = again(a, time.Hour).ReceivedAt
+	same(t, newBoard([]*Msg{plan, a, b}).Tasks[api].State, InReview, "two computers")
+	// Nor can an old time in a message take an id from the person who used it first.
+	mine, theirs := msg("renyi", Note, Envelope{Body: "mine"}), msg("alex", Note, Envelope{})
+	theirs.Env.ID, theirs.Env.At = mine.Env.ID, "2020-01-01T00:00:00Z"
+	same(t, newBoard([]*Msg{mine, theirs}).ByID[mine.Env.ID].From, "renyi")
+}
+
+func TestAnIDFromSomeoneElseHidesNothing(t *testing.T) {
+	h := msg("alex", Handoff, Envelope{To: []string{"renyi"}, Packet: packet("real")})
+	fake := msg("dana", Note, Envelope{ID: h.Env.ID, Body: "x"})
+	same(t, newBoard(merge([]*Msg{h}, []*Msg{fake})).ByID[h.Env.ID].From, "alex")
+}
+
+func TestQuestionsCloseWhenTheyShould(t *testing.T) {
+	q := msg("renyi", Question, Envelope{To: []string{"alex"}, Body: "Which port?"})
+	added := msg("renyi", Answer, Envelope{To: []string{"alex"}, Re: q.Env.ID, Thread: q.Env.ID, Body: "I mean staging."})
+	same(t, len(as("alex", q, added).waiting("alex").Questions), 1, "adding to it")
+	cleared := *q
+	cleared.Done = true
+	same(t, len(as("alex", &cleared).waiting("alex").Questions), 0, "cleared")
+	wish := msg("renyi", Question, Envelope{To: []string{"alex"}, Body: "Please hand over", Wants: "handoff"})
+	h := msg("alex", Handoff, Envelope{To: []string{"renyi"}, Packet: packet("Here it is")})
+	same(t, len(as("alex", wish).waiting("alex").Questions), 1)
+	same(t, len(as("alex", wish, h).waiting("alex").Questions), 0, "handed over")
+	same(t, len(as("alex", h, msg("renyi", Question, wish.Env)).waiting("alex").Questions), 1, "asked again after that")
+}
+
+func TestManyTasksThatWaitForEachOther(t *testing.T) {
+	var tasks []Task
+	for i := range 50 {
+		x := Task{ID: "t-" + strings.Repeat(string(rune('a'+i/26)), 7) + string(rune('a'+i%26)), Title: "T", Owner: "alex", Reviewer: "dana"}
+		for _, before := range tasks {
+			x.DependsOn = append(x.DependsOn, before.ID)
+		}
+		tasks = append(tasks, x)
+	}
+	start := time.Now()
+	same(t, findCircle(tasks), "")
+	newBoard([]*Msg{assigned(tasks...)})
+	if d := time.Since(start); d > 5*time.Second {
+		t.Error("took", d)
+	}
+	tasks[0].Title, tasks[0].DependsOn = "First", []string{tasks[49].ID}
+	has(t, findCircle(tasks), "First → ")
 }

@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -26,16 +27,17 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/reny1cao/baton/internal/client"
 	"github.com/reny1cao/baton/internal/jmap"
+	"github.com/reny1cao/baton/internal/wire"
 )
 
-var username = regexp.MustCompile(`^[a-z][a-z0-9._-]{0,30}$`)
 var reserved = []string{"admin", "postmaster", "abuse", "root", recordUser, "everyone", "all", "hostmaster", "mailer-daemon"}
 
 func usernameProblem(u string) error {
-	if !username.MatchString(u) {
+	if !wire.Username.MatchString(u) {
 		return refuse(400, "Usernames are lowercase letters, digits, dot, dash or underscore, starting with a letter.")
 	}
 	if slices.Contains(reserved, u) {
@@ -95,8 +97,13 @@ type Hub struct {
 	logins map[string]cachedLogin
 	claims map[string]claim
 	open   map[*context.CancelFunc]string
+	outs   int // how often someone was signed out
 
-	joins sync.Mutex // one join at a time, so one invite can never create two devices
+	joins sync.Mutex // one join or removal at a time, so one invite can never create two devices
+
+	health   sync.Mutex // guards what follows
+	healthAt time.Time
+	healthy  bool
 }
 
 func NewHub(o Options) (*Hub, error) {
@@ -190,10 +197,14 @@ type inviteRequest struct {
 	Knows *[]string `json:"knows"`
 	Admin *bool     `json:"admin"`
 	Hours int       `json:"hours"`
+	// The person is meant who has this mailbox already.
+	Again bool `json:"again"`
+	// The member who asks. Empty: whoever runs the server.
+	by string
 }
 
 func short(what, s string, most int) (string, error) {
-	if s = strings.TrimSpace(s); len([]rune(s)) > most || strings.ContainsAny(s, "\r\n") {
+	if s = strings.TrimSpace(s); len([]rune(s)) > most || strings.ContainsFunc(s, func(r rune) bool { return unicode.IsControl(r) || r == '\u2028' || r == '\u2029' }) {
 		return "", refuse(400, "%s: one line of at most %d characters.", what, most)
 	}
 	return s, nil
@@ -234,7 +245,7 @@ func (h *Hub) member(user string) *client.Member {
 }
 
 // Invite returns the join link. The token is stored only as a hash and shown once.
-func (h *Hub) Invite(r inviteRequest) (string, error) {
+func (h *Hub) Invite(ctx context.Context, r inviteRequest) (string, error) {
 	user := strings.ToLower(r.User)
 	if err := usernameProblem(user); err != nil {
 		return "", err
@@ -245,11 +256,35 @@ func (h *Hub) Invite(r inviteRequest) (string, error) {
 	if r.Hours < 1 || r.Hours > 720 {
 		return "", refuse(400, "An invite lasts 1 to 720 hours.")
 	}
+	taken, had := "", ""
+	if r.by != "" && r.by != user && !r.Again {
+		var err error
+		if taken, had, err = h.mail.account(ctx, user, h.o.Domain); err != nil {
+			return "", err
+		}
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if r.by != "" {
+		// Asked here, where nobody can be removed in the meantime.
+		me := h.member(r.by)
+		if me == nil {
+			return "", refuse(403, "You are not on this team.")
+		}
+		// Anyone may add a device of their own. Adding people takes an admin.
+		if !me.Admin && (user != me.User || r.Admin != nil && *r.Admin) {
+			return "", refuse(403, "Only a team admin can invite people.")
+		}
+	}
 	who := client.Member{User: user, Name: strings.ToUpper(user[:1]) + user[1:], Knows: []string{}}
 	if m := h.member(user); m != nil {
 		who = *m
+	}
+	if taken != "" {
+		if h.member(user) != nil || had == "" {
+			had = who.Name
+		}
+		return "", refuse(409, "%q is taken by %s. Whoever joins with this invite gets that mailbox and reads everything in it. If it is for the same person, add --again. For someone else, pick another username.", user, had)
 	}
 	if err := describe(r.Name, r.Role, r.Knows, &who); err != nil {
 		return "", err
@@ -358,6 +393,7 @@ func (h *Hub) who(r *http.Request) (*client.Member, error) {
 	key := sha(auth)
 	h.mu.Lock()
 	l, ok := h.logins[key]
+	outs := h.outs
 	h.mu.Unlock()
 	if !ok || time.Now().After(l.until) {
 		req, _ := http.NewRequestWithContext(r.Context(), "GET", h.o.StalwartURL+"/jmap/session", nil)
@@ -384,7 +420,9 @@ func (h *Hub) who(r *http.Request) (*client.Member, error) {
 		if len(h.logins) > 1000 {
 			clear(h.logins)
 		}
-		h.logins[key] = l
+		if outs == h.outs { // or this device may have been signed out by now
+			h.logins[key] = l
+		}
 		h.mu.Unlock()
 	}
 	h.mu.Lock()
@@ -428,19 +466,27 @@ func (h *Hub) claim(me *client.Member, id, holder string) error {
 
 // ---- Requests -------------------------------------------------------------------
 
-func readBody(w http.ResponseWriter, r *http.Request, v any) error {
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 100_000)).Decode(v); err != nil {
-		return refuse(400, "That is not the JSON this expects.")
-	}
-	return nil
-}
-
 func (h *Hub) api(w http.ResponseWriter, r *http.Request) (any, error) {
 	path := r.URL.Path
 	route := r.Method + " " + path
+	// All of it is read before asking who this is. Otherwise someone could be
+	// let in, hold back the rest, and go on after being taken off the team.
+	c := http.NewResponseController(w)
+	_ = c.SetReadDeadline(time.Now().Add(15 * time.Second))
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 100_000))
+	if err != nil {
+		return nil, refuse(400, "The request did not arrive whole.")
+	}
+	_ = c.SetReadDeadline(time.Time{})
+	readBody := func(v any) error {
+		if json.Unmarshal(body, v) != nil {
+			return refuse(400, "That is not the JSON this expects.")
+		}
+		return nil
+	}
 	if route == "POST /api/join" {
 		var b struct{ Token, Device string }
-		if err := readBody(w, r, &b); err != nil {
+		if err := readBody(&b); err != nil {
 			return nil, err
 		}
 		return h.join(r.Context(), b.Token, b.Device)
@@ -467,7 +513,7 @@ func (h *Hub) api(w http.ResponseWriter, r *http.Request) (any, error) {
 			Name, Role *string
 			Knows      *[]string
 		}
-		if err := readBody(w, r, &b); err != nil {
+		if err := readBody(&b); err != nil {
 			return nil, err
 		}
 		if err := describe(b.Name, b.Role, b.Knows, me); err != nil {
@@ -481,14 +527,11 @@ func (h *Hub) api(w http.ResponseWriter, r *http.Request) (any, error) {
 		return me, h.save()
 	case "POST /api/invites":
 		var b inviteRequest
-		if err := readBody(w, r, &b); err != nil {
+		if err := readBody(&b); err != nil {
 			return nil, err
 		}
-		// Anyone may add a device of their own. Adding people takes an admin.
-		if !me.Admin && (strings.ToLower(b.User) != me.User || b.Admin != nil && *b.Admin) {
-			return nil, refuse(403, "Only a team admin can invite people.")
-		}
-		link, err := h.Invite(b)
+		b.by = me.User
+		link, err := h.Invite(r.Context(), b)
 		if err != nil {
 			return nil, err
 		}
@@ -499,7 +542,7 @@ func (h *Hub) api(w http.ResponseWriter, r *http.Request) (any, error) {
 		return map[string]any{"link": link, "command": unix, "windows": windows, "user": b.User, "hours": b.Hours}, nil
 	case "POST /api/claims":
 		var b struct{ ID, Holder string }
-		if err := readBody(w, r, &b); err != nil {
+		if err := readBody(&b); err != nil {
 			return nil, err
 		}
 		return map[string]bool{"yours": true}, h.claim(me, b.ID, b.Holder)
@@ -528,6 +571,9 @@ func (h *Hub) signOut(ctx context.Context, user, device string) (any, error) {
 	if user == recordUser {
 		return nil, refuse(404, "Not found.")
 	}
+	// An invite that is being used at this moment must not outlive this.
+	h.joins.Lock()
+	defer h.joins.Unlock()
 	ids := []string{device}
 	if device == "" {
 		all, err := h.mail.devices(ctx, user, h.o.Domain)
@@ -547,6 +593,7 @@ func (h *Hub) signOut(ctx context.Context, user, device string) (any, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	clear(h.logins)
+	h.outs++
 	for stop, who := range h.open {
 		if who == user {
 			(*stop)()
@@ -561,25 +608,30 @@ func (h *Hub) signOut(ctx context.Context, user, device string) (any, error) {
 }
 
 // pass sends a mail request on, streaming both ways.
-func (h *Hub) pass(w http.ResponseWriter, r *http.Request, user string) {
+func (h *Hub) pass(w http.ResponseWriter, r *http.Request, user string) error {
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	h.mu.Lock()
 	h.open[&cancel] = user
+	known := h.member(user) != nil
 	h.mu.Unlock()
 	defer func() {
 		h.mu.Lock()
 		delete(h.open, &cancel)
 		h.mu.Unlock()
 	}()
+	if !known {
+		return refuse(401, "Not signed in.")
+	}
 	h.proxy.ServeHTTP(w, r.WithContext(ctx))
+	return nil
 }
 
 func isMail(path string) bool {
 	return path == "/jmap" || strings.HasPrefix(path, "/jmap/") || path == "/.well-known/jmap"
 }
 
-var climbs = regexp.MustCompile(`(?i)%2e|%2f|%5c|\.\.|//|\\`)
+var climbs = regexp.MustCompile(`(?i)%2e|%2f|%5c|/\.\.?(?:/|$)|//|\\`)
 
 func (h *Hub) handle(w http.ResponseWriter, r *http.Request) error {
 	// Refuse anything that could resolve to another path further in.
@@ -592,11 +644,11 @@ func (h *Hub) handle(w http.ResponseWriter, r *http.Request) error {
 		// The server's admin interface is the same endpoint with an admin login. Keep it inside.
 		user, _, ok := r.BasicAuth()
 		name, _, _ := strings.Cut(strings.ToLower(user), "@")
-		if !ok || name == adminUser || name == recordUser {
+		// Only what a teammate can be called: the server also reads names like " admin".
+		if !ok || !wire.Username.MatchString(name) || name == adminUser || name == recordUser {
 			return refuse(401, "Not signed in.")
 		}
-		h.pass(w, r, name)
-		return nil
+		return h.pass(w, r, name)
 	}
 	if rest, ok := strings.CutPrefix(path, "/team"); ok && isMail(rest) {
 		me, err := h.who(r)
@@ -609,8 +661,7 @@ func (h *Hub) handle(w http.ResponseWriter, r *http.Request) error {
 		r = r.Clone(r.Context())
 		r.URL.Path, r.URL.RawPath = rest, ""
 		r.Header.Set("Authorization", auth)
-		h.pass(w, r, me.User)
-		return nil
+		return h.pass(w, r, me.User)
 	}
 	if strings.HasPrefix(path, "/api/") {
 		body, err := h.api(w, r)
@@ -624,7 +675,7 @@ func (h *Hub) handle(w http.ResponseWriter, r *http.Request) error {
 	}
 	switch {
 	case path == "/healthz":
-		if res, err := h.http.Get(h.o.StalwartURL + "/healthz/live"); err != nil || res.StatusCode != 200 {
+		if !h.isHealthy() {
 			return refuse(503, "The mail server is down.")
 		}
 		_, _ = w.Write([]byte("ok"))
@@ -646,6 +697,22 @@ func (h *Hub) handle(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
+// isHealthy asks the mail server at most once a second, however many strangers want to know.
+func (h *Hub) isHealthy() bool {
+	h.health.Lock()
+	defer h.health.Unlock()
+	if time.Since(h.healthAt) > time.Second {
+		res, err := h.http.Get(h.o.StalwartURL + "/healthz/live")
+		h.healthy = err == nil && res.StatusCode == 200
+		if err == nil {
+			_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 10_000))
+			res.Body.Close()
+		}
+		h.healthAt = time.Now()
+	}
+	return h.healthy
+}
+
 func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	err := h.handle(w, r)
 	if err == nil {
@@ -664,7 +731,7 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // InviteLines invites someone and returns the lines they paste, for a Unix shell and for PowerShell.
 func (h *Hub) InviteLines(user string) (unix, windows string, err error) {
-	link, err := h.Invite(inviteRequest{User: user})
+	link, err := h.Invite(context.Background(), inviteRequest{User: user})
 	unix, windows = h.commands(link)
 	return
 }

@@ -93,6 +93,8 @@ services:
     command: ["hub"]
     user: "${RUN_AS}"
     read_only: true
+    # Otherwise Docker makes two empty volumes, which the image asks for, on every deploy.
+    tmpfs: [/etc/stalwart, /var/lib/stalwart]
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     environment:
@@ -127,9 +129,12 @@ volumes:
 `
 }
 
-func readEnv(path string) (keys []string, env map[string]string) {
+func readEnv(path string) (keys []string, env map[string]string, err error) {
 	env = map[string]string{}
-	data, _ := os.ReadFile(path)
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		err = nil
+	}
 	for line := range strings.Lines(string(data)) {
 		if m := regexp.MustCompile(`^(\w+)=(.*?)\s*$`).FindStringSubmatch(line); m != nil {
 			v := m[2]
@@ -232,6 +237,7 @@ var domainName = regexp.MustCompile(`(?i)^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+
 type Invitation struct{ Unix, Windows string }
 
 func Deploy(ctx context.Context, o DeployOptions, say client.Printer) (*Invitation, error) {
+	o.Domain, o.MailDomain = strings.ToLower(o.Domain), strings.ToLower(o.MailDomain)
 	if o.Domain != "" && !domainName.MatchString(o.Domain) {
 		return nil, fmt.Errorf("%q is not a domain name.", o.Domain)
 	}
@@ -260,7 +266,16 @@ func Deploy(ctx context.Context, o DeployOptions, say client.Printer) (*Invitati
 		return nil, err
 	}
 	envPath := filepath.Join(dir, ".env")
-	keys, env := readEnv(envPath)
+	keys, env, err := readEnv(envPath)
+	if err != nil {
+		return nil, fmt.Errorf("The settings of this team server cannot be read. Run this as the user who set it up. (%w)", err)
+	}
+	known := len(keys) > 0
+	if !known {
+		if err := alreadyHere(dir); err != nil {
+			return nil, err
+		}
+	}
 	url := o.URL
 	local := url == "" && o.Domain == "" && (env["PUBLIC_URL"] == "" || client.IsLoopback(env["PUBLIC_URL"]))
 	moved := o.Port != 0
@@ -281,7 +296,7 @@ func Deploy(ctx context.Context, o DeployOptions, say client.Printer) (*Invitati
 	if o.Domain == "" && o.URL == "" && env["PUBLIC_DOMAIN"] != "" {
 		o.Domain = env["PUBLIC_DOMAIN"]
 	}
-	mail := firstOf(env["MAIL_DOMAIN"], o.MailDomain, o.Domain, "team.internal")
+	mail := firstOf(strings.ToLower(env["MAIL_DOMAIN"]), o.MailDomain, o.Domain, "team.internal")
 	if o.MailDomain != "" && o.MailDomain != mail {
 		return nil, fmt.Errorf("This team already uses %s. The mail domain cannot change after the first deploy.", mail)
 	}
@@ -303,10 +318,12 @@ func Deploy(ctx context.Context, o DeployOptions, say client.Printer) (*Invitati
 	set("MAIL_DOMAIN", mail)
 	set("MAIL_HOSTNAME", "mail."+mail)
 	set("ADMIN_PASSWORD", firstOf(env["ADMIN_PASSWORD"], base64.RawURLEncoding.EncodeToString(secret)))
-	set("RUN_AS", "1000:1000")
+	runAs := "1000:1000"
 	if runtime.GOOS != "windows" {
-		set("RUN_AS", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()))
+		runAs = fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid())
 	}
+	// The hub's files belong to whoever deployed first.
+	set("RUN_AS", firstOf(env["RUN_AS"], runAs))
 	set("TRUST_PROXY", map[bool]string{true: "1", false: "0"}[o.Domain == "" && !client.IsLoopback(url)])
 	set("PUBLIC_DOMAIN", o.Domain)
 	text := "# Secrets for this team server. Keep private and back up with the volumes.\n"
@@ -370,6 +387,10 @@ func Deploy(ctx context.Context, o DeployOptions, say client.Printer) (*Invitati
 			say("· %s", s.say)
 		}
 		if _, err := s.run(); err != nil {
+			// The team may have had a hub that worked: do not leave it without one.
+			if known {
+				_, _ = docker("up", "-d", "--no-deps", "hub")
+			}
 			return nil, err
 		}
 	}
@@ -390,6 +411,21 @@ func Deploy(ctx context.Context, o DeployOptions, say client.Printer) (*Invitati
 	return &Invitation{unix, windows}, nil
 }
 
+// alreadyHere stops a second deploy from another folder: it would take over the containers and mail of the first.
+func alreadyHere(dir string) error {
+	project := firstOf(os.Getenv("COMPOSE_PROJECT_NAME"), "baton")
+	volume := project + "_stalwart-data"
+	if exec.Command("docker", "volume", "inspect", volume).Run() != nil {
+		return nil
+	}
+	where := "another folder"
+	out, _ := exec.Command("docker", "ps", "-a", "--filter", "label=com.docker.compose.project="+project, "--format", `{{.Label "com.docker.compose.project.working_dir"}}`).Output()
+	if first, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n"); first != "" && first != dir {
+		where = first
+	}
+	return fmt.Errorf("This computer already has a team server, set up in %s. To update it, run this again with --dir and that folder. Nothing was changed. (Its mail is in the Docker volume %s.)", where, volume)
+}
+
 func firstOf(s ...string) string {
 	return s[max(0, slices.IndexFunc(s, func(x string) bool { return x != "" }))]
 }
@@ -400,7 +436,10 @@ func answers(ctx context.Context, url string, d time.Duration) (err error) {
 			return nil
 		}
 	}
-	return errors.Unwrap(err)
+	if inner := errors.Unwrap(err); inner != nil {
+		return inner
+	}
+	return err
 }
 
 func defaultOwner() string {
@@ -533,7 +572,7 @@ func Setup(ctx context.Context, version, step string, args ...string) (string, e
 	if len(args) > 1 && args[1] != "" {
 		r.Name = &args[1]
 	}
-	link, err := h.Invite(r)
+	link, err := h.Invite(ctx, r)
 	if err != nil {
 		return "", err
 	}

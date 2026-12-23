@@ -155,6 +155,7 @@ func (h *Hub) Call(ctx context.Context, method, path string, body, out any) erro
 }
 
 var teamMu sync.Mutex
+var teamDown time.Time // when the team server last did not answer
 
 type savedTeam struct {
 	At   int64 `json:"at"`
@@ -172,13 +173,20 @@ func (h *Hub) team(ctx context.Context, trust time.Duration) (*Team, error) {
 	defer teamMu.Unlock()
 	var s savedTeam
 	known := readJSON(Home("team.json"), &s) == nil && s.Team.Domain != ""
-	if known && time.Since(time.UnixMilli(s.At)) < trust {
+	if known && (time.Since(time.UnixMilli(s.At)) < trust || time.Since(teamDown) < 30*time.Second) {
 		return &s.Team, nil
+	}
+	if known {
+		// There is something to fall back on, so do not keep the person waiting.
+		short, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		ctx = short
 	}
 	var t Team
 	if err := h.Call(ctx, "GET", "/api/team", nil, &t); err != nil {
 		var refused *HubError
 		if known && !errors.As(err, &refused) {
+			teamDown = time.Now()
 			return &s.Team, nil
 		}
 		return nil, err

@@ -74,6 +74,8 @@ type Board struct {
 	replied map[string][]string
 	// Tasks that a message made ready to start.
 	unblocked map[string][]*TaskNow
+	// News about tasks whose assignment has not arrived yet.
+	early map[string][]*Msg
 }
 
 // pickReviewer picks a reviewer who is not the owner: whoever has the fewest
@@ -92,24 +94,60 @@ func pickReviewer(owner string, people []string, load map[string]int) string {
 }
 
 func newBoard(input []*Msg) *Board {
+	b := &Board{ByID: map[string]*Msg{}, Tasks: map[string]*TaskNow{}, Projects: map[string]*Project{}, answered: map[string]bool{}, taken: map[string]*Msg{}, replied: map[string][]string{}, unblocked: map[string][]*TaskNow{}, early: map[string][]*Msg{}}
 	// The mail server's clock orders messages, because senders' clocks differ and
 	// can be set. The sender's time only settles messages from the same second.
-	ordered := slices.SortedFunc(slices.Values(input), func(a, b *Msg) int {
-		return cmp.Or(cmp.Compare(a.ReceivedAt, b.ReceivedAt), cmp.Compare(a.Env.At, b.Env.At), cmp.Compare(a.Env.ID, b.Env.ID))
-	})
-	b := &Board{ByID: map[string]*Msg{}, Tasks: map[string]*TaskNow{}, Projects: map[string]*Project{}, answered: map[string]bool{}, taken: map[string]*Msg{}, replied: map[string][]string{}, unblocked: map[string][]*TaskNow{}}
-	for _, m := range ordered {
+	byTime := func(at func(*Msg) string) func(a, b *Msg) int {
+		return func(a, b *Msg) int {
+			return cmp.Or(cmp.Compare(at(a), at(b)), cmp.Compare(a.Env.At, b.Env.At), cmp.Compare(a.Env.ID, b.Env.ID))
+		}
+	}
+	for _, m := range slices.SortedFunc(slices.Values(input), byTime(func(m *Msg) string { return m.ReceivedAt })) {
 		// The first message to use an id keeps it, so nobody can replace or replay another's.
 		if b.ByID[m.Env.ID] == nil {
 			b.ByID[m.Env.ID] = m
 			b.Msgs = append(b.Msgs, m)
-			// Only verified teammates change shared state.
-			if m.From != "" {
-				b.apply(m)
-			}
+		}
+	}
+	late := lateOnes(b.Msgs)
+	slices.SortFunc(b.Msgs, byTime(func(m *Msg) string { return first(late[m], m.ReceivedAt) }))
+	for _, m := range b.Msgs {
+		// Only verified teammates change shared state.
+		if m.From != "" {
+			b.apply(m)
 		}
 	}
 	return b
+}
+
+// lateOnes finds messages that the server refused at first and that were sent
+// again later. Each belongs right before the next one from the same computer,
+// or old news would undo what happened since. Only messages that everyone has
+// count, so that everyone gets the same order.
+func lateOnes(msgs []*Msg) map[*Msg]string {
+	from := map[[2]string][]*Msg{}
+	for _, m := range msgs {
+		if m.From != "" && public(&m.Env) {
+			k := [2]string{m.From}
+			if m.Env.Origin != nil {
+				k[1] = m.Env.Origin.Device
+			}
+			from[k] = append(from[k], m)
+		}
+	}
+	late := map[*Msg]string{}
+	for _, all := range from {
+		slices.SortStableFunc(all, func(a, b *Msg) int { return cmp.Compare(a.Env.At, b.Env.At) })
+		next := ""
+		for _, m := range slices.Backward(all) {
+			if next != "" && next < m.ReceivedAt {
+				late[m] = next
+			} else {
+				next = m.ReceivedAt
+			}
+		}
+	}
+	return late
 }
 
 func (b *Board) project(name string) *Project {
@@ -130,14 +168,25 @@ func (b *Board) apply(m *Msg) {
 	p, task := b.project(env.Project), b.Tasks[env.Re]
 	if task != nil {
 		task.History = append(task.History, m)
+	} else if strings.HasPrefix(env.Re, "t-") {
+		b.early[env.Re] = append(b.early[env.Re], m)
+		return
 	}
 	switch env.Kind {
 	case Answer, Note, Review:
 		if env.Re != "" {
 			b.replied[env.Re] = append(b.replied[env.Re], from)
 		}
-		if env.Kind == Answer {
+		// Adding to one's own question does not answer it.
+		if q := b.ByID[env.Re]; env.Kind == Answer && (q == nil || q.From != from) {
 			b.answered[env.Re] = true
+		}
+	case Handoff:
+		// This is what somebody asked for.
+		for _, q := range b.Msgs[:slices.Index(b.Msgs, m)] {
+			if q.Env.Wants == "handoff" && slices.Contains(q.Env.To, from) && slices.Contains(env.To, q.From) {
+				b.answered[q.Env.ID] = true
+			}
 		}
 	case Share:
 		if p == nil || env.Share == nil {
@@ -173,6 +222,13 @@ func (b *Board) apply(m *Msg) {
 				if d := b.Tasks[id]; d != nil && t.History[0] == m && !d.needs(t) {
 					t.After = append(t.After, d)
 				}
+			}
+		}
+		for _, spec := range env.Tasks {
+			news := b.early[spec.ID]
+			delete(b.early, spec.ID)
+			for _, m := range news {
+				b.apply(m)
 			}
 		}
 	case Claim:
@@ -230,7 +286,16 @@ func (b *Board) apply(m *Msg) {
 
 // needs is true when t comes after other, directly or not.
 func (t *TaskNow) needs(other *TaskNow) bool {
-	return t == other || slices.ContainsFunc(t.After, func(d *TaskNow) bool { return d.needs(other) })
+	seen := map[*TaskNow]bool{}
+	var walk func(*TaskNow) bool
+	walk = func(t *TaskNow) bool {
+		if seen[t] {
+			return false
+		}
+		seen[t] = true
+		return t == other || slices.ContainsFunc(t.After, walk)
+	}
+	return walk(t)
 }
 
 // thread is every message in a conversation, oldest first.
@@ -243,6 +308,23 @@ func (b *Board) thread(id string) (out []*Msg) {
 	}
 	for _, m := range b.Msgs {
 		if m.Env.Thread == root {
+			out = append(out, m)
+		}
+	}
+	return
+}
+
+// about is everything said about a message or a task, oldest first.
+func (b *Board) about(id string) (out []*Msg) {
+	x := b.Tasks[id]
+	if x == nil {
+		return b.thread(id)
+	}
+	seen := map[*Msg]bool{}
+	for _, m := range b.Msgs {
+		// What was said about the task, and the replies to that.
+		if slices.Contains(x.History, m) || (m.Env.Re != "" && seen[b.ByID[m.Env.Re]]) {
+			seen[m] = true
 			out = append(out, m)
 		}
 	}
@@ -313,7 +395,7 @@ func (b *Board) waiting(me string) (w Waiting) {
 			w.Sent = append(w.Sent, m)
 		case m.Mine:
 		case k == Question:
-			if slices.Contains(m.Env.To, me) && !b.answered[m.Env.ID] {
+			if slices.Contains(m.Env.To, me) && !b.answered[m.Env.ID] && !m.Done {
 				w.Questions = append(w.Questions, m)
 			}
 		case k == Handoff:

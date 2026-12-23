@@ -47,7 +47,7 @@ func popup(title, body string) error {
 		}
 	}
 	// The app could not be made: send it as Script Editor.
-	return quietly("osascript", os.Environ(), "-e", "on run a", "-e", "display notification (item 2 of a) with title (item 1 of a)", "-e", "end run", title, body)
+	return quietly("osascript", os.Environ(), "-e", "on run a", "-e", "display notification (item 2 of a) with title (item 1 of a)", "-e", "end run", "--", title, body)
 }
 
 // The text comes from other people, so it arrives as data, in variables.

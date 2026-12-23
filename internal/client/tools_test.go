@@ -210,3 +210,56 @@ func TestGenericEntry(t *testing.T) {
 		t.Error(err, Generic(launch))
 	}
 }
+
+func TestAFileThatCannotBeReadIsLeftAlone(t *testing.T) {
+	// A folder cannot be read as a file by anyone, not even by root.
+	path := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.MkdirAll(filepath.Join(path, "mine"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"codex", "cursor"} {
+		if err := tool(id).set(path, launch); err == nil || !strings.Contains(err.Error(), "left alone") {
+			t.Error(id, err)
+		}
+	}
+	if !exists(filepath.Join(path, "mine")) {
+		t.Error("it is gone")
+	}
+}
+
+func TestWhatPeopleAddedToBatonsEntryStays(t *testing.T) {
+	const toml = "developer_instructions = \"\"\"\nRule one.\n\n\n\n[mcp_servers.baton]\nis only text here\n\"\"\"\n\n# Work\n[mcp_servers.baton] # mine\ncommand = \"/old\"\nargs = [\n  # only this\n  \"mcp\",\n]\n# slow machine\nstartup_timeout_sec = 20\n\n[mcp_servers.baton.tools.inbox]\napproval_mode = \"approve\"\n\n# KEEP: the work profile\n# model = \"o3\"\n[profiles.work]\nmodel = \"z\"\n\n# the end\n"
+	next := editCodex(toml, launch)
+	same(t, next, strings.Replace(toml, "command = \"/old\"\nargs = [\n  # only this\n  \"mcp\",\n]", "command = \"/home/lei/.baton/bin/baton\"\nargs = [\"mcp\"]", 1))
+	same(t, editCodex(next, nil), "developer_instructions = \"\"\"\nRule one.\n\n\n\n[mcp_servers.baton]\nis only text here\n\"\"\"\n\n# Work\n\n# KEEP: the work profile\n# model = \"o3\"\n[profiles.work]\nmodel = \"z\"\n\n# the end\n")
+	same(t, editCodex("a = 1", nil), "a = 1")
+	same(t, editCodex(editCodex("a = 1\r\n", launch), nil), "a = 1\r\n")
+
+	out, err := editEntry(`{ "mcpServers": { "baton": { "command": "/old", "args": ["mcp"], "autoApprove": ["inbox"], "env": { "BATON_HOME": "/gone", "X": "1" } } } }`, launch, tool("cursor"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	same(t, parsed(t, out), any(map[string]any{"mcpServers": map[string]any{"baton": map[string]any{"command": launch.Command, "args": []any{"mcp"}, "autoApprove": []any{"inbox"}, "env": map[string]any{"X": "1"}}}}))
+	path := filepath.Join(t.TempDir(), "mcp.json")
+	_ = os.WriteFile(path, []byte(`{ "mcpServers": { "baton": { "command": "/old", "autoApprove": ["inbox"] } } }`), 0o600)
+	if err := tool("cursor").set(path, launch); err != nil {
+		t.Fatal(err)
+	}
+	has(t, readText(path), "autoApprove", launch.Command)
+	out, _ = editEntry(`{ "mcp": { "baton": { "type": "local", "command": ["/old", "mcp"], "enabled": false } } }`, launch, tool("opencode"))
+	has(t, out, launch.Command, `"enabled": false`)
+}
+
+func TestAHookBesideOursStays(t *testing.T) {
+	const both = `{ "hooks": { "UserPromptSubmit": [{ "matcher": "x", "hooks": [{ "type": "command", "command": "/me/mine.sh" }, { "type": "command", "command": "/old/baton notice claude-code", "timeout": 5 }] }] } }`
+	cc := tool("claude-code")
+	next, err := editHook(both, launch, cc, "linux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	same(t, hooksOf(t, next, "UserPromptSubmit"), []string{"/me/mine.sh", launch.Command + " notice claude-code"})
+	again, _ := editHook(next, launch, cc, "linux")
+	same(t, again, next)
+	gone, _ := editHook(next, nil, cc, "linux")
+	same(t, hooksOf(t, gone, "UserPromptSubmit"), []string{"/me/mine.sh"})
+}

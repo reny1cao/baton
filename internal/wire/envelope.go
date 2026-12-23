@@ -82,17 +82,6 @@ type Packet struct {
 	NextSteps     []string   `json:"next_steps,omitempty"`
 }
 
-// Passed is a message that goes along when its work is passed on, word for word.
-// Agents that retell work leave things out, and what must not be done goes first.
-type Passed struct {
-	ID     string  `json:"id"`
-	Kind   Kind    `json:"kind"`
-	From   string  `json:"from"`
-	At     string  `json:"at"`
-	Body   string  `json:"body,omitempty"`
-	Packet *Packet `json:"packet,omitempty"`
-}
-
 type Task struct {
 	ID         string   `json:"id"`
 	Title      string   `json:"title"`
@@ -145,8 +134,9 @@ type Envelope struct {
 	Status  string     `json:"status,omitempty"`
 	Verdict string     `json:"verdict,omitempty"`
 	Repo    *Repo      `json:"repo,omitempty"`
-	// Where this work came from, oldest first.
-	Passed []Passed `json:"passed,omitempty"`
+	// The messages this work came with, oldest first and word for word. Agents that
+	// retell work leave things out, and what must not be done goes first.
+	Passed []Envelope `json:"passed,omitempty"`
 	// Only on the way, see Encode.
 	Own *string `json:"own,omitempty"`
 }
@@ -207,7 +197,7 @@ func Slug(name string) string {
 		}
 		b.WriteRune(r)
 	}
-	return Cut(b.String(), 80)
+	return strings.TrimRight(Cut(b.String(), 80), "-") // so that it is its own slug
 }
 
 // Cut shortens to n characters.
@@ -349,19 +339,20 @@ func (e *Envelope) renderPassed() (stops, before string) {
 	var lines []string
 	parts := []string{"# Where this work came from\nWord for word, oldest first, as " + e.From + " received it. What is above is newer."}
 	for _, p := range e.Passed {
-		text := p.Body
+		title := ""
 		if p.Packet != nil {
 			for _, s := range p.Packet.Stops {
 				lines = append(lines, with(s.Stop+" (said by "+p.From+")", "Until", s.Until))
 			}
 			rest := *p.Packet
 			rest.Stops = nil // they are at the top
-			text = Join("\n\n", p.Body, strings.ReplaceAll("\n"+rest.Render(), "\n## ", "\n#### ")[1:])
-			if p.Packet.Title != "" {
-				text = Join("\n\n", "**"+p.Packet.Title+"**", text)
-			}
+			p.Packet, title = &rest, rest.Title
 		}
-		parts = append(parts, fmt.Sprintf("### %s from %s, %.10s (%s)\n%s", upperFirst(string(p.Kind)), p.From, p.At, p.ID, text))
+		if title != "" {
+			title = "**" + title + "**"
+		}
+		text := strings.TrimPrefix(strings.ReplaceAll("\n"+p.Render(), "\n## ", "\n#### "), "\n")
+		parts = append(parts, Join("\n", fmt.Sprintf("### %s from %s, %.10s (%s)", upperFirst(Words(string(p.Kind))), p.From, p.At, p.ID), Join("\n\n", title, text)))
 	}
 	if lines != nil {
 		stops = "## Stop: these came with the work and still hold\nOnly who said it can lift one. If that happened, it says so below.\n" + strings.Join(lines, "\n")
@@ -411,6 +402,9 @@ func (e *Envelope) Subject() string {
 
 var IDFormat = regexp.MustCompile(`^[a-z]{1,2}-[a-z0-9]{6,16}$`)
 
+// Username is how the people on a team are called in messages.
+var Username = regexp.MustCompile(`^[a-z][a-z0-9._-]{0,30}$`)
+
 // Encode writes a message's data. The first version of Baton ignores what it does
 // not know, and somebody on the team may still have it. So that no limit gets
 // lost there, its body also says those things, and Own is what the body really is.
@@ -429,23 +423,46 @@ func Encode(e *Envelope) ([]byte, error) {
 // Parse reads a message's data, or nil when it is not one of ours. It comes from another person, so everything is checked.
 func Parse(data []byte) *Envelope {
 	var e Envelope
-	if json.Unmarshal(data, &e) != nil || e.V != 1 || !IDFormat.MatchString(e.ID) || prefix[e.Kind] == "" || e.Kind == "task" {
-		return nil
-	}
-	if _, err := time.Parse(time.RFC3339, e.At); err != nil || e.From == "" || e.To == nil || e.Thread == "" {
+	if json.Unmarshal(data, &e) != nil || !e.sound() || len(e.Passed) > maxList {
 		return nil
 	}
 	if e.Own != nil {
 		e.Body, e.Own = *e.Own, nil
 	}
-	one := func(s string, of []string) bool { return s == "" || slices.Contains(of, s) }
-	if !one(e.Status, TaskStatuses) || !one(e.Verdict, Verdicts) || !one(e.Wants, []string{"answer", "handoff"}) || (e.Share != nil && !slices.Contains(ShareTypes, e.Share.Type)) {
-		return nil
+	for i := range e.Passed {
+		p := &e.Passed[i]
+		if p.Passed, p.Own = nil, nil; !p.sound() {
+			return nil
+		}
 	}
 	if Check(&e) != nil {
 		return nil
 	}
 	return &e
+}
+
+// sound is true when all that Baton reads as more than text has the form it should.
+// Names and ids are shown outside the part that is marked as a teammate's words.
+func (e *Envelope) sound() bool {
+	one := func(s string, of []string) bool { return s == "" || slices.Contains(of, s) }
+	names := slices.Concat(e.To, []string{e.From})
+	ids := []string{e.ID, e.Thread}
+	if e.Re != "" {
+		ids = append(ids, e.Re)
+	}
+	for _, t := range e.Tasks {
+		names, ids = append(names, t.Owner), append(ids, t.ID)
+		if t.Reviewer != "" {
+			names = append(names, t.Reviewer)
+		}
+	}
+	_, err := time.Parse(time.RFC3339, e.At)
+	e.Project = Slug(e.Project)
+	return err == nil && e.V == 1 && prefix[e.Kind] != "" && e.Kind != "task" && e.To != nil &&
+		!slices.ContainsFunc(names, func(s string) bool { return !Username.MatchString(s) }) &&
+		!slices.ContainsFunc(ids, func(s string) bool { return !IDFormat.MatchString(s) }) &&
+		one(e.Status, TaskStatuses) && one(e.Verdict, Verdicts) && one(e.Wants, []string{"answer", "handoff"}) &&
+		(e.Kind != Share || e.Share != nil) && (e.Share == nil || slices.Contains(ShareTypes, e.Share.Type))
 }
 
 // Check applies the size limits, to what comes in and to what goes out.
@@ -457,21 +474,10 @@ func Check(e *Envelope) error {
 		return nil
 	}
 	errs := []error{long("The text", e.Body, maxText)}
-	packets := []*Packet{e.Packet}
-	if len(e.Passed) > maxList {
-		return fmt.Errorf("this was passed on with more than %d messages", maxList)
+	for i := range e.Passed {
+		errs = append(errs, Check(&e.Passed[i]))
 	}
-	for _, p := range e.Passed {
-		packets = append(packets, p.Packet)
-		errs = append(errs, long("A message that came with it", p.Body, maxText))
-		if !IDFormat.MatchString(p.ID) || prefix[p.Kind] == "" || len(p.From) > 100 || len(p.At) > 40 {
-			return fmt.Errorf("a message that came with it is damaged")
-		}
-	}
-	for _, p := range packets {
-		if p == nil {
-			continue
-		}
+	if p := e.Packet; p != nil {
 		errs = append(errs, long("title", p.Title, 200), long("intent", p.Intent, maxText), long("context", p.Context, maxText), long("done_when", p.DoneWhen, maxText), long("needed_by", p.NeededBy, maxLine))
 		if max(len(p.Stops), len(p.Decisions), len(p.Evidence), len(p.Tried), len(p.OpenQuestions), len(p.NextSteps)) > maxList {
 			errs = append(errs, fmt.Errorf("a list has more than %d entries. Attach a file", maxList))

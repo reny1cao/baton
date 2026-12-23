@@ -111,10 +111,24 @@ func (s *stalwart) configure(ctx context.Context) error {
 		{"x:MtaStageData", object{"addReturnPathHeader": object{"else": "true"}}},
 		// One person may have several AI tools open at once, and everyone reads the shared record with one login.
 		{"x:Jmap", object{"maxConcurrentRequests": 64}},
+		// By default one odd request, or a few wrong passwords, ban an address for good,
+		// and with it everyone in the same office. The passwords here are too long to guess.
+		{"x:Security", object{"authBanRate": nil, "scanBanRate": nil, "abuseBanRate": nil, "loiterBanRate": nil, "scanBanPaths": object{}}},
+		// Every computer a person joins with has a password of its own. The default is 5.
+		{"x:Authentication", object{"maxAppPasswords": 100}},
 		// Refuse addresses outside the team, when a message is submitted.
 		{"x:MtaStageRcpt", object{"allowRelaying": object{"else": "false"}}},
 	} {
 		if _, err := s.set(ctx, x.kind, object{"update": object{"singleton": x.change}}); err != nil {
+			return err
+		}
+	}
+	var banned struct{ IDs []string }
+	if err := s.Do(ctx, jmap.Call{Method: "x:BlockedIp/query", Args: object{}, Out: &banned}); err != nil {
+		return err
+	}
+	if len(banned.IDs) > 0 {
+		if _, err := s.set(ctx, "x:BlockedIp", object{"destroy": banned.IDs}); err != nil {
 			return err
 		}
 	}
@@ -147,23 +161,24 @@ func (s *stalwart) configure(ctx context.Context) error {
 	return err
 }
 
-func (s *stalwart) account(ctx context.Context, user, domain string) (string, error) {
+// account finds a mailbox and whose it is. The id is empty when there is none.
+func (s *stalwart) account(ctx context.Context, user, domain string) (id, name string, err error) {
 	var found struct{ IDs []string }
 	if err := s.Do(ctx, jmap.Call{Method: "x:Account/query", Args: object{"filter": object{"name": user}}, Out: &found}); err != nil || len(found.IDs) == 0 {
-		return "", err
+		return "", "", err
 	}
 	var r struct {
-		List []struct{ ID, EmailAddress string }
+		List []struct{ ID, EmailAddress, Description string }
 	}
-	if err := s.Do(ctx, jmap.Call{Method: "x:Account/get", Args: object{"ids": found.IDs, "properties": []string{"id", "emailAddress"}}, Out: &r}); err != nil {
-		return "", err
+	if err := s.Do(ctx, jmap.Call{Method: "x:Account/get", Args: object{"ids": found.IDs, "properties": []string{"id", "emailAddress", "description"}}, Out: &r}); err != nil {
+		return "", "", err
 	}
 	for _, a := range r.List {
 		if a.EmailAddress == user+"@"+domain {
-			return a.ID, nil
+			return a.ID, a.Description, nil
 		}
 	}
-	return "", nil
+	return "", "", nil
 }
 
 type login struct {
@@ -173,7 +188,7 @@ type login struct {
 
 // addDevice creates the mailbox if needed, then a password for this one device.
 func (s *stalwart) addDevice(ctx context.Context, l login) (string, error) {
-	id, err := s.account(ctx, l.user, l.domain)
+	id, _, err := s.account(ctx, l.user, l.domain)
 	if err != nil {
 		return "", err
 	}
@@ -206,7 +221,7 @@ func (s *stalwart) addDevice(ctx context.Context, l login) (string, error) {
 
 func (s *stalwart) devices(ctx context.Context, user, domain string) (out []client.Device, err error) {
 	out = []client.Device{}
-	id, err := s.account(ctx, user, domain)
+	id, _, err := s.account(ctx, user, domain)
 	if err != nil || id == "" {
 		return out, err
 	}
@@ -223,7 +238,7 @@ func (s *stalwart) devices(ctx context.Context, user, domain string) (out []clie
 }
 
 func (s *stalwart) revoke(ctx context.Context, user, domain, device string) error {
-	id, err := s.account(ctx, user, domain)
+	id, _, err := s.account(ctx, user, domain)
 	if err != nil {
 		return err
 	}
