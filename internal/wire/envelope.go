@@ -82,6 +82,17 @@ type Packet struct {
 	NextSteps     []string   `json:"next_steps,omitempty"`
 }
 
+// Passed is a message that goes along when its work is passed on, word for word.
+// Agents that retell work leave things out, and what must not be done goes first.
+type Passed struct {
+	ID     string  `json:"id"`
+	Kind   Kind    `json:"kind"`
+	From   string  `json:"from"`
+	At     string  `json:"at"`
+	Body   string  `json:"body,omitempty"`
+	Packet *Packet `json:"packet,omitempty"`
+}
+
 type Task struct {
 	ID         string   `json:"id"`
 	Title      string   `json:"title"`
@@ -134,6 +145,8 @@ type Envelope struct {
 	Status  string     `json:"status,omitempty"`
 	Verdict string     `json:"verdict,omitempty"`
 	Repo    *Repo      `json:"repo,omitempty"`
+	// Where this work came from, oldest first.
+	Passed []Passed `json:"passed,omitempty"`
 }
 
 type File struct {
@@ -322,7 +335,36 @@ func (e *Envelope) Render() string {
 	if e.Repo != nil {
 		repo = e.Repo.Render()
 	}
-	return Join("\n\n", prefixed("Status: ", Words(e.Status)), prefixed("Verdict: ", Words(e.Verdict)), e.Body, packet, section("Tasks", e.Tasks, Task.Render), repo)
+	stops, before := e.renderPassed()
+	return Join("\n\n", prefixed("Status: ", Words(e.Status)), prefixed("Verdict: ", Words(e.Verdict)), e.Body, stops, packet, section("Tasks", e.Tasks, Task.Render), repo, before)
+}
+
+// renderPassed gives the limits that came with the work, which belong at the top, and the rest.
+func (e *Envelope) renderPassed() (stops, before string) {
+	if len(e.Passed) == 0 {
+		return
+	}
+	var lines []string
+	parts := []string{"# Where this work came from\nWord for word, oldest first, as " + e.From + " received it. What is above is newer."}
+	for _, p := range e.Passed {
+		text := p.Body
+		if p.Packet != nil {
+			for _, s := range p.Packet.Stops {
+				lines = append(lines, with(s.Stop+" (said by "+p.From+")", "Until", s.Until))
+			}
+			rest := *p.Packet
+			rest.Stops = nil // they are at the top
+			text = Join("\n\n", p.Body, strings.ReplaceAll("\n"+rest.Render(), "\n## ", "\n#### ")[1:])
+			if p.Packet.Title != "" {
+				text = Join("\n\n", "**"+p.Packet.Title+"**", text)
+			}
+		}
+		parts = append(parts, fmt.Sprintf("### %s from %s, %.10s (%s)\n%s", upperFirst(string(p.Kind)), p.From, p.At, p.ID, text))
+	}
+	if lines != nil {
+		stops = "## Stop: these came with the work and still hold\nOnly who said it can lift one. If that happened, it says so below.\n" + strings.Join(lines, "\n")
+	}
+	return stops, strings.Join(parts, "\n\n")
 }
 
 func upperFirst(s string) string {
@@ -395,7 +437,21 @@ func Check(e *Envelope) error {
 		return nil
 	}
 	errs := []error{long("The text", e.Body, maxText)}
-	if p := e.Packet; p != nil {
+	packets := []*Packet{e.Packet}
+	if len(e.Passed) > maxList {
+		return fmt.Errorf("this was passed on with more than %d messages", maxList)
+	}
+	for _, p := range e.Passed {
+		packets = append(packets, p.Packet)
+		errs = append(errs, long("A message that came with it", p.Body, maxText))
+		if !IDFormat.MatchString(p.ID) || prefix[p.Kind] == "" || len(p.From) > 100 || len(p.At) > 40 {
+			return fmt.Errorf("a message that came with it is damaged")
+		}
+	}
+	for _, p := range packets {
+		if p == nil {
+			continue
+		}
 		errs = append(errs, long("title", p.Title, 200), long("intent", p.Intent, maxText), long("context", p.Context, maxText), long("done_when", p.DoneWhen, maxText), long("needed_by", p.NeededBy, maxLine))
 		if max(len(p.Stops), len(p.Decisions), len(p.Evidence), len(p.Tried), len(p.OpenQuestions), len(p.NextSteps)) > maxList {
 			errs = append(errs, fmt.Errorf("a list has more than %d entries. Attach a file", maxList))

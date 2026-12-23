@@ -99,3 +99,31 @@ func TestSecretsAreFoundAndOrdinaryTextIsNot(t *testing.T) {
 		}
 	}
 }
+
+func TestLimitsComeFirstWhenWorkIsPassedOn(t *testing.T) {
+	e := Envelope{V: 1, ID: "h-bbbbbbbb", Kind: Handoff, At: "2026-12-23T00:00:00Z", From: "noa", To: []string{"cleo"}, Thread: "h-bbbbbbbb", Packet: &Packet{Title: "Rest", Intent: "Finish it"},
+		Passed: []Passed{
+			{ID: "h-aaaaaaaa", Kind: Handoff, From: "ada", At: "2026-12-20T00:00:00Z", Packet: &Packet{Title: "Webhooks", Intent: "Lose none", Stops: []Stop{{Stop: "Do not run migrate.sh", Until: "Dana agrees"}}}},
+			{ID: "n-aaaaaaaa", Kind: Note, From: "ada", At: "2026-12-21T00:00:00Z", Body: "Dana is away until Monday."},
+		}}
+	data, _ := json.Marshal(e)
+	got := Parse(data)
+	if got == nil {
+		t.Fatal("not accepted")
+	}
+	text, at := got.Render(), -1
+	for _, x := range []string{"Do not run migrate.sh (said by ada)", "Until: Dana agrees", "Finish it", "Handoff from ada, 2026-12-20", "Lose none", "Note from ada", "Dana is away"} {
+		i := strings.Index(text, x)
+		if i <= at {
+			t.Errorf("%q is missing or in the wrong place:\n%s", x, text)
+		}
+		at = i
+	}
+	if n := strings.Count(text, "migrate.sh"); n != 1 {
+		t.Error("said more than once:", n)
+	}
+	e.Passed[0].ID = "../x"
+	if data, _ = json.Marshal(e); Parse(data) != nil {
+		t.Error("a damaged one was accepted")
+	}
+}

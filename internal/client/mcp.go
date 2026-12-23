@@ -55,8 +55,9 @@ type handoffInput struct {
 	DoneWhen string  `json:"done_when,omitempty" jsonschema:"How to tell it is finished."`
 	NeededBy string  `json:"needed_by,omitempty" jsonschema:"Only a date or time the user gave."`
 	details
-	Project string   `json:"project,omitempty"`
-	Files   []string `json:"files,omitempty" jsonschema:"Paths of files to attach."`
+	Continues string   `json:"continues,omitempty" jsonschema:"When this work, or part of it, came to the user from a teammate: the id of that handoff. What it said, its limits and its files go along by themselves. none for new work."`
+	Project   string   `json:"project,omitempty"`
+	Files     []string `json:"files,omitempty" jsonschema:"Paths of files to attach."`
 }
 type askInput struct {
 	Question string `json:"question"`
@@ -291,11 +292,15 @@ func (s *server) addTools(to *mcp.Server) {
 			p = &Packet{Title: in.Title}
 		}
 		p.Intent, p.Context, p.Stops, p.Tried, p.DoneWhen, p.NeededBy = in.Intent, in.Context, in.Stops, in.Tried, in.DoneWhen, in.NeededBy
-		env, m, err := c.handoff(c, in.To, *p, in.Project, c.from(in.Files...))
+		env, m, err := c.handoff(c, in.To, *p, in.Project, in.Continues, c.from(in.Files...))
 		if err != nil {
 			return "", err
 		}
-		return say(fmt.Sprintf("Sent to %s (%s). %s will be notified, and the user will be told when it is picked up.", m.Name, env.ID, m.Name), notPushed(env, m.Name)), nil
+		along := ""
+		if n := len(env.Passed); n > 0 {
+			along = fmt.Sprintf("What this work came with went along, word for word: %d earlier message(s), first from %s.", n, c.team.Named(env.Passed[0].From))
+		}
+		return say(fmt.Sprintf("Sent to %s (%s). %s will be notified, and the user will be told when it is picked up.", m.Name, env.ID, m.Name), along, notPushed(env, m.Name)), nil
 	})
 
 	addTool(s, to, sends, "ask", "Ask a teammate", "Ask a teammate a question. They are notified and answer when they can. With about, it is tied to something they sent.", func(p map[string]*jsonschema.Schema) { seconds(p["wait_seconds"]) }, func(c *call, in askInput) (string, error) {

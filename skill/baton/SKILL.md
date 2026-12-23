@@ -35,6 +35,8 @@ The reader has seen none of this conversation, and neither has their agent. What
 - **done_when**: how the reader can tell it is finished.
 - **next_steps**: only what the user wants done, or what clearly follows.
 
+If the work came to the user from a teammate, pass that handoff's id in `continues`. What it said, its limits and its files then go along word for word. Write only what has changed since: what is done, what is new, and which limit was lifted, by whom.
+
 Leave a field out when the conversation has nothing for it. Do not fill it with something likely.
 
 Branch, commit and unpushed changes are added for you. If the answer says that something is not pushed, the reader cannot see it: offer to push it, or attach a patch. Attach files they cannot get another way.

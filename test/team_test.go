@@ -283,6 +283,33 @@ func TestTeam(t *testing.T) {
 		}
 	})
 
+	t.Run("work that is passed on keeps what it came with", func(t *testing.T) {
+		write(t, work(a, "trace.txt"), "seven timeouts")
+		h := id(t, alex.ok(t, "handoff", in{"to": "Renyi", "title": "Webhook loss", "intent": "Lose none", "context": "See retry.go", "files": []string{"trace.txt"},
+			"stops": []in{{"stop": "migrate.sh must not run", "until": "Dana has approved it"}}, "tried": []in{{"what": "A Redis queue", "result": "Lost what was in memory"}}}), "h")
+		q := id(t, renyi.ok(t, "ask", in{"about": h, "question": "Which vendor limit?"}), "q")
+		alex.ok(t, "reply", in{"id": q, "body": "It resets after 90 seconds."})
+		short := in{"to": "Dana", "title": "Rest of the webhook work", "intent": "Finish it", "context": "The backoff is in"}
+		renyi.refused(t, "handoff", short, h)
+		short["continues"] = h
+		want(t, renyi.ok(t, "handoff", short), "3 earlier message(s), first from Alex Kim")
+		next := regexp.MustCompile(`h-\w{8}`).FindString(dana.ok(t, "inbox", in{"query": "webhook rest"}))
+		full := dana.ok(t, "read", in{"id": next, "save_files": true})
+		want(t, full, "migrate.sh must not run (said by alex)", "Until: Dana has approved it", "A Redis queue", "Which vendor limit?", "resets after 90 seconds", "The backoff is in")
+		if strings.Index(full, "migrate.sh") > strings.Index(full, "The backoff is in") {
+			t.Error("the limit is not at the top:", full)
+		}
+		if f := regexp.MustCompile(`(?m)^- (/.*trace\.txt)$`).FindStringSubmatch(full); f == nil || read(f[1]) != "seven timeouts" {
+			t.Error("the file did not go along", full)
+		}
+		// And once more, one step further.
+		dana.ok(t, "handoff", in{"to": "kim", "title": "Webhooks", "intent": "Finish it", "context": "Nothing new", "continues": next})
+		k := teammate(t, root, "kim")
+		third := regexp.MustCompile(`h-\w{8}`).FindString(k.cursor().ok(t, "inbox", in{"query": "nothing new"}))
+		want(t, k.cursor().ok(t, "read", in{"id": third}), "migrate.sh must not run (said by alex)", "resets after 90 seconds", "The backoff is in")
+		alex.ok(t, "handoff", in{"to": "Dana", "title": "Other", "intent": "i", "context": "c"}) // nobody asks when nothing came in from others
+	})
+
 	t.Run("a busy hour loses nothing", func(t *testing.T) {
 		// Mail servers limit how much strangers may send. A team is not strangers.
 		p := teammate(t, root, "busy")

@@ -173,6 +173,8 @@ func (b *Baton) everyoneElse(ctx context.Context) ([]string, error) {
 type From struct {
 	Session *Session
 	Files   []string
+	// Files on the server that go along with work that is passed on.
+	Passed []File
 	// Add the state of the code in the session's folder.
 	Code bool
 }
@@ -211,7 +213,7 @@ func (b *Baton) attach(paths []string) ([]attachment, error) {
 		if kind == "" {
 			kind = "application/octet-stream"
 		}
-		out = append(out, attachment{name, kind, data})
+		out = append(out, attachment{name: name, kind: kind, data: data})
 	}
 	return out, nil
 }
@@ -241,6 +243,16 @@ func (b *Baton) send(ctx context.Context, env Envelope, f From) (*Envelope, erro
 	if err != nil {
 		return nil, err
 	}
+	total := 0
+	for _, x := range files {
+		total += len(x.data)
+	}
+	for _, x := range f.Passed {
+		if total += x.Size; total > maxBytes || len(files) >= maxFiles {
+			return nil, errors.New("The files that came with this work do not fit in one message with yours. Attach fewer. Nothing was sent.")
+		}
+		files = append(files, attachment{name: x.Name, kind: x.Type, blob: x.BlobID})
+	}
 	// An agent that retries after a slow reply must not send twice.
 	tasks := slices.Clone(env.Tasks)
 	for i := range tasks {
@@ -250,7 +262,7 @@ func (b *Baton) send(ctx context.Context, env Envelope, f From) (*Envelope, erro
 	if err != nil {
 		return nil, err
 	}
-	data, _ := json.Marshal([]any{env.Kind, env.To, env.Re, env.Project, env.Body, env.Packet, env.Status, env.Verdict, env.Share, tasks, f.Files})
+	data, _ := json.Marshal([]any{env.Kind, env.To, env.Re, env.Project, env.Body, env.Packet, env.Status, env.Verdict, env.Share, tasks, f.Files, env.Passed})
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if old, ok := b.recent[string(data)]; ok && time.Since(old.at) < time.Minute {
@@ -299,7 +311,7 @@ func (b *Baton) find(ctx context.Context, id string) (*found, error) {
 	return f, nil
 }
 
-func (b *Baton) handoff(ctx context.Context, to string, p Packet, project string, f From) (*Envelope, *Member, error) {
+func (b *Baton) handoff(ctx context.Context, to string, p Packet, project, continues string, f From) (*Envelope, *Member, error) {
 	m, err := b.Person(ctx, to)
 	if err != nil {
 		return nil, nil, err
@@ -308,8 +320,59 @@ func (b *Baton) handoff(ctx context.Context, to string, p Packet, project string
 		return nil, nil, errors.New("That is you. To save progress for yourself, use share with type \"checkpoint\".")
 	}
 	f.Code = true
-	env, err := b.send(ctx, Envelope{Kind: Handoff, To: []string{m.User}, Packet: &p, Project: Slug(project)}, f)
-	return env, m, err
+	env := Envelope{Kind: Handoff, To: []string{m.User}, Packet: &p, Project: Slug(project)}
+	if continues != "none" {
+		if env.Passed, f.Passed, err = b.passOn(ctx, continues, m); err != nil {
+			return nil, nil, err
+		}
+	}
+	e, err := b.send(ctx, env, f)
+	return e, m, err
+}
+
+// passOn collects what came with work that is now passed on: the messages as
+// they were written, and their files. Asked to retell a handoff, agents drop
+// most of it, so this does not depend on them.
+func (b *Baton) passOn(ctx context.Context, id string, to *Member) ([]Passed, []File, error) {
+	t, err := b.Team(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	if id == "" {
+		board, err := b.Board(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
+		var from []*Msg
+		for _, m := range board.Msgs {
+			if m.Env.Kind == Handoff && !m.Mine && !m.Done && m.From != "" && m.From != to.User && age(m) < recent {
+				from = append(from, m)
+			}
+		}
+		if from == nil {
+			return nil, nil, nil
+		}
+		return nil, nil, fmt.Errorf("Nothing was sent yet. Did this work, or a part of it, reach the user in one of these?\n%s\nThen call this again with its id in continues: what it said, its limits and its files go along word for word. If it did not, use continues: \"none\".", strings.Join(each(from[max(0, len(from)-10):], t.line), "\n"))
+	}
+	f, err := b.find(ctx, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	thread := f.thread(id)
+	if f.task != nil {
+		thread = f.task.History
+	}
+	var out []Passed
+	var files []File
+	for _, m := range thread {
+		if m.From == "" || m.From == to.User || slices.Contains(m.Env.To, to.User) {
+			continue // no teammate wrote it, or they have it
+		}
+		out = append(out, m.Env.Passed...)
+		out = append(out, Passed{ID: m.Env.ID, Kind: m.Env.Kind, From: m.From, At: m.Env.At, Body: m.Env.Body, Packet: m.Env.Packet})
+		files = append(files, m.Files...)
+	}
+	return out, files, nil
 }
 
 type question struct{ to, text, context, about, wants string }

@@ -300,6 +300,7 @@ func (b *Mailbox) save() {
 type attachment struct {
 	name, kind string
 	data       []byte
+	blob       string // instead of data: a file that is on the server already
 }
 
 // Send puts a message in Sent and hands it to the server in one request. also
@@ -317,9 +318,11 @@ func (b *Mailbox) Send(ctx context.Context, env *Envelope, files []attachment, a
 		map[string]any{"type": DataType, "partId": "data", "name": DataName, "disposition": "attachment"},
 	}
 	for _, f := range files {
-		blob, err := b.Upload(ctx, f.data, f.kind)
-		if err != nil {
-			return err
+		blob := f.blob
+		if blob == "" {
+			if blob, err = b.Upload(ctx, f.data, f.kind); err != nil {
+				return err
+			}
 		}
 		parts = append(parts, map[string]any{"type": f.kind, "name": f.name, "disposition": "attachment", "blobId": blob})
 	}
