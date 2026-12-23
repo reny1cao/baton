@@ -1,0 +1,212 @@
+package client
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func TestMain(m *testing.M) {
+	dir, _ := os.MkdirTemp("", "baton-unit-")
+	os.Setenv("BATON_HOME", dir)
+	os.Setenv("BATON_PASSWORD_STORE", "file")
+	os.Unsetenv("CLAUDE_CODE_ENTRYPOINT")
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
+}
+
+func has(t *testing.T, s string, parts ...string) {
+	t.Helper()
+	for _, p := range parts {
+		if !strings.Contains(s, p) {
+			t.Errorf("%q is missing in:\n%s", p, s)
+		}
+	}
+}
+func hasNot(t *testing.T, s string, parts ...string) {
+	t.Helper()
+	for _, p := range parts {
+		if strings.Contains(s, p) {
+			t.Errorf("%q should not be in:\n%s", p, s)
+		}
+	}
+}
+func same[T any](t *testing.T, got, want T, about ...string) {
+	t.Helper()
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("%s\n got: %#v\nwant: %#v", strings.Join(about, " "), got, want)
+	}
+}
+
+func tool(id string) *Tool {
+	for _, t := range Tools {
+		if t.ID == id {
+			return t
+		}
+	}
+	panic(id)
+}
+func parsed(t *testing.T, s string) (v any) {
+	t.Helper()
+	if err := readLoose(s, &v); err != nil {
+		t.Fatalf("%v in:\n%s", err, s)
+	}
+	return
+}
+
+var launch = &Launch{Command: "/home/lei/.baton/bin/baton"}
+
+func TestSettingsKeepEverythingThatWasThere(t *testing.T) {
+	const before = "{\n  // mine\n  \"mcpServers\": { \"other\": { \"command\": \"x\" } },\n  \"theme\": \"dark\",\n}\n"
+	for name, text := range map[string]string{
+		"with comments": before, "empty": "", "no servers": "{\n    \"theme\": \"dark\"\n}\n", "one line": `{"mcpServers":{}}`, "BOM": "\ufeff{}\n",
+	} {
+		added, err := editJSON(text, launch.plain(), "mcpServers", "baton")
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		has(t, added, launch.Command, `"args": ["mcp"]`)
+		again, _ := editJSON(added, launch.plain(), "mcpServers", "baton")
+		same(t, again, added, name, "twice is the same as once")
+		gone, _ := editJSON(added, nil, "mcpServers", "baton")
+		hasNot(t, gone, "baton")
+	}
+	added, _ := editJSON(before, launch.plain(), "mcpServers", "baton")
+	has(t, added, "// mine", `"other": { "command": "x" }`, `"theme": "dark"`)
+	if _, err := editJSON("{ broken", 1, "a"); err == nil || !strings.Contains(err.Error(), "not valid JSON") {
+		t.Error("a broken file must be left alone", err)
+	}
+	fresh, _ := editJSON("", launch.plain(), "mcpServers", "baton")
+	same(t, fresh, `{
+  "mcpServers": {
+    "baton": {
+      "command": "/home/lei/.baton/bin/baton",
+      "args": ["mcp"]
+    }
+  }
+}
+`)
+}
+
+func TestCodexSettings(t *testing.T) {
+	const toml = "model = \"x\"\n\n[mcp_servers.other]\ncommand = \"y\"\n\n[profiles.a]\nmodel = \"z\"\n"
+	l := &Launch{Command: `C:\Users\Li Lei\baton.exe`, Env: map[string]string{"A": "b"}}
+	added := editCodex(toml, l)
+	has(t, added, "[mcp_servers.other]", "[profiles.a]", "[mcp_servers.baton.env]", `"C:\\Users\\Li Lei\\baton.exe"`)
+	same(t, editCodex(added, l), added, "the same twice")
+	same(t, editCodex(added, nil), toml)
+	// The entry the first version made, in the middle of the file.
+	old := "[mcp_servers.baton]\ncommand = \"/usr/bin/node\"\nargs = [\"/x/baton.mjs\", \"mcp\"]\n\n[profiles.a]\nmodel = \"z\"\n"
+	same(t, strings.TrimSpace(editCodex(old, nil)), "[profiles.a]\nmodel = \"z\"")
+	has(t, editCodex(old, launch), "command = \"/home/lei/.baton/bin/baton\"\nargs = [\"mcp\"]")
+}
+
+func hooksOf(t *testing.T, text, event string) (out []string) {
+	t.Helper()
+	var s struct {
+		Hooks map[string][]struct{ Hooks []hookCommand }
+	}
+	if err := readLoose(text, &s); err != nil {
+		t.Fatalf("%v in:\n%s", err, text)
+	}
+	for _, group := range s.Hooks[event] {
+		for _, h := range group.Hooks {
+			out = append(out, strings.Join(append([]string{h.Command}, h.Args...), "|"))
+		}
+	}
+	return
+}
+
+func TestHookIsAddedOnceAndRemovedWithoutATrace(t *testing.T) {
+	const mine = "{\n  \"model\": \"x\",\n  \"hooks\": {\n    \"UserPromptSubmit\": [\n      { \"hooks\": [{ \"type\": \"command\", \"command\": \"mine\" }] }\n    ],\n    \"Stop\": []\n  }\n}\n"
+	const old = `{ "hooks": { "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "\"/usr/bin/node\" \"/home/lei/.baton/app/dist/baton.mjs\" notice", "timeout": 5 }] }] } }`
+	for _, id := range []string{"claude-code", "codex", "gemini"} {
+		tl := tool(id)
+		edit := func(text string, l *Launch) string {
+			out, err := editHook(text, l, tl, "linux")
+			if err != nil {
+				t.Fatal(err)
+			}
+			return out
+		}
+		want := "/home/lei/.baton/bin/baton notice " + id
+		for _, before := range []string{mine, "{\n  \"model\": \"x\"\n}\n", ""} {
+			added := edit(before, launch)
+			got := hooksOf(t, added, tl.hook.event)
+			same(t, got[len(got)-1], want)
+			same(t, edit(added, launch), added, "the same twice")
+			same(t, len(hooksOf(t, edit(added, &Launch{Command: "/new/baton"}), tl.hook.event)), len(got), "a new path replaces the old one")
+			if before != "" {
+				same(t, parsed(t, edit(added, nil)), parsed(t, before))
+			}
+		}
+		same(t, edit(mine, nil), mine)
+	}
+	// The hook of the first version, which ran on Node, is replaced.
+	out, _ := editHook(old, launch, tool("claude-code"), "linux")
+	same(t, hooksOf(t, out, "UserPromptSubmit"), []string{"/home/lei/.baton/bin/baton notice claude-code"})
+	// Another program whose name only starts the same is not ours.
+	other := `{ "hooks": { "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "batonpass-notice.sh" }] }] } }`
+	out, _ = editHook(other, nil, tool("claude-code"), "linux")
+	same(t, out, other)
+}
+
+func TestHookOnWindowsNeedsNoShell(t *testing.T) {
+	l := &Launch{Command: `C:\Users\Li Lei\.baton\bin\baton.exe`}
+	cc := tool("claude-code")
+	added, err := editHook(`{ "model": "x" }`, l, cc, "windows")
+	if err != nil {
+		t.Fatal(err)
+	}
+	same(t, hooksOf(t, added, "UserPromptSubmit"), []string{l.Command + "|notice|claude-code"})
+	again, _ := editHook(added, l, cc, "windows")
+	same(t, again, added)
+	gone, _ := editHook(added, nil, cc, "windows")
+	same(t, parsed(t, gone), any(map[string]any{"model": "x"}))
+}
+
+func TestADifferentSkillWithTheSameNameIsLeftAlone(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home) // Windows reads this one
+	mine := filepath.Join(home, ".cursor", "skills", "baton", "SKILL.md")
+	_ = os.MkdirAll(filepath.Dir(mine), 0o755)
+	_ = os.WriteFile(mine, []byte("mine"), 0o644)
+	r := Install(launch, []string{"cursor"})
+	if len(r) != 1 || r[0].Err == nil {
+		t.Error("it should say so", r)
+	}
+	Uninstall()
+	same(t, readText(mine), "mine")
+	if !exists(filepath.Join(home, ".cursor", "mcp.json")) {
+		t.Error("the settings file is gone")
+	}
+}
+
+func TestSettingsBehindALinkStayALink(t *testing.T) {
+	dir := t.TempDir()
+	real, link := filepath.Join(dir, "dotfiles.json"), filepath.Join(dir, "mcp.json")
+	_ = os.WriteFile(real, []byte("{}"), 0o640)
+	if err := os.Symlink(real, link); err != nil {
+		t.Skip("no links here:", err)
+	}
+	if err := saveSettings(link, `{"a":1}`); err != nil {
+		t.Fatal(err)
+	}
+	same(t, readText(real), `{"a":1}`)
+	if i, _ := os.Lstat(link); i.Mode()&os.ModeSymlink == 0 {
+		t.Error("the link was replaced by a file")
+	}
+	same(t, readText(link+".before-baton"), "{}")
+}
+
+func TestGenericEntry(t *testing.T) {
+	var v map[string]map[string]entry
+	if err := json.Unmarshal([]byte(Generic(launch)), &v); err != nil || v["mcpServers"]["baton"].Args[0] != "mcp" {
+		t.Error(err, Generic(launch))
+	}
+}

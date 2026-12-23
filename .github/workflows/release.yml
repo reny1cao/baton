@@ -1,0 +1,27 @@
+# A tag such as v0.2.0 publishes the program for every system.
+name: Release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go vet ./... && go test ./...
+      - run: VERSION=${GITHUB_REF_NAME#v} ./build.sh
+      # The same scripts that a team server hands out, without a team in them.
+      - run: |
+          for f in install.sh install.ps1; do
+            sed -e "s|@BASE@|https://github.com/$GITHUB_REPOSITORY/releases/latest/download|" -e 's|@TEAM@||' "internal/server/web/$f" >"dist/$f"
+          done
+          ./licenses.sh >dist/LICENSES.txt
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --title "Baton ${GITHUB_REF_NAME#v}" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

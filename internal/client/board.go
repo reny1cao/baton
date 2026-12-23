@@ -1,0 +1,396 @@
+package client
+
+import (
+	"cmp"
+	"encoding/json"
+	"slices"
+	"strings"
+	"time"
+
+	. "github.com/reny1cao/baton/internal/wire"
+)
+
+// Team state, computed from messages. There is no other database: people who
+// hold the same messages always compute the same board.
+
+type State string
+
+const (
+	Open             State = "open"
+	InProgress       State = "in_progress"
+	Blocked          State = "blocked"
+	InReview         State = "in_review"
+	ChangesRequested State = "changes_requested"
+	Done             State = "done"
+	Cancelled        State = "cancelled"
+)
+
+type TaskNow struct {
+	Task
+	Project    string
+	AssignedBy string
+	State      State
+	// Tasks this one waits for.
+	After []*TaskNow
+	// The assignment and everything said about the task since.
+	History []*Msg
+	// Everyone who has owned it.
+	owners []string
+}
+
+func (t *TaskNow) IsOpen() bool { return t.State != Done && t.State != Cancelled }
+
+// Waits lists the unfinished tasks this one comes after.
+func (t *TaskNow) Waits() (out []*TaskNow) {
+	for _, d := range t.After {
+		if d.IsOpen() {
+			out = append(out, d)
+		}
+	}
+	return
+}
+func (t *TaskNow) last() *Msg { return t.History[len(t.History)-1] }
+
+type Project struct {
+	Name   string
+	Shares []*Msg
+	Tasks  []*TaskNow
+	// Newest design, final ones winning over proposals.
+	Design        *Msg
+	DesignVersion int
+}
+
+type Board struct {
+	Msgs     []*Msg
+	ByID     map[string]*Msg
+	Tasks    map[string]*TaskNow
+	Projects map[string]*Project
+	tasks    []*TaskNow
+	projects []*Project
+	answered map[string]bool
+	// Who took over a message (a handoff or a checkpoint), and with which one of theirs.
+	taken map[string]*Msg
+	// Who replied to a message.
+	replied map[string][]string
+	// Tasks that a message made ready to start.
+	unblocked map[string][]*TaskNow
+}
+
+// pickReviewer picks a reviewer who is not the owner: whoever has the fewest
+// reviews, and between equals the next person around the circle. With one task
+// each, that gives everyone exactly one review.
+func pickReviewer(owner string, people []string, load map[string]int) string {
+	at := slices.Index(people, owner)
+	circle := slices.Concat(people[at+1:], people[:at+1])
+	circle = slices.DeleteFunc(circle, func(p string) bool { return p == owner })
+	if len(circle) == 0 {
+		return ""
+	}
+	best := slices.MinFunc(circle, func(a, b string) int { return load[a] - load[b] })
+	load[best]++
+	return best
+}
+
+func newBoard(input []*Msg) *Board {
+	// The mail server's clock orders messages, because senders' clocks differ and
+	// can be set. The sender's time only settles messages from the same second.
+	ordered := slices.SortedFunc(slices.Values(input), func(a, b *Msg) int {
+		return cmp.Or(cmp.Compare(a.ReceivedAt, b.ReceivedAt), cmp.Compare(a.Env.At, b.Env.At), cmp.Compare(a.Env.ID, b.Env.ID))
+	})
+	b := &Board{ByID: map[string]*Msg{}, Tasks: map[string]*TaskNow{}, Projects: map[string]*Project{}, answered: map[string]bool{}, taken: map[string]*Msg{}, replied: map[string][]string{}, unblocked: map[string][]*TaskNow{}}
+	for _, m := range ordered {
+		// The first message to use an id keeps it, so nobody can replace or replay another's.
+		if b.ByID[m.Env.ID] == nil {
+			b.ByID[m.Env.ID] = m
+			b.Msgs = append(b.Msgs, m)
+			// Only verified teammates change shared state.
+			if m.From != "" {
+				b.apply(m)
+			}
+		}
+	}
+	return b
+}
+
+func (b *Board) project(name string) *Project {
+	if name == "" {
+		return nil
+	}
+	p := b.Projects[name]
+	if p == nil {
+		p = &Project{Name: name}
+		b.Projects[name] = p
+		b.projects = append(b.projects, p)
+	}
+	return p
+}
+
+func (b *Board) apply(m *Msg) {
+	env, from := &m.Env, m.From
+	p, task := b.project(env.Project), b.Tasks[env.Re]
+	if task != nil {
+		task.History = append(task.History, m)
+	}
+	switch env.Kind {
+	case Answer, Note, Review:
+		if env.Re != "" {
+			b.replied[env.Re] = append(b.replied[env.Re], from)
+		}
+		if env.Kind == Answer {
+			b.answered[env.Re] = true
+		}
+	case Share:
+		if p == nil || env.Share == nil {
+			break
+		}
+		p.Shares = append(p.Shares, m)
+		if env.Share.Type == "design" {
+			p.DesignVersion++
+			if env.Share.Final || p.Design == nil || !p.Design.Env.Share.Final {
+				p.Design = m
+			}
+		}
+	case Assign:
+		for _, spec := range env.Tasks {
+			if b.Tasks[spec.ID] != nil {
+				continue
+			}
+			// Nobody reviews their own work, whatever the message says.
+			if spec.Reviewer == spec.Owner {
+				spec.Reviewer = ""
+			}
+			t := &TaskNow{Task: spec, Project: env.Project, AssignedBy: from, State: Open, History: []*Msg{m}, owners: []string{spec.Owner}}
+			b.Tasks[spec.ID] = t
+			b.tasks = append(b.tasks, t)
+			if p != nil {
+				p.Tasks = append(p.Tasks, t)
+			}
+		}
+		// All of them exist now, so each can point at the others.
+		for _, spec := range env.Tasks {
+			t := b.Tasks[spec.ID]
+			for _, id := range t.DependsOn {
+				if d := b.Tasks[id]; d != nil && t.History[0] == m && !d.needs(t) {
+					t.After = append(t.After, d)
+				}
+			}
+		}
+	case Claim:
+		if old := b.ByID[env.Re]; task == nil && old != nil && old != m {
+			b.taken[env.Re] = m
+		}
+	}
+	if task == nil {
+		return
+	}
+	was := task.IsOpen()
+	switch {
+	case env.Kind == TaskUpdate && env.Status == "cancelled":
+		if from == task.AssignedBy || from == task.Owner {
+			task.State = Cancelled
+		}
+	case env.Kind == TaskUpdate && env.Status != "" && from == task.Owner:
+		task.State = State(env.Status)
+		// An owner cannot skip review: "done" means "ready for review" when there is a reviewer.
+		if env.Status == "done" || env.Status == "ready_for_review" {
+			task.State = InReview
+			if task.Reviewer == "" {
+				task.State = Done
+			}
+		}
+	case env.Kind == Review && from == task.Reviewer && task.State == InReview:
+		switch env.Verdict {
+		case "approve":
+			task.State = Done
+		case "request_changes":
+			task.State = ChangesRequested
+		}
+	case env.Kind == Claim && task.IsOpen() && from != task.Owner:
+		previous := task.Owner
+		task.Owner = from
+		task.owners = append(task.owners, from)
+		if task.Reviewer == from {
+			task.Reviewer = task.AssignedBy
+			if task.AssignedBy == from {
+				task.Reviewer = previous
+			}
+		}
+		if task.State == Blocked {
+			task.State = Open
+		}
+	}
+	if was && !task.IsOpen() {
+		for _, t := range b.tasks {
+			if t.IsOpen() && slices.Contains(t.After, task) && len(t.Waits()) == 0 {
+				b.unblocked[env.ID] = append(b.unblocked[env.ID], t)
+			}
+		}
+	}
+}
+
+// needs is true when t comes after other, directly or not.
+func (t *TaskNow) needs(other *TaskNow) bool {
+	return t == other || slices.ContainsFunc(t.After, func(d *TaskNow) bool { return d.needs(other) })
+}
+
+// thread is every message in a conversation, oldest first.
+func (b *Board) thread(id string) (out []*Msg) {
+	root := id
+	if m := b.ByID[id]; m != nil {
+		root = m.Env.Thread
+	} else if t := b.Tasks[id]; t != nil {
+		root = t.History[0].Env.Thread
+	}
+	for _, m := range b.Msgs {
+		if m.Env.Thread == root {
+			out = append(out, m)
+		}
+	}
+	return
+}
+
+// concerns says whether a message is this person's business. Task news goes to
+// the whole team, so that everyone can see the state, but only those involved
+// want to be told about it.
+func (b *Board) concerns(m *Msg, me string) bool {
+	env := &m.Env
+	if m.Mine || m.From == "" {
+		return false
+	}
+	if slices.ContainsFunc(b.unblocked[env.ID], func(t *TaskNow) bool { return t.Owner == me }) {
+		return true
+	}
+	switch env.Kind {
+	case Assign:
+		return slices.ContainsFunc(env.Tasks, func(t Task) bool { return t.Owner == me || t.Reviewer == me })
+	case TaskUpdate, Review, Claim:
+		if t := b.Tasks[env.Re]; t != nil {
+			return t.Reviewer == me || t.AssignedBy == me || slices.Contains(t.owners, me)
+		}
+		about := b.ByID[env.Re]
+		return about != nil && about.Mine
+	}
+	return true
+}
+
+// recent keeps what nobody picked up from staying in the way forever.
+const recent = 30 * 24 * time.Hour
+
+func age(m *Msg) time.Duration {
+	at, err := time.Parse(time.RFC3339, m.ReceivedAt)
+	if err != nil {
+		return 0
+	}
+	return time.Since(at)
+}
+
+// waitsFor lists who has not taken or answered a handoff yet. Reading it is not taking it.
+func (b *Board) waitsFor(m *Msg) (out []string) {
+	if t := b.taken[m.Env.ID]; m.Env.Kind != Handoff || (t != nil && t.From != m.From) {
+		return nil
+	}
+	for _, u := range m.Env.To {
+		if !slices.Contains(b.replied[m.Env.ID], u) {
+			out = append(out, u)
+		}
+	}
+	return
+}
+
+type Waiting struct {
+	Questions, Handoffs, Answers []*Msg
+	Reviews, Tasks               []*TaskNow
+	Updates                      []*Msg
+	// What this person sent that nobody has dealt with yet.
+	Sent []*Msg
+}
+
+// waiting is what this person should look at, most urgent kinds separated out.
+func (b *Board) waiting(me string) (w Waiting) {
+	for _, m := range b.Msgs {
+		switch k := m.Env.Kind; {
+		case m.Mine && k == Question && !b.answered[m.Env.ID] && age(m) < recent, m.Mine && len(b.waitsFor(m)) > 0 && age(m) < recent:
+			w.Sent = append(w.Sent, m)
+		case m.Mine:
+		case k == Question:
+			if slices.Contains(m.Env.To, me) && !b.answered[m.Env.ID] {
+				w.Questions = append(w.Questions, m)
+			}
+		case k == Handoff:
+			if !m.Seen || (slices.Contains(b.waitsFor(m), me) && !m.Done && age(m) < recent) {
+				w.Handoffs = append(w.Handoffs, m)
+			}
+		case m.Seen:
+		case k == Answer:
+			w.Answers = append(w.Answers, m)
+		case b.concerns(m, me):
+			w.Updates = append(w.Updates, m)
+		}
+	}
+	for _, t := range b.tasks {
+		if t.Reviewer == me && t.State == InReview {
+			w.Reviews = append(w.Reviews, t)
+		}
+		if t.Owner == me && t.IsOpen() && t.State != InReview {
+			w.Tasks = append(w.Tasks, t)
+		}
+	}
+	// What can be done now comes first.
+	slices.SortStableFunc(w.Tasks, func(a, b *TaskNow) int { return len(a.Waits()) - len(b.Waits()) })
+	return
+}
+
+// text is everything a message says, for searching.
+func text(m *Msg) string {
+	packet, _ := json.Marshal(m.Env.Packet)
+	tasks, _ := json.Marshal(m.Env.Tasks)
+	return strings.ToLower(strings.Join([]string{m.Env.ID, m.From, m.Env.Project, m.Env.Body, string(packet), string(tasks)}, " "))
+}
+
+// search finds messages that hold every word, newest first.
+func (b *Board) search(query string, most int) (out []*Msg) {
+	words := strings.Fields(strings.ToLower(query))
+	for _, m := range slices.Backward(b.Msgs) {
+		s := text(m)
+		if len(out) < most && !slices.ContainsFunc(words, func(w string) bool { return !strings.Contains(s, w) }) {
+			out = append(out, m)
+		}
+	}
+	return
+}
+
+type Unfinished struct {
+	Tasks            []*TaskNow
+	Msgs, Questions  []*Msg
+	ContinuedByOther []*Msg
+}
+
+// unfinished is a teammate's open work, as far as this person can see.
+func (b *Board) unfinished(who, me, topic string) (u Unfinished) {
+	words := slices.DeleteFunc(strings.Fields(strings.ToLower(topic)), func(w string) bool { return len(w) < 3 })
+	about := func(s string) bool {
+		return len(words) == 0 || slices.ContainsFunc(words, func(w string) bool { return strings.Contains(s, w) })
+	}
+	for _, t := range b.tasks {
+		if t.Owner == who && t.IsOpen() && about(strings.ToLower(t.Project+" "+t.Title+" "+t.Detail)) {
+			u.Tasks = append(u.Tasks, t)
+		}
+	}
+	for _, m := range b.Msgs {
+		if m.From != who || !about(text(m)) {
+			continue
+		}
+		if m.Env.Kind == Question && !b.answered[m.Env.ID] {
+			u.Questions = append(u.Questions, m)
+		}
+		if m.Env.Kind == Handoff || (m.Env.Kind == Share && m.Env.Share.Type == "checkpoint") {
+			if t := b.taken[m.Env.ID]; t != nil && t.From != me {
+				u.ContinuedByOther = append(u.ContinuedByOther, m)
+			} else {
+				u.Msgs = append(u.Msgs, m)
+			}
+		}
+	}
+	u.Msgs = u.Msgs[max(0, len(u.Msgs)-5):]
+	return
+}

@@ -1,0 +1,675 @@
+package client
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+
+	"github.com/reny1cao/baton/internal/jmap"
+	. "github.com/reny1cao/baton/internal/wire"
+)
+
+// The team verbs. The MCP tools and the command line both go through here, so
+// the same checks apply however a message is written.
+
+const (
+	maxFiles = 20
+	maxBytes = 20 << 20
+	// The hub refuses this name for people, so it can never be someone's.
+	recordUser = "team"
+)
+
+var fileTypes = map[string]string{
+	".md": "text/markdown", ".txt": "text/plain", ".json": "application/json", ".csv": "text/csv", ".html": "text/html", ".pdf": "application/pdf",
+	".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".svg": "image/svg+xml", ".patch": "text/x-patch", ".diff": "text/x-patch", ".zip": "application/zip",
+}
+
+type sent struct {
+	at  time.Time
+	env *Envelope
+}
+
+type Baton struct {
+	Config  *Config
+	Hub     *Hub
+	mailbox *Mailbox
+	auth    string
+	allow   []*regexp.Regexp
+
+	mu     sync.Mutex
+	record *Mailbox
+	recent map[string]sent
+}
+
+// Load opens Baton as this computer has joined it.
+func Load() (*Baton, error) {
+	c, err := LoadConfig()
+	if err != nil {
+		return nil, err
+	}
+	p, err := LoadPassword(c.Address)
+	if err != nil {
+		return nil, err
+	}
+	return Connect(c, p)
+}
+
+func Connect(c *Config, password string) (*Baton, error) {
+	b := &Baton{Config: c, auth: jmap.Basic(c.Address, password), recent: map[string]sent{}}
+	for _, a := range c.Allow {
+		re, err := regexp.Compile(a)
+		if err != nil {
+			return nil, fmt.Errorf("%s: the pattern %q under \"allow\" does not work: %w", Home("config.json"), a, err)
+		}
+		b.allow = append(b.allow, re)
+	}
+	b.Hub = &Hub{c.URL, b.auth}
+	b.mailbox = newMailbox(b.mail(c.URL), c.Address, mailPath(), false)
+	return b, nil
+}
+func mailPath() string   { return Home("cache", "mail.json") }
+func recordPath() string { return Home("cache", "record.json") }
+func (b *Baton) mail(base string) *jmap.Client {
+	return &jmap.Client{Base: base, Auth: b.auth, Using: jmap.MailUsing, HTTP: web}
+}
+
+func (b *Baton) Me() string                              { return b.Config.User }
+func (b *Baton) Team(ctx context.Context) (*Team, error) { return b.Hub.Team(ctx) }
+func (b *Baton) Wait(ctx context.Context, d time.Duration) bool {
+	return b.mailbox.WaitForChange(ctx, d)
+}
+
+// shared is the team's record of project messages, or nil on a server that has none yet.
+func (b *Baton) shared(ctx context.Context) (*Mailbox, error) {
+	t, err := b.Team(ctx)
+	if err != nil {
+		return nil, err
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.record == nil && t.Record != "" {
+		b.record = newMailbox(b.mail(b.Config.URL+t.Record), b.Config.Address, recordPath(), true)
+	}
+	return b.record, nil
+}
+
+// Board is the current team state. Messages from people who have left still count: they are history.
+func (b *Baton) Board(ctx context.Context) (*Board, error) {
+	type result struct {
+		msgs []*Msg
+		err  error
+	}
+	c := make(chan result, 1)
+	go func() {
+		r, err := b.shared(ctx)
+		if err != nil || r == nil {
+			c <- result{nil, err}
+			return
+		}
+		msgs, err := r.Sync(ctx)
+		c <- result{msgs, err}
+	}()
+	own, err := b.mailbox.Sync(ctx)
+	r := <-c
+	if err = errors.Join(err, r.err); err != nil {
+		return nil, firstError(err)
+	}
+	return newBoard(merge(own, r.msgs)), nil
+}
+
+// firstError: both mailboxes usually fail for one reason. Say it once.
+func firstError(err error) error {
+	var many interface{ Unwrap() []error }
+	if errors.As(err, &many) {
+		return many.Unwrap()[0]
+	}
+	return err
+}
+
+func (b *Baton) Person(ctx context.Context, who string) (*Member, error) {
+	t, err := b.Team(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if i := slices.IndexFunc(t.Members, func(m Member) bool { return m.User == who }); i >= 0 {
+		return &t.Members[i], nil
+	}
+	// Someone who joined just now may fit the name better than anyone known.
+	if t, err = b.Hub.NewTeam(ctx); err != nil {
+		return nil, err
+	}
+	return t.Find(who)
+}
+
+func (b *Baton) everyoneElse(ctx context.Context) ([]string, error) {
+	t, err := b.Team(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var others []string
+	for _, m := range t.Members {
+		if m.User != b.Me() {
+			others = append(others, m.User)
+		}
+	}
+	if others == nil {
+		// A team of one still keeps its projects: mail them to yourself.
+		others = []string{b.Me()}
+	}
+	return others, nil
+}
+
+// From says where a message was written: in which session, with which files.
+type From struct {
+	Session *Session
+	Files   []string
+	// Add the state of the code in the session's folder.
+	Code bool
+}
+
+func (b *Baton) attach(paths []string) ([]attachment, error) {
+	if len(paths) > maxFiles {
+		return nil, fmt.Errorf("At most %d files in one message. Send an archive instead.", maxFiles)
+	}
+	var out []attachment
+	total := 0
+	for _, p := range paths {
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(workDir(), p)
+		}
+		info, err := os.Stat(p)
+		if err != nil || !info.Mode().IsRegular() {
+			return nil, fmt.Errorf("Not a file: %s. Nothing was sent.", p)
+		}
+		name := filepath.Base(p)
+		if IsSecretFile(p) {
+			return nil, fmt.Errorf("Not sent: %s usually holds credentials.", name)
+		}
+		if total += int(info.Size()); total > maxBytes {
+			return nil, errors.New("The files are over 20 MB together. Share a link instead. Nothing was sent.")
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return nil, fmt.Errorf("%s cannot be read. Nothing was sent.", p)
+		}
+		if !bytes.Contains(data[:min(len(data), 8000)], []byte{0}) {
+			if err := NoSecret(string(data), name, b.allow); err != nil {
+				return nil, err
+			}
+		}
+		kind := fileTypes[strings.ToLower(filepath.Ext(p))]
+		if kind == "" {
+			kind = "application/octet-stream"
+		}
+		out = append(out, attachment{name, kind, data})
+	}
+	return out, nil
+}
+
+// send is what every outgoing message passes through.
+func (b *Baton) send(ctx context.Context, env Envelope, f From) (*Envelope, error) {
+	env.V, env.ID, env.From, env.At = 1, NewID(env.Kind), b.Me(), time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
+	if env.Thread == "" {
+		env.Thread = env.ID
+	}
+	if len(env.To) == 0 {
+		return nil, errors.New("There is nobody to send this to.")
+	}
+	if err := Check(&env); err != nil {
+		return nil, fmt.Errorf("%w. Nothing was sent.", err)
+	}
+	if f.Session != nil {
+		env.Origin = &Origin{Ref: f.Session.Ref, Client: f.Session.Client, Device: b.Config.Device}
+		if f.Code {
+			env.Repo = readRepo(f.Session.Cwd)
+		}
+	}
+	if err := NoSecret(env.Render()+"\n"+env.Subject(), "the message", b.allow); err != nil {
+		return nil, err
+	}
+	files, err := b.attach(f.Files)
+	if err != nil {
+		return nil, err
+	}
+	// An agent that retries after a slow reply must not send twice.
+	tasks := slices.Clone(env.Tasks)
+	for i := range tasks {
+		tasks[i].ID, tasks[i].DependsOn = "", nil
+	}
+	record, err := b.shared(ctx)
+	if err != nil {
+		return nil, err
+	}
+	data, _ := json.Marshal([]any{env.Kind, env.To, env.Re, env.Project, env.Body, env.Packet, env.Status, env.Verdict, env.Share, tasks, f.Files})
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if old, ok := b.recent[string(data)]; ok && time.Since(old.at) < time.Minute {
+		return old.env, nil
+	}
+	var also []string
+	if record != nil && forEveryone(env.Kind) && env.Project+env.Re != "" && !b.private(env.Re) {
+		also = []string{recordUser}
+	}
+	if err := b.mailbox.Send(ctx, &env, files, also...); err != nil {
+		return nil, err
+	}
+	b.recent[string(data)] = sent{time.Now(), &env}
+	return &env, nil
+}
+
+// forEveryone: these change what the whole team sees, so they go in the shared record.
+func forEveryone(k Kind) bool {
+	return k == Share || k == Assign || k == TaskUpdate || k == Review || k == Claim
+}
+
+// private is true for a message between a few people, which only they may see news about.
+func (b *Baton) private(id string) bool {
+	return strings.HasPrefix(id, "h-") || strings.HasPrefix(id, "q-") || strings.HasPrefix(id, "a-") || strings.HasPrefix(id, "n-")
+}
+
+type found struct {
+	msg  *Msg
+	task *TaskNow
+	*Board
+}
+
+func (b *Baton) find(ctx context.Context, id string) (*found, error) {
+	board, err := b.Board(ctx)
+	if err != nil {
+		return nil, err
+	}
+	f := &found{board.ByID[id], board.Tasks[id], board}
+	if f.msg == nil && f.task != nil {
+		f.msg = f.task.History[0]
+	}
+	if f.msg == nil {
+		return nil, fmt.Errorf("There is no message or task %s in your mailbox. Use inbox or project to see ids.", id)
+	}
+	return f, nil
+}
+
+func (b *Baton) handoff(ctx context.Context, to string, p Packet, project string, f From) (*Envelope, *Member, error) {
+	m, err := b.Person(ctx, to)
+	if err != nil {
+		return nil, nil, err
+	}
+	if m.User == b.Me() {
+		return nil, nil, errors.New("That is you. To save progress for yourself, use share with type \"checkpoint\".")
+	}
+	f.Code = true
+	env, err := b.send(ctx, Envelope{Kind: Handoff, To: []string{m.User}, Packet: &p, Project: Slug(project)}, f)
+	return env, m, err
+}
+
+type question struct{ to, text, context, about, wants string }
+
+func (b *Baton) ask(ctx context.Context, q question, f From) (*Envelope, *Member, error) {
+	env := Envelope{Kind: Question, Body: q.text, Wants: first(q.wants, "answer")}
+	if q.about != "" {
+		about, err := b.find(ctx, q.about)
+		if err != nil {
+			return nil, nil, err
+		}
+		env.Re, env.Thread, env.Project = q.about, about.msg.Env.Thread, about.msg.Env.Project
+		if q.to == "" && about.task != nil {
+			q.to = about.task.Owner
+		}
+		if q.to == "" {
+			q.to = about.msg.From
+		}
+	}
+	if q.to == "" {
+		return nil, nil, errors.New("Say who to ask.")
+	}
+	m, err := b.Person(ctx, q.to)
+	if err != nil {
+		return nil, nil, err
+	}
+	if m.User == b.Me() {
+		return nil, nil, errors.New("That is your own work: you can answer this yourself.")
+	}
+	if q.context != "" {
+		env.Packet = &Packet{Context: q.context}
+	}
+	env.To = []string{m.User}
+	e, err := b.send(ctx, env, f)
+	return e, m, err
+}
+
+// waitForAnswer waits for an answer to one of my questions. It is nil when none came.
+func (b *Baton) waitForAnswer(ctx context.Context, id string, d time.Duration) (*Msg, error) {
+	for end := time.Now().Add(d); ; {
+		board, err := b.Board(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, m := range board.Msgs {
+			if m.Env.Kind == Answer && m.Env.Re == id && m.From != "" && !m.Mine {
+				return m, nil
+			}
+		}
+		left := time.Until(end)
+		if left <= 0 {
+			return nil, ctx.Err()
+		}
+		b.Wait(ctx, min(left, 5*time.Second))
+	}
+}
+
+func (b *Baton) reply(ctx context.Context, id, body string, p *Packet, f From) (*Envelope, error) {
+	about, err := b.find(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	to := []string{about.msg.From}
+	if about.msg.Mine || about.task != nil {
+		// Replying to my own message means adding to the conversation, so it goes to the others in it.
+		to = b.others(about.Board, id)
+	}
+	if len(to) == 0 || to[0] == "" {
+		return nil, errors.New("This came from outside the team. Answer it from your mail app.")
+	}
+	kind := Note
+	if about.msg.Env.Kind == Question {
+		kind = Answer
+	}
+	return b.send(ctx, Envelope{Kind: kind, To: to, Re: id, Thread: about.msg.Env.Thread, Project: about.msg.Env.Project, Body: body, Packet: p}, f)
+}
+
+// others is everyone in a conversation but me.
+func (b *Baton) others(board *Board, id string) (out []string) {
+	for _, m := range board.thread(id) {
+		for _, u := range append([]string{m.From}, m.Env.To...) {
+			if u != "" && u != b.Me() && !slices.Contains(out, u) {
+				out = append(out, u)
+			}
+		}
+	}
+	return
+}
+
+func (b *Baton) share(ctx context.Context, project string, s ShareInfo, p Packet, f From) (*Envelope, error) {
+	if project = Slug(project); project == "" {
+		return nil, errors.New("Give the project a name.")
+	}
+	to, err := b.everyoneElse(ctx)
+	if err != nil {
+		return nil, err
+	}
+	f.Code = s.Type == "checkpoint"
+	return b.send(ctx, Envelope{Kind: Share, To: to, Project: project, Share: &s, Packet: &p}, f)
+}
+
+func (b *Baton) assign(ctx context.Context, project string, plan []Task, f From) (*Envelope, error) {
+	if project = Slug(project); project == "" {
+		return nil, errors.New("Give the project a name.")
+	}
+	board, err := b.Board(ctx)
+	if err != nil {
+		return nil, err
+	}
+	tasks, load := slices.Clone(plan), map[string]int{}
+	for i := range tasks {
+		x := &tasks[i]
+		x.ID = NewID("task")
+		owner, err := b.Person(ctx, x.Owner)
+		if err != nil {
+			return nil, err
+		}
+		x.Owner = owner.User
+		// Settle named reviewers first, so automatic picks balance around them.
+		if x.Reviewer != "" {
+			r, err := b.Person(ctx, x.Reviewer)
+			if err != nil {
+				return nil, err
+			}
+			if x.Reviewer = r.User; r.User == x.Owner {
+				return nil, fmt.Errorf("%q: %s cannot review their own work. Pick someone else, or leave the reviewer out. Nothing was sent.", x.Title, x.Owner)
+			}
+			load[r.User]++
+		}
+	}
+	t, err := b.Team(ctx)
+	if err != nil {
+		return nil, err
+	}
+	people := each(t.Members, func(m Member) string { return m.User })
+	for i := range tasks {
+		x := &tasks[i]
+		if x.Reviewer == "" {
+			x.Reviewer = pickReviewer(x.Owner, people, load)
+		}
+		after := x.DependsOn
+		x.DependsOn = nil
+		for _, d := range after {
+			// Tasks made in the same call have no id yet, so they are named by title.
+			j := slices.IndexFunc(plan, func(p Task) bool { return p.Title == d })
+			if j == i || (j < 0 && board.Tasks[d] == nil) {
+				return nil, fmt.Errorf("%q depends on %q, which is not another task here. Use an exact title or a task id. Nothing was sent.", x.Title, d)
+			}
+			if j >= 0 {
+				d = tasks[j].ID
+			}
+			x.DependsOn = append(x.DependsOn, d)
+		}
+	}
+	if circle := findCircle(tasks); circle != "" {
+		return nil, fmt.Errorf("These tasks wait for each other, so none could ever start: %s. Nothing was sent.", circle)
+	}
+	to, err := b.everyoneElse(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return b.send(ctx, Envelope{Kind: Assign, To: to, Project: project, Tasks: tasks}, f)
+}
+
+// findCircle names tasks that wait for each other, or returns "".
+func findCircle(tasks []Task) string {
+	byID := map[string]Task{}
+	for _, t := range tasks {
+		byID[t.ID] = t
+	}
+	var walk func(t Task, path []string) string
+	walk = func(t Task, path []string) string {
+		if at := slices.Index(path, t.Title); at >= 0 {
+			return strings.Join(append(path[at:], t.Title), " → ")
+		}
+		for _, id := range t.DependsOn {
+			if d, ok := byID[id]; ok {
+				if s := walk(d, append(slices.Clone(path), t.Title)); s != "" {
+					return s
+				}
+			}
+		}
+		return ""
+	}
+	for _, t := range tasks {
+		if s := walk(t, nil); s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+func (b *Baton) updateTask(ctx context.Context, id, status, summary string, f From) (*Board, error) {
+	about, err := b.find(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	t := about.task
+	if t == nil {
+		return nil, fmt.Errorf("%s is not a task.", id)
+	}
+	if t.Owner != b.Me() && !(status == "cancelled" && t.AssignedBy == b.Me()) {
+		return nil, fmt.Errorf("%s belongs to %s. To take it over, use pick_up.", t.Title, t.Owner)
+	}
+	if !t.IsOpen() {
+		return nil, fmt.Errorf("%s is already %s.", t.Title, t.State)
+	}
+	to, err := b.everyoneElse(ctx)
+	if err != nil {
+		return nil, err
+	}
+	f.Code = status == "ready_for_review" || status == "done"
+	env, err := b.send(ctx, Envelope{Kind: TaskUpdate, To: to, Re: id, Thread: about.msg.Env.Thread, Project: t.Project, Status: status, Body: summary}, f)
+	if err != nil {
+		return nil, err
+	}
+	return b.after(ctx, env)
+}
+
+func (b *Baton) review(ctx context.Context, id, verdict, body string, f From) (*Board, error) {
+	about, err := b.find(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	t := about.task
+	if t != nil && verdict != "comment" {
+		if t.Reviewer != b.Me() {
+			return nil, fmt.Errorf("%s is reviewed by %s. Use verdict \"comment\" to add your view.", t.Title, first(t.Reviewer, "nobody"))
+		}
+		if t.State != InReview {
+			return nil, fmt.Errorf("%s is not ready for review: it is %s.", t.Title, Words(string(t.State)))
+		}
+	}
+	if t == nil && about.msg.Mine && verdict != "comment" {
+		return nil, errors.New("That is your own work. A teammate has to review it.")
+	}
+	to, err := b.everyoneElse(ctx)
+	if err != nil {
+		return nil, err
+	}
+	env, err := b.send(ctx, Envelope{Kind: Review, To: to, Re: id, Thread: about.msg.Env.Thread, Project: about.msg.Env.Project, Verdict: verdict, Body: body}, f)
+	if err != nil {
+		return nil, err
+	}
+	return b.after(ctx, env)
+}
+
+// claim takes over a task, a checkpoint or a handoff.
+func (b *Baton) claim(ctx context.Context, id, plan string, f From) (*Board, []string, error) {
+	about, err := b.find(ctx, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	t, m := about.task, about.msg
+	holder := m.From
+	switch by := about.taken[id]; {
+	case t != nil && !t.IsOpen():
+		return nil, nil, fmt.Errorf("%s is already %s.", t.Title, t.State)
+	case t != nil && t.Owner == b.Me():
+		return nil, nil, fmt.Errorf("%s is already yours.", t.Title)
+	case t != nil:
+		holder = t.Owner
+	case by != nil && by.From == b.Me():
+		return nil, nil, errors.New("You already picked this up.")
+	case by != nil:
+		return nil, nil, fmt.Errorf("%s already picked this up on %s. Ask them before you start on it too.", by.From, when(by.ReceivedAt))
+	case m.Mine:
+		return nil, nil, errors.New("That is your own message. Carry on with it, there is nothing to pick up.")
+	}
+	// Two people may do this at the same moment. The hub lets one of them through.
+	var refused *HubError
+	err = b.Hub.Call(ctx, "POST", "/api/claims", map[string]string{"id": id, "holder": holder}, nil)
+	if errors.As(err, &refused) && refused.Status != 404 || err != nil && refused == nil {
+		return nil, nil, err // 404: a server from before this existed
+	}
+	to := b.others(about.Board, id)
+	if t != nil || !b.private(id) {
+		if to, err = b.everyoneElse(ctx); err != nil {
+			return nil, nil, err
+		}
+	}
+	env, err := b.send(ctx, Envelope{Kind: Claim, To: to, Re: id, Thread: m.Env.Thread, Project: m.Env.Project, Body: plan}, f)
+	if err != nil {
+		return nil, nil, err
+	}
+	board, err := b.after(ctx, env)
+	return board, to, err
+}
+
+// after is the board once it includes a message just sent.
+func (b *Baton) after(ctx context.Context, env *Envelope) (*Board, error) {
+	for i := 0; ; i++ {
+		board, err := b.Board(ctx)
+		if err != nil {
+			return nil, err
+		}
+		_, inRecord := board.ByID[env.ID]
+		if b.record != nil && forEveryone(env.Kind) && !b.private(env.Re) {
+			inRecord = b.record.has(env.ID)
+		}
+		if inRecord || i > 20 {
+			return board, nil
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+func (b *Mailbox) has(id string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, m := range b.msgs {
+		if m.Env.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+var leadingDots = regexp.MustCompile(`^\.+`)
+
+// saveFiles puts a message's files outside the project, never over an existing file.
+func (b *Baton) saveFiles(ctx context.Context, m *Msg) ([]string, error) {
+	if len(m.Files) == 0 {
+		return nil, nil
+	}
+	dir := Home("files", m.Env.ID)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	box := b.mailbox
+	if m.Shared {
+		box = b.record
+	}
+	var out []string
+	for _, f := range m.Files {
+		// The sender chose the name: keep it inside the folder and off dotfiles.
+		safe := []rune(leadingDots.ReplaceAllString(strings.Map(func(r rune) rune {
+			if unicode.IsControl(r) || strings.ContainsRune(`/\:*?"<>|`, r) {
+				return '_'
+			}
+			return r
+		}, f.Name), ""))
+		name := string(safe[max(0, len(safe)-150):])
+		if name == "" {
+			name = "file"
+		}
+		ext := filepath.Ext(name)
+		path := filepath.Join(dir, name)
+		for n := 2; slices.Contains(out, path); n++ {
+			path = filepath.Join(dir, fmt.Sprintf("%s (%d)%s", strings.TrimSuffix(name, ext), n, ext))
+		}
+		out = append(out, path)
+		if exists(path) {
+			continue
+		}
+		data, err := box.Download(ctx, f.BlobID, f.Name, f.Type)
+		if err != nil {
+			return nil, err
+		}
+		if err := writePrivate(path, data); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}

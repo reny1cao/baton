@@ -1,6 +1,7 @@
 name: Test
 on:
   push:
+    branches: ['**']
   workflow_dispatch:
 permissions:
   contents: read
@@ -8,7 +9,7 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  # What a teammate goes through: joining, the AI tools, notifications, leaving.
+  # The rules, and what a teammate goes through: joining, the AI tools, notifications, leaving.
   join:
     strategy:
       fail-fast: false
@@ -19,20 +20,15 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-go@v7
         with:
-          node-version: 24
-          cache: npm
-      - run: npm ci
-      - run: npm run build
-      - run: npm run typecheck
-      - run: npm test
-      - if: runner.os == 'Windows' && !cancelled()
+          go-version-file: go.mod
+      - run: go vet ./...
+      - if: runner.os == 'Windows'
         run: npm install --global @anthropic-ai/claude-code
-      - if: '!cancelled()'
-        run: node --test --test-timeout=240000 test/e2e/join.test.ts
+      - run: go test -v ./...
         env:
-          BATON_TEST_CLAUDE: ${{ runner.os == 'Windows' && '1' || '' }}
+          BATON_TEST_CLAUDE: ${{ runner.os == 'Windows' && 'claude' || '' }}
       # Only eyes can tell whether a notification looks right. Do not disturb is on
       # there, so it is in the notification center, which Win+N opens.
       - name: Picture of a Windows notification
@@ -40,7 +36,7 @@ jobs:
         continue-on-error: true
         shell: powershell
         run: |
-          node -e "import('./src/notice.ts').then((n) => console.log('sent:', n.popup('Alex Kim: Login page', 'It works. Only the phone layout is left.')))"
+          go run . popup 'Alex Kim: Login page' 'It works. Only the phone layout is left.'
           $m = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
           "waiting there: $($m::History.GetHistory('io.github.reny1cao.baton').Count)"
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
@@ -57,3 +53,18 @@ jobs:
           name: notification
           path: notification.png
           if-no-files-found: ignore
+
+  # A real team server, three people and their AI tools.
+  team:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: test -z "$(gofmt -l .)"
+      - run: go vet -tags docker ./test
+      - run: ./build.sh
+      - run: go test -race ./internal/...
+      - run: go test -v -tags docker -run TestTeam ./test

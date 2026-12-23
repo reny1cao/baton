@@ -1,0 +1,502 @@
+//go:build docker
+
+package test
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/reny1cao/baton/internal/jmap"
+)
+
+// The whole thing, for real: `baton deploy` with Docker, three people joining
+// from invites, and AI tools talking to the MCP server they were given.
+//
+//	./build.sh && go test -tags docker -run TestTeam ./test
+
+const teamURL = "http://localhost:7461"
+
+type tools func(tool string, args map[string]any) (string, bool)
+
+// ok calls a tool that must succeed; refused calls one that must not.
+func (f tools) ok(t *testing.T, tool string, args map[string]any) string {
+	t.Helper()
+	s, ok := f(tool, args)
+	if !ok {
+		t.Errorf("%s: %s", tool, s)
+	}
+	return s
+}
+func (f tools) refused(t *testing.T, tool string, args map[string]any, why string) string {
+	t.Helper()
+	s, ok := f(tool, args)
+	if ok {
+		t.Errorf("%s was not refused: %s", tool, s)
+	}
+	want(t, s, why)
+	return s
+}
+
+type in = map[string]any
+
+func eventually(t *testing.T, what string, most time.Duration, ok func() bool) time.Duration {
+	t.Helper()
+	for start := time.Now(); ; time.Sleep(30 * time.Millisecond) {
+		if ok() {
+			return time.Since(start)
+		}
+		if time.Since(start) > most {
+			t.Fatalf("%s: not within %v", what, most)
+		}
+	}
+}
+func id(t *testing.T, s, prefix string) string {
+	t.Helper()
+	m := regexp.MustCompile(`\b` + prefix + `-[a-z0-9]{8}\b`).FindString(s)
+	if m == "" {
+		t.Fatalf("no %s- id in: %s", prefix, s)
+	}
+	return m
+}
+
+func teammate(t *testing.T, root, user string) *person {
+	home := filepath.Join(root, user)
+	// The AI tools this person already uses, with settings of their own.
+	write(t, filepath.Join(home, ".cursor", "mcp.json"), "{\n  // keep me\n  \"mcpServers\": { \"mine\": { \"command\": \"x\" } }\n}\n")
+	write(t, filepath.Join(home, ".codex", "config.toml"), "model = \"keep-me\"\n")
+	write(t, filepath.Join(home, ".gemini", "settings.json"), "{ \"theme\": \"keep-me\" }\n")
+	_ = os.MkdirAll(filepath.Join(home, ".gemini", "config"), 0o755)
+	_ = os.MkdirAll(filepath.Join(home, "work"), 0o755)
+	// Claude Code is recognised by this file, wherever its command is installed.
+	write(t, filepath.Join(home, ".claude.json"), "{}\n")
+	write(t, filepath.Join(home, ".claude", "settings.json"), `{ "hooks": { "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "keep-me" }] }] } }`)
+	return &person{t: t, home: home, env: []string{"HOME=" + home, "PATH=" + filepath.Join(root, "bin") + ":/usr/bin:/bin", "BATON_PASSWORD_STORE=file"}}
+}
+func (p *person) popups() []string {
+	return strings.Split(strings.TrimSpace(read(p.home, "popups")), "\n")
+}
+func (p *person) join(line string) {
+	p.t.Helper()
+	if out, ok := p.run(nil, "sh", "-c", line); !ok || !strings.Contains(out, "Joined Rocket as ") {
+		p.t.Fatal(out)
+	}
+}
+func (p *person) cursor(extra ...string) tools {
+	// Its settings have a comment, so read them the way Baton does.
+	return p.agent(command{filepath.Join(p.home, ".baton", "bin", "baton"), []string{"mcp"}}, "cursor", extra...)
+}
+
+var inviteLine = regexp.MustCompile(`curl -fsSL \S+/install\.sh \| BATON_INVITE=\S+ sh`)
+
+func TestTeam(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Stands in for the desktop: writes down every notification, and on whose computer.
+	write(t, filepath.Join(root, "bin", "notify-send"), "#!/bin/sh\nwhile [ $# -gt 2 ]; do shift; done\nprintf \"%s | %s\\n\" \"$1\" \"$2\" >> \"$HOME/popups\"\n")
+	_ = os.Chmod(filepath.Join(root, "bin", "notify-send"), 0o755)
+
+	dir := filepath.Join(root, "server")
+	built, err := filepath.Abs(filepath.Join("..", "dist", filepath.Base(program)))
+	if err != nil || !there(built) {
+		t.Fatal("run build.sh first: people download the programs in dist")
+	}
+	deploy := func(args ...string) string {
+		cmd := exec.Command(built, append([]string{"deploy", "--dir", dir, "--port", "7461"}, args...)...)
+		cmd.Env = append(os.Environ(), "COMPOSE_PROJECT_NAME=baton-e2e")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s", out)
+		}
+		return string(out)
+	}
+	t.Cleanup(func() {
+		cmd := exec.Command("docker", "compose", "down", "-v")
+		cmd.Dir, cmd.Env = dir, append(os.Environ(), "COMPOSE_PROJECT_NAME=baton-e2e")
+		_ = cmd.Run()
+	})
+	out := deploy("--team", "Rocket", "--owner", "renyi", "--name", "Renyi")
+	r, a, d := teammate(t, root, "renyi"), teammate(t, root, "alex"), teammate(t, root, "dana")
+	r.join(inviteLine.FindString(out)) // the printed line, as it is
+	invite := func(user string, more ...string) string {
+		return inviteLine.FindString(r.baton(append([]string{"invite", user}, more...)...))
+	}
+	a.join(invite("alex", "--name", "Alex Kim", "--knows", "api,billing"))
+	d.join(invite("dana", "--name", "Dana Lee"))
+	renyi, alex, dana := r.cursor(), a.cursor(), d.cursor()
+	work := func(p *person, f string) string { return filepath.Join(p.home, "work", f) }
+
+	t.Run("joining sets up every tool found and leaves no password in them", func(t *testing.T) {
+		password := read(a.home, ".baton", "password")
+		if i, _ := os.Stat(filepath.Join(a.home, ".baton", "password")); i.Mode().Perm() != 0o600 || len(password) < 20 {
+			t.Error(i.Mode(), len(password))
+		}
+		for f, keep := range map[string]string{".cursor/mcp.json": "// keep me", ".codex/config.toml": "keep-me", ".gemini/config/mcp_config.json": "", ".gemini/settings.json": "keep-me", ".claude/settings.json": "keep-me", ".codex/hooks.json": ""} {
+			s := read(a.home, f)
+			want(t, s, keep, filepath.Join(a.home, ".baton", "bin", "baton"))
+			wantNot(t, s, password)
+		}
+		want(t, a.popups()[0], "You will see this when a teammate")
+		for _, s := range []string{".cursor/skills", ".agents/skills", ".gemini/skills", ".claude/skills"} {
+			if !there(a.home, s, "baton", "SKILL.md") {
+				t.Error(s)
+			}
+		}
+	})
+
+	t.Run("an invite works once, and only an admin can invite", func(t *testing.T) {
+		line := invite("sam")
+		sam := teammate(t, root, "sam")
+		sam.join(line)
+		out, ok := teammate(t, root, "eve").run(nil, "sh", "-c", line)
+		if ok {
+			t.Error("twice")
+		}
+		want(t, out, "already used or has expired")
+		bin := filepath.Join(a.home, ".baton", "bin", "baton")
+		for _, args := range [][]string{{"invite", "mallory"}, {"invite", "alex", "--admin"}} {
+			out, _ := a.run(nil, bin, args...)
+			want(t, out, "Only a team admin")
+		}
+		// Removing someone signs them out at once, and the team stops seeing them.
+		sam.baton("inbox")
+		want(t, r.baton("revoke", "sam", "--yes"), "Signed out 1")
+		out, _ = sam.run(nil, filepath.Join(sam.home, ".baton", "bin", "baton"), "inbox")
+		want(t, out, "access may have been revoked")
+	})
+
+	t.Run("send this to Renyi", func(t *testing.T) {
+		write(t, work(a, "api.patch"), "--- a\n+++ b\n")
+		for _, args := range [][]string{{"init", "-qb", "retry-v2"}, {"add", "api.patch"}, {"-c", "user.name=a", "-c", "user.email=a@example.com", "commit", "-qm", "Retry with backoff"}} {
+			if out, ok := a.run(nil, "git", args...); !ok {
+				t.Fatal(out)
+			}
+		}
+		write(t, work(a, "todo.md"), "x")
+		writer := tools(a.agent(command{filepath.Join(a.home, ".baton", "bin", "baton"), []string{"mcp"}}, "claude-code", "CLAUDE_CODE_SESSION_ID=session-of-alex"))
+		writer.refused(t, "handoff", in{"to": "Renyi", "title": "Retry logic"}, "intent")
+		sent := writer.ok(t, "handoff", in{
+			"to": "Renyi", "title": "Retry logic", "intent": "Stop losing webhooks", "context": "The worker is in retry.go", "evidence": []in{{"claim": "3% are lost", "source": "logs/12-01.txt:88"}},
+			"stops":     []in{{"stop": "Do not deploy", "until": "Dana has approved the migration"}},
+			"decisions": []in{{"decision": "Back off exponentially", "why": "Fixed delays overloaded the API"}}, "open_questions": []string{"Alert after how many failures?"}, "files": []string{"api.patch"},
+		})
+		want(t, sent, "1 changed file not committed and 1 commit not pushed")
+		h := id(t, sent, "h")
+		if d := eventually(t, "a notification", 10*time.Second, func() bool { return slices.Contains(r.popups(), "Alex Kim: Retry logic | Stop losing webhooks") }); d > 2*time.Second {
+			t.Error("too slow:", d)
+		}
+		// In Claude Code, the next message the user types brings it up, once, and never in a scripted run.
+		notice := func(entry string) string {
+			out, _ := r.run([]string{"CLAUDE_CODE_ENTRYPOINT=" + entry}, filepath.Join(r.home, ".baton", "bin", "baton"), "notice", "claude-code")
+			return out
+		}
+		if notice("sdk-cli") != "" {
+			t.Error("a scripted run was disturbed")
+		}
+		want(t, notice("cli"), "handoff from alex")
+		if s := notice("cli"); s != "" {
+			t.Error("twice:", s)
+		}
+		want(t, renyi.ok(t, "inbox", nil), "Handed to you, and not picked up yet:\n- "+h+" Alex Kim")
+		full := renyi.ok(t, "read", in{"id": h, "save_files": true})
+		want(t, full, "Stop losing webhooks", "3% are lost", "logs/12-01.txt:88", "Back off exponentially", "Fixed delays", "Alert after how many", "Do not deploy", "Dana has approved", "branch retry-v2", "Retry with backoff")
+		if f := regexp.MustCompile(`(?m)^- (/.*api\.patch)$`).FindStringSubmatch(full); f == nil || read(f[1]) != "--- a\n+++ b\n" {
+			t.Error("the file did not arrive", full)
+		}
+		wantNot(t, full, "session-of-alex", filepath.Join(root, "alex"))
+		want(t, renyi.ok(t, "inbox", nil), h) // reading is not taking
+		want(t, writer.ok(t, "inbox", nil), "Sent by you, and still waiting for them:\n- "+h)
+
+		// Taking it means saying what you understood, and the sender hears it.
+		renyi.refused(t, "pick_up", in{"person": "Alex", "claim": h}, "Nothing was claimed")
+		want(t, renyi.ok(t, "pick_up", in{"person": "Alex", "claim": h, "understood": "Goal: no lost webhooks. First: the timeout test. I will not deploy."}), "Alex Kim got what you understood")
+		wantNot(t, renyi.ok(t, "inbox", nil), h)
+		eventually(t, "a notification", 10*time.Second, func() bool {
+			return slices.ContainsFunc(a.popups(), func(s string) bool {
+				return strings.HasPrefix(s, "Renyi: Re: Retry logic | Picked up: Goal: no lost webhooks.")
+			})
+		})
+		wantNot(t, dana.ok(t, "inbox", nil), h) // it was between those two
+
+		// A follow-up. Alex is told, and can go back to the session that knows the answer.
+		q := id(t, renyi.ok(t, "ask", in{"about": h, "question": "When do retries stop?"}), "q")
+		eventually(t, "a notification", 10*time.Second, func() bool { return slices.Contains(a.popups(), "Renyi: Re: Retry logic | When do retries stop?") })
+		want(t, alex.ok(t, "read", in{"id": q}), "cd "+filepath.Join(a.home, "work")+" && claude --fork-session --resume session-of-alex")
+		wantNot(t, writer.ok(t, "read", in{"id": q}), "claude --") // not said inside that very session
+		writer.ok(t, "reply", in{"id": q, "body": "After 5 attempts."})
+		eventually(t, "a notification", 10*time.Second, func() bool {
+			return slices.Contains(r.popups(), "Alex Kim: Re: When do retries stop? | After 5 attempts.")
+		})
+		want(t, renyi.ok(t, "inbox", in{"query": "exponentially overloaded"}), h)
+	})
+
+	t.Run("one notification per message, however many tools are open or close", func(t *testing.T) {
+		p := teammate(t, root, "kim")
+		p.join(invite("kim"))
+		var some []tools
+		for range 3 {
+			some = append(some, p.cursor())
+		}
+		seen := func(title string) int {
+			n := 0
+			for _, s := range p.popups() {
+				if strings.Contains(s, title) {
+					n++
+				}
+			}
+			return n
+		}
+		send := func(title string) {
+			alex.ok(t, "handoff", in{"to": "kim", "title": title, "intent": "i", "context": "c"})
+		}
+		eventually(t, "a listener", 10*time.Second, func() bool { return there(p.home, ".baton", "listener") })
+		send("First")
+		eventually(t, "a notification", 10*time.Second, func() bool { return seen("First") > 0 })
+		// Stop the tool that was listening. Another one takes over.
+		pid, _ := strconv.Atoi(read(p.home, ".baton", "listener"))
+		_ = syscall.Kill(pid, syscall.SIGKILL)
+		send("Second")
+		eventually(t, "a notification from another tool", 15*time.Second, func() bool { return seen("Second") > 0 })
+		// And whatever tool they use, their AI brings it up the next time it uses Baton. Once.
+		left := p.cursor()
+		want(t, left.ok(t, "team", nil), "New in Baton for the user: 2 handoffs from alex.")
+		wantNot(t, left.ok(t, "team", nil), "New in Baton")
+		p.baton("notify", "off")
+		send("Third")
+		time.Sleep(2 * time.Second)
+		if n := []int{seen("First"), seen("Second"), seen("Third")}; !slices.Equal(n, []int{1, 1, 0}) {
+			t.Error("each once, and none once they are off:", n)
+		}
+	})
+
+	t.Run("the program ends when its AI tool closes", func(t *testing.T) {
+		cmd := exec.Command(filepath.Join(a.home, ".baton", "bin", "baton"), "mcp")
+		cmd.Env = a.env
+		stdin, _ := cmd.StdinPipe()
+		_ = cmd.Start()
+		time.Sleep(time.Second)
+		stdin.Close()
+		done := make(chan error, 1)
+		go func() { done <- cmd.Wait() }()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Error(err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Error("still running")
+			_ = cmd.Process.Kill()
+		}
+	})
+
+	t.Run("combine research, finalize the design, distribute tasks and cross-review", func(t *testing.T) {
+		var both sync.WaitGroup
+		both.Go(func() {
+			renyi.ok(t, "share", in{"project": "Checkout v2", "type": "research", "title": "Payments", "evidence": []in{{"claim": "Stripe needs 2 calls", "source": "docs"}}})
+		})
+		both.Go(func() {
+			alex.ok(t, "share", in{"project": "checkout v2", "type": "research", "title": "API", "evidence": []in{{"claim": "Stripe needs 3 calls", "source": "trace.har"}}})
+		})
+		both.Wait()
+		want(t, renyi.ok(t, "project", in{"name": "Checkout V2"}), "Dana Lee")
+		dana.ok(t, "share", in{"project": "checkout-v2", "type": "research", "title": "UX"})
+		want(t, renyi.ok(t, "project", in{"name": "checkout-v2"}), "Research from: Renyi, Alex Kim, Dana Lee", "2 calls", "3 calls")
+
+		design := id(t, renyi.ok(t, "share", in{"project": "checkout-v2", "type": "design", "title": "One-page checkout", "decisions": []in{{"decision": "3 calls", "why": "The trace shows it"}}}), "s")
+		alex.ok(t, "review", in{"id": design, "verdict": "approve", "comments": "Matches my trace."})
+		// Dana writes her own view before she sees Alex's.
+		wantNot(t, dana.ok(t, "project", in{"name": "checkout-v2"}), "Matches my trace")
+		renyi.refused(t, "review", in{"id": design, "verdict": "approve", "comments": "mine"}, "your own work")
+		renyi.ok(t, "share", in{"project": "checkout-v2", "type": "design", "final": true, "title": "One-page checkout"})
+		want(t, dana.ok(t, "project", in{"name": "checkout-v2"}), "version 2, final")
+
+		renyi.refused(t, "assign", in{"project": "checkout-v2", "tasks": []in{{"title": "A", "owner": "alex", "depends_on": []string{"B"}}, {"title": "B", "owner": "dana", "depends_on": []string{"A"}}}}, "A → B → A")
+		made := renyi.ok(t, "assign", in{"project": "checkout-v2", "tasks": []in{{"title": "API", "owner": "Alex", "acceptance": "Tests pass"}, {"title": "Page", "owner": "Dana", "depends_on": []string{"API"}}, {"title": "Docs", "owner": "renyi"}}})
+		rows := regexp.MustCompile(`(t-\w{8}) (\w+) \| owner (.+?) \| reviewer ([^|\n]+?)(?: \||\n|$)`).FindAllStringSubmatch(made, -1)
+		if len(rows) != 3 {
+			t.Fatal(made)
+		}
+		reviewers := map[string]bool{}
+		for _, x := range rows {
+			if x[3] == x[4] {
+				t.Error("reviews their own:", x)
+			}
+			reviewers[x[4]] = true
+		}
+		if len(reviewers) != 3 {
+			t.Error("each person reviews one:", made)
+		}
+		task := rows[0][1]
+		want(t, dana.ok(t, "inbox", nil), "waits for "+task)
+		dana.refused(t, "update_task", in{"id": task, "status": "done", "summary": "x"}, "belongs to alex")
+		want(t, alex.ok(t, "update_task", in{"id": task, "status": "done", "summary": "Built, 12 tests pass"}), "in review")
+		alex.refused(t, "review", in{"id": task, "verdict": "approve", "comments": "lgtm"}, "is reviewed by")
+		reviewer := map[string]tools{"Renyi": renyi, "Dana Lee": dana}[rows[0][4]]
+		want(t, reviewer.ok(t, "inbox", nil), "Waiting for your review")
+		want(t, reviewer.ok(t, "review", in{"id": task, "verdict": "request_changes", "comments": "No timeout test"}), "changes requested")
+		alex.ok(t, "update_task", in{"id": task, "status": "ready_for_review", "summary": "Added it"})
+		want(t, reviewer.ok(t, "review", in{"id": task, "verdict": "approve", "comments": "Ran them all"}), "| done |")
+		want(t, alex.ok(t, "project", in{"name": "checkout-v2"}), "1 done")
+		eventually(t, "Dana hears that she can start", 10*time.Second, func() bool {
+			return slices.ContainsFunc(d.popups(), func(s string) bool { return strings.Contains(s, ": Page | Ready to start") }) || rows[0][4] == "Dana Lee"
+		})
+		want(t, dana.ok(t, "inbox", nil), "ready to start")
+	})
+
+	t.Run("two people cannot take the same work, and all agree who did", func(t *testing.T) {
+		for i := range 5 {
+			task := id(t, renyi.ok(t, "assign", in{"project": "race", "tasks": []in{{"title": fmt.Sprint("Job ", i), "owner": "renyi"}}}), "t")
+			var both sync.WaitGroup
+			said := make([]string, 2)
+			won := make([]bool, 2)
+			for j, who := range []tools{alex, dana} {
+				both.Go(func() {
+					said[j], won[j] = who("pick_up", in{"person": "renyi", "claim": task, "understood": "The whole job"})
+				})
+			}
+			both.Wait()
+			if won[0] == won[1] {
+				t.Fatal(said)
+			}
+			winner := map[bool]string{true: "Alex Kim", false: "Dana Lee"}[won[0]]
+			for _, who := range []tools{renyi, alex, dana} {
+				eventually(t, "the same owner for everyone", 5*time.Second, func() bool {
+					return strings.Contains(who.ok(t, "read", in{"id": task}), "| owner "+winner)
+				})
+			}
+		}
+	})
+
+	t.Run("someone who joins late can see what the project has done", func(t *testing.T) {
+		p := teammate(t, root, "noa")
+		p.join(invite("noa"))
+		noa := p.cursor()
+		seen := noa.ok(t, "project", in{"name": "checkout-v2"})
+		want(t, seen, "Stripe needs 3 calls", "version 2, final", "1 done")
+		wantNot(t, noa.ok(t, "inbox", nil), "checkout")                  // as history, not as news
+		wantNot(t, noa.ok(t, "inbox", in{"query": "webhooks"}), "Retry") // never what was between two people
+		r.baton("revoke", "noa", "--yes")
+	})
+
+	t.Run("ask Alex about the API, and wait for the answer", func(t *testing.T) {
+		want(t, renyi.ok(t, "team", nil), "Alex Kim (alex). Knows: api, billing")
+		go func() {
+			var q string
+			eventually(t, "the question", 10*time.Second, func() bool {
+				m := regexp.MustCompile(`(q-\w{8}) Renyi: "Question: What is the rate limit`).FindStringSubmatch(alex.ok(t, "inbox", nil))
+				if m != nil {
+					q = m[1]
+				}
+				return m != nil
+			})
+			alex.ok(t, "reply", in{"id": q, "body": "100 requests per minute."})
+		}()
+		want(t, renyi.ok(t, "ask", in{"to": "Alex", "question": "What is the rate limit?", "wait_seconds": 20}), "100 requests per minute")
+		renyi.refused(t, "ask", in{"to": "Bob", "question": "?"}, `Nobody called "Bob"`)
+	})
+
+	t.Run("continue Alex's unfinished work", func(t *testing.T) {
+		alex.ok(t, "share", in{"project": "billing", "type": "checkpoint", "title": "Billing export", "context": "CSV done, JSON half done", "next_steps": []string{"Finish JSON"}})
+		task := id(t, alex.ok(t, "assign", in{"project": "billing", "tasks": []in{{"title": "Billing export", "owner": "alex", "reviewer": "dana"}}}), "t")
+		want(t, dana.ok(t, "pick_up", in{"person": "Alex", "topic": "billing"}), "CSV done, JSON half done", task)
+		// Dana was the reviewer. Taking the work over must not leave Dana reviewing it.
+		want(t, dana.ok(t, "pick_up", in{"person": "alex", "claim": task, "understood": "Finish JSON today"}), "owner Dana Lee | reviewer Alex Kim")
+		want(t, alex.ok(t, "inbox", nil), "Picked up: Finish JSON today")
+		dana.refused(t, "pick_up", in{"person": "alex", "claim": task, "understood": "x"}, "already yours")
+	})
+
+	t.Run("credentials are refused, in text and in files", func(t *testing.T) {
+		key := "ghp_" + strings.Repeat("aB3", 12)
+		write(t, work(r, ".env"), "A=1")
+		write(t, work(r, "notes.md"), "token: "+key)
+		for _, c := range []struct {
+			change in
+			why    string
+		}{{in{"context": "use " + key}, "GitHub token"}, {in{"files": []string{".env"}}, "usually holds credentials"}, {in{"files": []string{"notes.md"}}, "notes.md contains a GitHub token"}} {
+			args := in{"to": "alex", "title": "x", "intent": "i", "context": "c"}
+			for k, v := range c.change {
+				args[k] = v
+			}
+			wantNot(t, renyi.refused(t, "handoff", args, c.why), key)
+		}
+	})
+
+	t.Run("one person cannot reach another's mail, or the server's admin side", func(t *testing.T) {
+		get := func(path, user, password string) (int, string) {
+			req, _ := http.NewRequest("GET", teamURL+path, nil)
+			req.SetBasicAuth(user, password)
+			res, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer res.Body.Close()
+			data, _ := io.ReadAll(res.Body)
+			return res.StatusCode, string(data)
+		}
+		admin := regexp.MustCompile(`ADMIN_PASSWORD='(.+)'`).FindStringSubmatch(read(dir, ".env"))[1]
+		record := settings[struct{ Record string }](t, dir, "hub", "hub.json").Record
+		password := read(a.home, ".baton", "password")
+		for _, c := range [][3]string{{"/jmap/session", "admin", admin}, {"/jmap/session", "team@team.internal", record}, {"/api/team", "alex@team.internal", "wrong"}} {
+			if code, _ := get(c[0], c[1], c[2]); code != 401 {
+				t.Error(c, code)
+			}
+		}
+		_, text := get("/jmap/session", "alex@team.internal", password)
+		var s struct{ Accounts map[string]any }
+		if _ = json.Unmarshal([]byte(text), &s); len(s.Accounts) != 1 {
+			t.Error(text)
+		}
+		// The shared record can be read by the team and changed by nobody.
+		c := &jmap.Client{Base: teamURL + "/team", Auth: jmap.Basic("alex@team.internal", password), Using: jmap.MailUsing, HTTP: http.DefaultClient}
+		var all struct{ IDs []string }
+		if err := c.Do(t.Context(), jmap.Call{Method: "Email/query", Args: in{}, Out: &all}); err != nil || len(all.IDs) == 0 {
+			t.Fatal(err, all)
+		}
+		for _, change := range []in{{"destroy": all.IDs[:1]}, {"update": in{all.IDs[0]: in{"keywords/$seen": true}}}} {
+			var done struct{ Destroyed, Updated any }
+			if err := c.Do(t.Context(), jmap.Call{Method: "Email/set", Args: change, Out: &done}); err == nil {
+				t.Error("the record could be changed:", done)
+			}
+		}
+	})
+
+	t.Run("doctor passes, including the forged sender check", func(t *testing.T) {
+		want(t, a.baton("doctor"), "forged senders are caught", "the same for everyone")
+	})
+
+	t.Run("deploying again keeps people, mail and passwords", func(t *testing.T) {
+		want(t, deploy(), "were kept")
+		want(t, a.baton("update"), "already have the version")
+		want(t, a.baton("inbox"), "Finish JSON today")
+		want(t, renyi.ok(t, "team", nil), "Rocket\n")
+		want(t, dana.ok(t, "project", in{"name": "checkout-v2"}), "version 2, final")
+	})
+
+	t.Run("leaving puts this computer back as it was", func(t *testing.T) {
+		d.baton("leave", "--yes")
+		if there(d.home, ".baton") || there(d.home, ".cursor", "skills", "baton") {
+			t.Error("something is left")
+		}
+		if s := read(d.home, ".codex", "config.toml"); s != "model = \"keep-me\"\n" {
+			t.Error(s)
+		}
+		for _, f := range []string{".cursor/mcp.json", ".claude.json", ".claude/settings.json", ".codex/hooks.json", ".gemini/settings.json"} {
+			wantNot(t, read(d.home, f), "baton")
+		}
+		want(t, read(d.home, ".claude", "settings.json"), "keep-me")
+	})
+}

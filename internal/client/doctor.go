@@ -1,0 +1,119 @@
+package client
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/reny1cao/baton/internal/jmap"
+)
+
+// Doctor checks everything a person depends on, and returns how much is wrong.
+func Doctor(ctx context.Context, say Printer) (bad int, err error) {
+	b, err := Load()
+	if err != nil {
+		return 1, err
+	}
+	check := func(what string, fn func() (string, error)) {
+		if s, err := fn(); err != nil {
+			bad++
+			say("✗ %s: %v", what, err)
+		} else {
+			say("✓ %s: %s", what, s)
+		}
+	}
+	check("Team server", func() (string, error) {
+		t, err := b.Team(ctx)
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("%d people on %s", len(t.Members), b.Config.Team), nil
+	})
+	check("Mailbox", func() (string, error) {
+		m, err := b.mailbox.Sync(ctx)
+		return fmt.Sprintf("%d messages for %s", len(m), b.Config.Address), err
+	})
+	check("Shared record", func() (string, error) {
+		r, err := b.shared(ctx)
+		if err != nil {
+			return "", err
+		}
+		if r == nil {
+			return "none on this server yet. Deploying it again adds one", nil
+		}
+		m, err := r.Sync(ctx)
+		return fmt.Sprintf("%d project messages, the same for everyone", len(m)), err
+	})
+	check("Sender check", func() (string, error) { return b.forge(ctx) })
+	check("Program", func() (string, error) {
+		if !exists(program()) {
+			return "", errors.New("missing. Run the line from a new invite again")
+		}
+		return program(), nil
+	})
+	check("AI tools", func() (string, error) {
+		var on []string
+		for _, t := range Tools {
+			if t.found() {
+				on = append(on, t.Name)
+			}
+		}
+		if len(on) == 0 {
+			return "", errors.New("none found on this computer")
+		}
+		return strings.Join(on, ", "), nil
+	})
+	if b.quiet() {
+		say("  Notifications are off. Turn them on with: %s notify on", CommandName())
+	} else {
+		TestPopup(say)
+	}
+	return bad, nil
+}
+
+// forge sends this person a message that claims to be from someone else, and sees that it is caught.
+func (b *Baton) forge(ctx context.Context) (string, error) {
+	box := b.mailbox
+	if _, err := box.Sync(ctx); err != nil {
+		return "", err
+	}
+	_, domain, _ := strings.Cut(b.Config.Address, "@")
+	subject, forged := fmt.Sprintf("Baton check %d", time.Now().UnixNano()), "someone-else@"+domain
+	me := []any{map[string]any{"email": b.Config.Address}}
+	var made struct{ NotCreated map[string]any }
+	err := box.Do(ctx,
+		jmap.Call{Method: "Email/set", Args: map[string]any{"create": map[string]any{"m": map[string]any{
+			"mailboxIds": map[string]bool{box.folders.drafts: true}, "from": []any{map[string]any{"email": forged}}, "to": me, "subject": subject,
+			"header:Return-Path:asRaw": " <" + forged + ">", "bodyStructure": map[string]any{"type": "text/plain", "partId": "t"},
+			"bodyValues": map[string]any{"t": map[string]any{"value": "Baton checks that forged senders are caught."}},
+		}}}, Out: &made},
+		jmap.Call{Method: "EmailSubmission/set", Args: map[string]any{
+			"create":                map[string]any{"s": map[string]any{"identityId": box.identity, "emailId": "#m", "envelope": map[string]any{"mailFrom": me[0], "rcptTo": me}}},
+			"onSuccessDestroyEmail": []string{"#s"},
+		}})
+	if err != nil {
+		return "", err
+	}
+	if made.NotCreated["m"] != nil {
+		return "the server refuses forged senders", nil
+	}
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(200 * time.Millisecond) {
+		msgs, err := box.Sync(ctx)
+		if err != nil {
+			return "", err
+		}
+		for _, m := range msgs {
+			if m.Env.Packet == nil || m.Env.Packet.Title != subject {
+				continue
+			}
+			_ = box.Do(ctx, jmap.Call{Method: "Email/set", Args: map[string]any{"destroy": []string{m.EID}}})
+			if m.From == "someone-else" {
+				return "", errors.New("a forged sender was believed. Run baton deploy again on the server")
+			}
+			return "forged senders are caught", nil
+		}
+	}
+	return "", errors.New("the test message did not arrive")
+}

@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Join @TEAM@</title>
+<style nonce="@NONCE@">
+  :root { color-scheme: light dark; --ink: #1c1b1a; --paper: #faf9f7; --soft: #6b6864; --box: #1c1b1a }
+  @media (prefers-color-scheme: dark) { :root { --ink: #faf9f7; --paper: #1c1b1a; --soft: #a8a49e; --box: #000 } }
+  body { font: 16px/1.6 system-ui, sans-serif; max-width: 42rem; margin: 12vh auto; padding: 0 1.25rem; color: var(--ink); background: var(--paper) }
+  h1 { font-size: 1.6rem; line-height: 1.25 }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--box); color: #faf9f7; padding: 1rem; border-radius: 8px; font-size: 14px }
+  button { font: inherit; padding: .5rem 1rem; border-radius: 8px; border: 1px solid var(--ink); background: none; color: inherit; cursor: pointer }
+  button[aria-pressed=true] { background: var(--ink); color: var(--paper) }
+  .soft { color: var(--soft) }
+</style>
+<h1>Join @TEAM@</h1>
+<p id="none">Ask a team admin for an invite link.</p>
+<div id="some" hidden>
+  <p><button id="unix">Mac or Linux</button> <button id="windows">Windows</button></p>
+  <p id="where"></p>
+  <pre id="line"></pre>
+  <button id="copy">Copy</button>
+  <p class="soft">It sets up the AI tools already on this computer, and needs no admin rights. The invite works once.</p>
+</div>
+<script nonce="@NONCE@">
+  const $ = (id) => document.getElementById(id)
+  const token = location.hash.slice(1)
+  if (/^[\w-]{20,}$/.test(token)) {
+    const lines = {
+      unix: ['Paste this in a terminal:', `curl -fsSL ${location.origin}/install.sh | BATON_INVITE=${token} sh`],
+      windows: ['Paste this in PowerShell:', `$env:BATON_INVITE='${token}'; irm ${location.origin}/install.ps1 | iex`],
+    }
+    const show = (os) => {
+      for (const o in lines) $(o).setAttribute('aria-pressed', o === os)
+      ;[$('where').textContent, $('line').textContent] = lines[os]
+      $('copy').textContent = 'Copy'
+    }
+    $('unix').onclick = () => show('unix')
+    $('windows').onclick = () => show('windows')
+    $('copy').onclick = () => navigator.clipboard.writeText($('line').textContent).then(() => { $('copy').textContent = 'Copied' })
+    $('none').hidden = true
+    $('some').hidden = false
+    show(/Windows/.test(navigator.userAgent) ? 'windows' : 'unix')
+  }
+</script>
+</html>
