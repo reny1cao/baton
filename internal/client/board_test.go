@@ -26,7 +26,7 @@ func msg(from string, kind Kind, e Envelope) *Msg {
 	if e.Thread == "" {
 		e.Thread = e.ID
 	}
-	return &Msg{EID: e.ID, Env: e, From: from, ReceivedAt: at}
+	return &Msg{EID: e.ID, Env: e, From: from, ReceivedAt: at, SentAt: at}
 }
 
 // as is the same mail, seen by one person.
@@ -259,6 +259,12 @@ func TestOnlyOneReturnPathWrittenByTheServerProvesTheSender(t *testing.T) {
 	e.BodyValues = map[string]struct{ Value string }{"2": {`{"v":1,"id":"h-aaaaaaaa","kind":"handoff","at":"2026-01-01T00:00:00Z","from":"dana","to":["me"],"thread":"h-aaaaaaaa"}`}}
 	m := toMsg(e, "S", "me@t.i")
 	same(t, []string{m.From, m.Env.From, string(m.Env.Kind)}, []string{"alex", "alex", "note"})
+
+	// The time it was written counts only when it arrived later than that, whatever zone it is given in.
+	for sent, want := range map[string]string{"2025-12-31T18:30:00-05:00": "2025-12-31T23:30:00Z", "2026-01-01T00:00:00Z": "", "2026-01-01T03:00:00Z": "", "": "", "yesterday": ""} {
+		e.SentAt = sent
+		same(t, toMsg(e, "S", "me@t.i").SentAt, want, sent)
+	}
 }
 
 func again(m *Msg, after time.Duration) *Msg {
@@ -280,6 +286,9 @@ func TestWhatIsSentAgainLaterDoesNotUndoWhatHappenedSince(t *testing.T) {
 	a.Env.Origin, b.Env.Origin = &Origin{Device: "laptop"}, &Origin{Device: "desktop"}
 	a.Env.At = again(a, time.Hour).ReceivedAt
 	same(t, newBoard([]*Msg{plan, a, b}).Tasks[api].State, InReview, "two computers")
+	// Nor is one that was wrong and has been set right.
+	b.Env.Origin = a.Env.Origin
+	same(t, newBoard([]*Msg{plan, a, b}).Tasks[api].State, InReview, "a clock set right")
 	// Nor can an old time in a message take an id from the person who used it first.
 	mine, theirs := msg("renyi", Note, Envelope{Body: "mine"}), msg("alex", Note, Envelope{})
 	theirs.Env.ID, theirs.Env.At = mine.Env.ID, "2020-01-01T00:00:00Z"
@@ -304,6 +313,9 @@ func TestQuestionsCloseWhenTheyShould(t *testing.T) {
 	same(t, len(as("alex", wish).waiting("alex").Questions), 1)
 	same(t, len(as("alex", wish, h).waiting("alex").Questions), 0, "handed over")
 	same(t, len(as("alex", h, msg("renyi", Question, wish.Env)).waiting("alex").Questions), 1, "asked again after that")
+	billing, search := msg("renyi", Question, Envelope{To: []string{"alex"}, Body: "Billing please", Wants: "handoff", Project: "billing"}), msg("renyi", Question, Envelope{To: []string{"alex"}, Body: "Search please", Wants: "handoff", Project: "search"})
+	same(t, len(as("alex", billing, search, msg("alex", Handoff, Envelope{To: []string{"renyi"}, Packet: packet("Search"), Project: "search"})).waiting("alex").Questions), 1, "one of two")
+	same(t, len(as("alex", billing, search, msg("alex", Handoff, Envelope{To: []string{"renyi"}, Packet: packet("Search")})).waiting("alex").Questions), 2, "not clear which")
 }
 
 func TestManyTasksThatWaitForEachOther(t *testing.T) {

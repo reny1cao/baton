@@ -32,7 +32,7 @@ func stored(e *Envelope, box string, files ...File) map[string]any {
 	for i, f := range files {
 		parts = append(parts, map[string]any{"partId": fmt.Sprint(i), "blobId": f.BlobID, "name": f.Name, "type": f.Type, "size": f.Size})
 	}
-	return map[string]any{"id": "e" + strings.ReplaceAll(e.ID, "-", "") + box, "receivedAt": e.At, "keywords": map[string]bool{}, "mailboxIds": map[string]bool{box: true},
+	return map[string]any{"id": "e" + strings.ReplaceAll(e.ID, "-", "") + box, "receivedAt": e.At, "sentAt": e.At, "keywords": map[string]bool{}, "mailboxIds": map[string]bool{box: true},
 		"headers": []any{map[string]any{"name": "Return-Path", "value": " <" + e.From + "@t.i>"}}, "attachments": parts, "textBody": []any{}, "bodyValues": map[string]any{"data": map[string]any{"value": string(data)}}}
 }
 
@@ -277,5 +277,21 @@ func TestAServerThatNeverAnswersIsNotWaitedForTwice(t *testing.T) {
 	must[*Team](t)(b.Hub.NewTeam(t.Context()))
 	if time.Since(teamDown) > time.Minute {
 		t.Error("it does not remember that the server is away")
+	}
+}
+
+func TestTheSameUpdateLaterIsNews(t *testing.T) {
+	for _, what := range []string{"", "lost answer", "down"} {
+		task := assigned(Task{ID: api, Title: "API", Owner: "renyi", Reviewer: "dana"})
+		f := &fakeServer{record: []map[string]any{stored(&task.Env, "i")}}
+		b := renyi(t, f)
+		must[*Board](t)(b.Board(t.Context()))
+		f.next = what
+		if _, err := b.updateTask(t.Context(), api, "in_progress", "", From{}); (err != nil) != (what != "") {
+			t.Error(what, err)
+		}
+		must[*Board](t)(b.updateTask(t.Context(), api, "blocked", "waiting for the key", From{}))
+		must[*Board](t)(b.updateTask(t.Context(), api, "in_progress", "", From{}))
+		same(t, f.sent[len(f.sent)-1].Status, "in_progress", what)
 	}
 }

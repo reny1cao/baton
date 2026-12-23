@@ -95,22 +95,16 @@ func pickReviewer(owner string, people []string, load map[string]int) string {
 
 func newBoard(input []*Msg) *Board {
 	b := &Board{ByID: map[string]*Msg{}, Tasks: map[string]*TaskNow{}, Projects: map[string]*Project{}, answered: map[string]bool{}, taken: map[string]*Msg{}, replied: map[string][]string{}, unblocked: map[string][]*TaskNow{}, early: map[string][]*Msg{}}
-	// The mail server's clock orders messages, because senders' clocks differ and
-	// can be set. The sender's time only settles messages from the same second.
-	byTime := func(at func(*Msg) string) func(a, b *Msg) int {
-		return func(a, b *Msg) int {
-			return cmp.Or(cmp.Compare(at(a), at(b)), cmp.Compare(a.Env.At, b.Env.At), cmp.Compare(a.Env.ID, b.Env.ID))
-		}
-	}
+	// The first message to use an id keeps it, so nobody can replace or replay another's.
 	for _, m := range slices.SortedFunc(slices.Values(input), byTime(func(m *Msg) string { return m.ReceivedAt })) {
-		// The first message to use an id keeps it, so nobody can replace or replay another's.
 		if b.ByID[m.Env.ID] == nil {
 			b.ByID[m.Env.ID] = m
 			b.Msgs = append(b.Msgs, m)
 		}
 	}
-	late := lateOnes(b.Msgs)
-	slices.SortFunc(b.Msgs, byTime(func(m *Msg) string { return first(late[m], m.ReceivedAt) }))
+	// What was refused at first and sent again belongs where it was written, or
+	// old news would undo what happened since.
+	slices.SortFunc(b.Msgs, byTime(func(m *Msg) string { return first(m.SentAt, m.ReceivedAt) }))
 	for _, m := range b.Msgs {
 		// Only verified teammates change shared state.
 		if m.From != "" {
@@ -120,34 +114,12 @@ func newBoard(input []*Msg) *Board {
 	return b
 }
 
-// lateOnes finds messages that the server refused at first and that were sent
-// again later. Each belongs right before the next one from the same computer,
-// or old news would undo what happened since. Only messages that everyone has
-// count, so that everyone gets the same order.
-func lateOnes(msgs []*Msg) map[*Msg]string {
-	from := map[[2]string][]*Msg{}
-	for _, m := range msgs {
-		if m.From != "" && public(&m.Env) {
-			k := [2]string{m.From}
-			if m.Env.Origin != nil {
-				k[1] = m.Env.Origin.Device
-			}
-			from[k] = append(from[k], m)
-		}
+// byTime orders messages by the mail server's clock, because senders' clocks
+// differ. The sender's time only settles messages from the same second.
+func byTime(at func(*Msg) string) func(a, b *Msg) int {
+	return func(a, b *Msg) int {
+		return cmp.Or(cmp.Compare(at(a), at(b)), cmp.Compare(a.Env.At, b.Env.At), cmp.Compare(a.Env.ID, b.Env.ID))
 	}
-	late := map[*Msg]string{}
-	for _, all := range from {
-		slices.SortStableFunc(all, func(a, b *Msg) int { return cmp.Compare(a.Env.At, b.Env.At) })
-		next := ""
-		for _, m := range slices.Backward(all) {
-			if next != "" && next < m.ReceivedAt {
-				late[m] = next
-			} else {
-				next = m.ReceivedAt
-			}
-		}
-	}
-	return late
 }
 
 func (b *Board) project(name string) *Project {
@@ -182,11 +154,15 @@ func (b *Board) apply(m *Msg) {
 			b.answered[env.Re] = true
 		}
 	case Handoff:
-		// This is what somebody asked for.
+		// Somebody may have asked for this. While it is not clear which request it answers, all of them stay.
+		var asked []string
 		for _, q := range b.Msgs[:slices.Index(b.Msgs, m)] {
-			if q.Env.Wants == "handoff" && slices.Contains(q.Env.To, from) && slices.Contains(env.To, q.From) {
-				b.answered[q.Env.ID] = true
+			if e := &q.Env; e.Wants == "handoff" && !b.answered[e.ID] && slices.Contains(e.To, from) && slices.Contains(env.To, q.From) && (e.Project == env.Project || e.Project == "" || env.Project == "") {
+				asked = append(asked, e.ID)
 			}
+		}
+		if len(asked) == 1 {
+			b.answered[asked[0]] = true
 		}
 	case Share:
 		if p == nil || env.Share == nil {

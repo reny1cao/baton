@@ -92,17 +92,26 @@ func TestSettingsKeepEverythingThatWasThere(t *testing.T) {
 `)
 }
 
+func codex(t *testing.T, text string, l *Launch) string {
+	t.Helper()
+	out, err := editCodex(text, l)
+	if err != nil {
+		t.Fatalf("%v in:\n%s", err, text)
+	}
+	return out
+}
+
 func TestCodexSettings(t *testing.T) {
 	const toml = "model = \"x\"\n\n[mcp_servers.other]\ncommand = \"y\"\n\n[profiles.a]\nmodel = \"z\"\n"
 	l := &Launch{Command: `C:\Users\Li Lei\baton.exe`, Env: map[string]string{"A": "b"}}
-	added := editCodex(toml, l)
+	added := codex(t, toml, l)
 	has(t, added, "[mcp_servers.other]", "[profiles.a]", "[mcp_servers.baton.env]", `"C:\\Users\\Li Lei\\baton.exe"`)
-	same(t, editCodex(added, l), added, "the same twice")
-	same(t, editCodex(added, nil), toml)
+	same(t, codex(t, added, l), added, "the same twice")
+	same(t, codex(t, added, nil), toml)
 	// The entry the first version made, in the middle of the file.
 	old := "[mcp_servers.baton]\ncommand = \"/usr/bin/node\"\nargs = [\"/x/baton.mjs\", \"mcp\"]\n\n[profiles.a]\nmodel = \"z\"\n"
-	same(t, strings.TrimSpace(editCodex(old, nil)), "[profiles.a]\nmodel = \"z\"")
-	has(t, editCodex(old, launch), "command = \"/home/lei/.baton/bin/baton\"\nargs = [\"mcp\"]")
+	same(t, strings.TrimSpace(codex(t, old, nil)), "[profiles.a]\nmodel = \"z\"")
+	has(t, codex(t, old, launch), "command = \"/home/lei/.baton/bin/baton\"\nargs = [\"mcp\"]")
 }
 
 func hooksOf(t *testing.T, text, event string) (out []string) {
@@ -229,11 +238,11 @@ func TestAFileThatCannotBeReadIsLeftAlone(t *testing.T) {
 
 func TestWhatPeopleAddedToBatonsEntryStays(t *testing.T) {
 	const toml = "developer_instructions = \"\"\"\nRule one.\n\n\n\n[mcp_servers.baton]\nis only text here\n\"\"\"\n\n# Work\n[mcp_servers.baton] # mine\ncommand = \"/old\"\nargs = [\n  # only this\n  \"mcp\",\n]\n# slow machine\nstartup_timeout_sec = 20\n\n[mcp_servers.baton.tools.inbox]\napproval_mode = \"approve\"\n\n# KEEP: the work profile\n# model = \"o3\"\n[profiles.work]\nmodel = \"z\"\n\n# the end\n"
-	next := editCodex(toml, launch)
+	next := codex(t, toml, launch)
 	same(t, next, strings.Replace(toml, "command = \"/old\"\nargs = [\n  # only this\n  \"mcp\",\n]", "command = \"/home/lei/.baton/bin/baton\"\nargs = [\"mcp\"]", 1))
-	same(t, editCodex(next, nil), "developer_instructions = \"\"\"\nRule one.\n\n\n\n[mcp_servers.baton]\nis only text here\n\"\"\"\n\n# Work\n\n# KEEP: the work profile\n# model = \"o3\"\n[profiles.work]\nmodel = \"z\"\n\n# the end\n")
-	same(t, editCodex("a = 1", nil), "a = 1")
-	same(t, editCodex(editCodex("a = 1\r\n", launch), nil), "a = 1\r\n")
+	same(t, codex(t, next, nil), "developer_instructions = \"\"\"\nRule one.\n\n\n\n[mcp_servers.baton]\nis only text here\n\"\"\"\n\n# Work\n# slow machine\n\n# KEEP: the work profile\n# model = \"o3\"\n[profiles.work]\nmodel = \"z\"\n\n# the end\n")
+	same(t, codex(t, "a = 1", nil), "a = 1")
+	same(t, codex(t, codex(t, "a = 1\r\n", launch), nil), "a = 1\r\n")
 
 	out, err := editEntry(`{ "mcpServers": { "baton": { "command": "/old", "args": ["mcp"], "autoApprove": ["inbox"], "env": { "BATON_HOME": "/gone", "X": "1" } } } }`, launch, tool("cursor"))
 	if err != nil {
@@ -262,4 +271,100 @@ func TestAHookBesideOursStays(t *testing.T) {
 	same(t, again, next)
 	gone, _ := editHook(next, nil, cc, "linux")
 	same(t, hooksOf(t, gone, "UserPromptSubmit"), []string{"/me/mine.sh"})
+}
+
+// Files that people really could have. Baton has to come and go without
+// touching anything else, and what they added to its entry has to stay.
+func TestCodexSettingsOfEveryKind(t *testing.T) {
+	const entry = "[mcp_servers.baton]\ncommand = \"/old\"\nargs = [\"mcp\"]\n"
+	for name, c := range map[string]struct {
+		text  string
+		added map[string]any // by the person, to Baton's entry
+	}{
+		"brackets in a project":   {entry + "\n[projects.\"/home/u/[client] app\"]\ntrust_level = \"trusted\"\n", nil},
+		"a server named alike":    {"[mcp_servers.\"baton.dev\"]\ncommand = \"x\"\n\n" + entry + "\n[mcp_servers.baton2]\ncommand = \"y\"\n", nil},
+		"dotted keys":             {entry + "env.HTTPS_PROXY = \"http://p\"\ntools.inbox.approval_mode = \"approve\"\n", map[string]any{"env": map[string]any{"HTTPS_PROXY": "http://p"}, "tools": map[string]any{"inbox": map[string]any{"approval_mode": "approve"}}}},
+		"inline":                  {"[mcp_servers]\nother = { command = \"x\" }\nbaton = { command = \"/old\", args = [\"mcp\"], startup_timeout_sec = 20 }\n\n[profiles.a]\nmodel = \"z\"\n", map[string]any{"startup_timeout_sec": int64(20)}},
+		"dotted in the servers":   {"[mcp_servers]\nbaton.command = \"/old\"\nbaton.args = [\"mcp\"]\n\n[mcp_servers.x]\ncommand = \"x\"\n", nil},
+		"dotted at the top":       {"mcp_servers.baton.command = \"/old\"\nmcp_servers.x.command = \"x\"\nmodel = \"m\"\n", nil},
+		"env in one line":         {entry + "env = { HTTPS_PROXY = \"http://p\" }\n\n[a]\nb = 1\n", map[string]any{"env": map[string]any{"HTTPS_PROXY": "http://p"}}},
+		"quotes in odd places":    {"a = 1 # \"\"\" \nb = 'x \"\"\" y'\nc = \"\"\"\nz \\\"\"\" [mcp_servers.baton]\n\"\"\"\n\n" + entry, nil},
+		"no end to the last line": {"a = 1\n[mcp_servers.baton]", nil},
+		"a list over many lines":  {"[mcp_servers.baton]\ncommand = '/old'\nargs = [\n  \"x=1\", # why\n  \"]\",\n]\n# mine\nnote = '''\ncommand = 1\n'''\n", map[string]any{"note": "command = 1\n"}},
+		"Windows line ends":       {"a = 1\r\n\r\n[mcp_servers.baton]\r\ncommand = 'C:\\old'\r\nargs = ['mcp']\r\n\r\n[b]\r\nc = 2\r\n", nil},
+		"a mark at the start":     {"\ufeffa = 1\n", nil},
+		"parts far apart":         {"[mcp_servers.baton.env]\nX = \"1\"\n\n[b]\nc = 2\n\n" + entry, map[string]any{"env": map[string]any{"X": "1"}}},
+		"lists of tables":         {"[[hooks.x]]\ncommand = \"mine\"\n\n" + entry + "\n[[hooks.x]]\ncommand = \"mine too\"\n", nil},
+	} {
+		rest, _, err := codexParts(strings.TrimPrefix(c.text, "\ufeff"))
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		for _, l := range []*Launch{launch, {Command: launch.Command, Env: map[string]string{"BATON_HOME": "/h"}}} {
+			next := codex(t, c.text, l)
+			r, have, err := codexParts(strings.TrimPrefix(next, "\ufeff"))
+			if err != nil {
+				t.Fatalf("%s: %v in:\n%s", name, err, next)
+			}
+			same(t, r, rest, name, "the rest")
+			same(t, codex(t, next, l), next, name, "the same twice")
+			same(t, have["command"], any(launch.Command), name)
+			same(t, have["args"], any([]any{"mcp"}), name)
+			env, _ := have["env"].(map[string]any)
+			if l.Env != nil {
+				same(t, env["BATON_HOME"], any("/h"), name)
+				// And with the usual folder again, that goes, and only that.
+				_, again, _ := codexParts(strings.TrimPrefix(codex(t, next, launch), "\ufeff"))
+				env, _ = again["env"].(map[string]any)
+				same(t, env["BATON_HOME"], nil, name)
+			}
+			for k, v := range c.added {
+				if k == "env" {
+					same(t, env, v.(map[string]any), name, k)
+				} else {
+					same(t, have[k], v, name, k)
+				}
+			}
+			for _, note := range []string{"# why", "# mine", "[client]"} {
+				if strings.Contains(c.text, note) && note != "# why" && !strings.Contains(next, note) {
+					t.Errorf("%s: %s is gone", name, note)
+				}
+			}
+			gone := codex(t, next, nil)
+			r, have, _ = codexParts(strings.TrimPrefix(gone, "\ufeff"))
+			same(t, r, rest, name, "the rest, after leaving")
+			same(t, have, nil, name)
+		}
+	}
+	for _, bad := range []string{"a = = 1\n", "mcp_servers = { baton = { command = \"x\" }, y = { command = \"y\" } }\n"} {
+		if out, err := editCodex(bad, launch); err == nil || !strings.Contains(err.Error(), "left alone") {
+			t.Errorf("%q became %q, %v", bad, out, err)
+		}
+	}
+}
+
+func TestCommentsBesideHooksStay(t *testing.T) {
+	cc := tool("claude-code")
+	for _, text := range []string{
+		"{ \"hooks\": { \"UserPromptSubmit\": [\n    // NOTE\n    { \"hooks\": [{ \"command\": \"mine\" }] }\n] } }\n",
+		"{ \"hooks\": { \"UserPromptSubmit\": [\n    { \"hooks\": [{ \"command\": \"mine\" }] } // NOTE\n] } }\n",
+		"{ \"hooks\": { \"UserPromptSubmit\": [\n    { \"hooks\": [{ \"command\": \"mine\" }] }, // NOTE\n] } }\n",
+		"{ \"hooks\": { \"UserPromptSubmit\": [\n    // NOTE { \"hooks\": [] }\n] } }\n",
+		"{ \"hooks\": { \"UserPromptSubmit\": [\n    /* NOTE */ { \"hooks\": [{ \"command\": \"mine\" }] }\n] } }\n",
+		"{ \"hooks\": { /* NOTE */ } }\n", "{ // NOTE\n}\n", "{ \"a\": 1 // NOTE\n}\n", "{ \"a\": 1, // NOTE\n \"b\": 2 /* NOTE2 */ }\n",
+	} {
+		next, err := editHook(text, launch, cc, "linux")
+		if err != nil {
+			t.Fatal(err)
+		}
+		gone, err := editHook(next, nil, cc, "linux")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, x := range []string{next, gone} {
+			same(t, strings.Count(x, "NOTE"), strings.Count(text, "NOTE"), text, "became", x)
+		}
+		hasNot(t, gone, "notice")
+		same(t, len(hooksOf(t, next, "UserPromptSubmit")), 1+strings.Count(text, "mine"), next)
+	}
 }

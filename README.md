@@ -141,7 +141,7 @@ What it does **not** protect against:
 | Deploying on Linux, on your own domain with a certificate from a test authority, and moving over from the first version | A certificate from Let's Encrypt itself, sslip.io, Tailscale and other tunnels |
 | Joining with the pasted line on Linux, macOS, Windows Server and Windows 11, with nothing installed first. On macOS and Windows the mail server behind it was a stand-in | Joining from macOS or Windows to a team server that others use, and Windows 11 with Smart App Control turned on |
 | Settings accepted by the Claude Code, Codex, Gemini and OpenCode command-line tools | Cursor, Antigravity, VS Code, Windsurf and Claude Desktop: settings are written, but the apps were not opened |
-| Desktop notifications on Linux, and on Windows in its notification center | The banner on Windows. On macOS the notification was seen with the first version, not yet with this one |
+| Desktop notifications on Linux, and on Windows in its notification center | The banner on Windows. On macOS this version’s notification reaches the system under Baton’s name, but only the first version’s has been seen on a screen |
 
 ## Change it
 

@@ -116,8 +116,9 @@ func (s *stalwart) configure(ctx context.Context) error {
 		{"x:Security", object{"authBanRate": nil, "scanBanRate": nil, "abuseBanRate": nil, "loiterBanRate": nil, "scanBanPaths": object{}}},
 		// Every computer a person joins with has a password of its own. The default is 5.
 		{"x:Authentication", object{"maxAppPasswords": 100}},
-		// Refuse addresses outside the team, when a message is submitted.
-		{"x:MtaStageRcpt", object{"allowRelaying": object{"else": "false"}}},
+		// Refuse addresses outside the team, when a message is submitted. By default
+		// everyone after the 100th, or after five who cannot get it, is refused as well.
+		{"x:MtaStageRcpt", object{"allowRelaying": object{"else": "false"}, "maxRecipients": object{"else": "10000"}, "maxFailures": object{"else": "10000"}, "waitOnFail": object{"else": "0s"}}},
 	} {
 		if _, err := s.set(ctx, x.kind, object{"update": object{"singleton": x.change}}); err != nil {
 			return err

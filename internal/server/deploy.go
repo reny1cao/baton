@@ -333,6 +333,12 @@ func Deploy(ctx context.Context, o DeployOptions, say client.Printer) (*Invitati
 	if err := put(envPath, []byte(text), 0o600); err != nil {
 		return nil, err
 	}
+	// After a deploy with sudo, whoever set this up must still be able to read it.
+	if user, group := 0, 0; os.Getuid() == 0 {
+		if _, err := fmt.Sscanf(env["RUN_AS"], "%d:%d", &user, &group); err == nil {
+			_ = os.Chown(envPath, user, group)
+		}
+	}
 	if err := put(filepath.Join(dir, "compose.yaml"), []byte(composeFile(o.Domain)), 0o644); err != nil {
 		return nil, err
 	}

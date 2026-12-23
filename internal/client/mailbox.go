@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/reny1cao/baton/internal/jmap"
 	. "github.com/reny1cao/baton/internal/wire"
@@ -16,12 +17,12 @@ import (
 // A Mailbox reads mail into messages and sends new ones. There are two: this
 // person's own, and the team's shared record, which can only be read.
 
-const cacheVersion = 2
+const cacheVersion = 3
 
 // doneKeyword marks a handoff the person has dealt with, on all their computers.
 const doneKeyword = "baton-done"
 
-var emailProperties = []string{"id", "receivedAt", "keywords", "mailboxIds", "from", "subject", "messageId", "inReplyTo", "references", "headers", "textBody", "attachments", "bodyValues"}
+var emailProperties = []string{"id", "receivedAt", "sentAt", "keywords", "mailboxIds", "from", "subject", "messageId", "inReplyTo", "references", "headers", "textBody", "attachments", "bodyValues"}
 
 type part struct {
 	PartID string `json:"partId"`
@@ -34,6 +35,7 @@ type header struct{ Name, Value string }
 type email struct {
 	ID          string                            `json:"id"`
 	ReceivedAt  string                            `json:"receivedAt"`
+	SentAt      string                            `json:"sentAt"`
 	Keywords    map[string]bool                   `json:"keywords"`
 	MailboxIDs  map[string]bool                   `json:"mailboxIds"`
 	Subject     string                            `json:"subject"`
@@ -77,6 +79,12 @@ func toMsg(e *email, sent, me string) *Msg {
 	}
 	m := &Msg{EID: e.ID, From: from, Address: address, Mine: address == strings.ToLower(me), ReceivedAt: e.ReceivedAt, Done: e.Keywords[doneKeyword]}
 	m.Seen = m.Mine || e.Keywords["$seen"]
+	// The mail server puts its own time on a message when it is written, and that is the same on every copy.
+	if at, err := time.Parse(time.RFC3339, e.SentAt); err == nil {
+		if at := at.UTC().Format(time.RFC3339); at < m.ReceivedAt {
+			m.SentAt = at
+		}
+	}
 	var env *Envelope
 	for _, p := range e.Attachments {
 		if p.Type == DataType && env == nil && p.PartID != "" {

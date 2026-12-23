@@ -47,28 +47,19 @@ jobs:
           $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height
           [System.Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
           $i.Save("$pwd\notification.png")
-      - name: Picture of a macOS notification
+      # No banner ever shows on that machine, but macOS writes down what it did with it.
+      - name: macOS takes a notification from Baton
         if: matrix.os == 'macos-latest' && !cancelled()
-        continue-on-error: true
+        shell: bash # so that finding nothing counts as a failure
         run: |
-          go build -o baton .
-          # A banner stays for five seconds, and nobody knows when it comes, so take one picture a second.
-          (for i in 1 2 3 4 5 6 7 8; do screencapture -x "shot$i.png"; sleep 1; done) &
-          ./baton popup 'Alex Kim: Login page' 'It works. Only the phone layout is left.' && echo "sent after $SECONDS s"
-          wait
-          # Also in the log, for whoever cannot download files from here.
-          for i in 1 2 3 4 5 6 7 8; do
-            sips -Z 640 -s format jpeg -s formatOptions 60 "shot$i.png" --out small.jpg > /dev/null
-            echo "shot$i $(base64 -i small.jpg)"
-          done
-          log show --last 1m --style compact --predicate 'process == "usernoted" OR process == "NotificationCenter"' 2>/dev/null | grep -i "reny1cao\|baton" | cut -c1-240 | tail -20 || true
-      - if: (matrix.os == 'windows-latest' || matrix.os == 'macos-latest') && !cancelled()
+          go run . popup 'Alex Kim: Login page' 'It works. Only the phone layout is left.'
+          sleep 3
+          log show --last 1m --style compact --predicate 'process == "usernoted"' | grep 'Delivering.*app:"io.github.reny1cao.baton"' | cut -c1-200
+      - if: matrix.os == 'windows-latest' && !cancelled()
         uses: actions/upload-artifact@v7
         with:
-          name: notification-${{ matrix.os }}
-          path: |
-            notification.png
-            shot*.png
+          name: notification
+          path: notification.png
           if-no-files-found: ignore
 
   # A real team server, three people and their AI tools.

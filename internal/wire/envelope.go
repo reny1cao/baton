@@ -161,7 +161,9 @@ type Msg struct {
 	// Dealt with, without telling anyone.
 	Done       bool   `json:"done,omitempty"`
 	ReceivedAt string `json:"receivedAt"`
-	Files      []File `json:"files"`
+	// When it was written, if it arrived later than that.
+	SentAt string `json:"sentAt,omitempty"`
+	Files  []File `json:"files"`
 	// From the team's shared record, not from this person's own mailbox.
 	Shared bool `json:"shared,omitempty"`
 }
@@ -342,7 +344,7 @@ func (e *Envelope) renderPassed() (stops, before string) {
 		title := ""
 		if p.Packet != nil {
 			for _, s := range p.Packet.Stops {
-				lines = append(lines, with(s.Stop+" (said by "+p.From+")", "Until", s.Until))
+				lines = append(lines, with(strings.Join(strings.Fields(s.Stop), " ")+" (said by "+p.From+")", "Until", strings.Join(strings.Fields(s.Until), " ")))
 			}
 			rest := *p.Packet
 			rest.Stops = nil // they are at the top
@@ -351,8 +353,9 @@ func (e *Envelope) renderPassed() (stops, before string) {
 		if title != "" {
 			title = "**" + title + "**"
 		}
-		text := strings.TrimPrefix(strings.ReplaceAll("\n"+p.Render(), "\n## ", "\n#### "), "\n")
-		parts = append(parts, Join("\n", fmt.Sprintf("### %s from %s, %.10s (%s)", upperFirst(Words(string(p.Kind))), p.From, p.At, p.ID), Join("\n\n", title, text)))
+		// Quoted, so that nothing in it can pass for a message from someone else.
+		text := "> " + strings.ReplaceAll(Join("\n\n", title, p.Render()), "\n", "\n> ")
+		parts = append(parts, fmt.Sprintf("### %s from %s, %.10s (%s)\n%s", upperFirst(Words(string(p.Kind))), p.From, p.At, p.ID, text))
 	}
 	if lines != nil {
 		stops = "## Stop: these came with the work and still hold\nOnly who said it can lift one. If that happened, it says so below.\n" + strings.Join(lines, "\n")

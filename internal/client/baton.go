@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -297,7 +298,9 @@ func (b *Baton) send(ctx context.Context, env Envelope, f From) (*Envelope, erro
 			b.recent[string(data)] = sent{at: time.Now(), env: old.env}
 			return old.env, nil
 		}
+		at := env.At
 		env = *old.env // under the same id, so that nobody sees it twice
+		env.At = at
 	}
 	var also []string
 	if record != nil && public(&env) && env.Project+env.Re != "" {
@@ -311,6 +314,8 @@ func (b *Baton) send(ctx context.Context, env Envelope, f From) (*Envelope, erro
 	if err != nil && !jmap.Is(err, "partly") {
 		return nil, err
 	}
+	// What was said about the same thing before this is no longer the last word: saying it again is news.
+	maps.DeleteFunc(b.recent, func(_ string, s sent) bool { return env.Re != "" && s.env.Re == env.Re })
 	b.recent[string(data)] = sent{at: time.Now(), env: &env}
 	return &env, err
 }
@@ -395,13 +400,16 @@ func (b *Baton) passOn(ctx context.Context, id string, to *Member) ([]Envelope, 
 			// "none" counts only from someone who has seen which ones there are. Agents say it without looking.
 			if m.Env.Kind == Handoff && !m.Mine && !m.Done && m.From != "" && m.From != to.User && age(m) < recent && !(id == "none" && b.offered[m.Env.ID]) {
 				from = append(from, m)
-				b.offered[m.Env.ID] = true
 			}
+		}
+		from = from[max(0, len(from)-30):]
+		for _, m := range from {
+			b.offered[m.Env.ID] = true
 		}
 		if from == nil {
 			return nil, nil, nil
 		}
-		return nil, nil, fmt.Errorf("Nothing was sent yet. Did this work, or a part of it, reach the user in one of these?\n%s\nThen call this again with its id in continues: what it said, its limits and its files go along word for word. If it did not, use continues: \"none\".", strings.Join(each(from[max(0, len(from)-10):], t.line), "\n"))
+		return nil, nil, fmt.Errorf("Nothing was sent yet. Did this work, or a part of it, reach the user in one of these?\n%s\nThen call this again with its id in continues: what it said, its limits and its files go along word for word. If it did not, use continues: \"none\".", strings.Join(each(from, t.line), "\n"))
 	}
 	f, err := b.find(ctx, id)
 	if err != nil {

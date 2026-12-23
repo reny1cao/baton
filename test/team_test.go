@@ -3,6 +3,7 @@
 package test
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -375,9 +376,15 @@ func TestTeam(t *testing.T) {
 			t.Error("doctor does not say so:", out)
 		}
 		limit(300)
+		// What happened before it could be sent again still holds when it arrives.
+		dana.ok(t, "update_task", in{"id": id(t, dana.ok(t, "project", in{"name": "late"}), "t"), "status": "cancelled", "summary": "No longer needed"})
 		want(t, d.baton("resend"), "1 never reached busy", "All of it has arrived now")
 		want(t, d.baton("resend"), "Everything you sent arrived")
-		want(t, p.baton("inbox"), "Refused at first")
+		for name, who := range map[string]tools{"busy": p.cursor(), "dana": dana, "alex": alex} {
+			if s := who.ok(t, "project", in{"name": "late"}); !strings.Contains(s, "| cancelled |") {
+				t.Error(name, "sees", s)
+			}
+		}
 	})
 
 	t.Run("the program ends when its AI tool closes", func(t *testing.T) {
@@ -615,6 +622,44 @@ func TestTeam(t *testing.T) {
 		}
 		want(t, string(out), "already has a team server, set up in "+dir)
 		want(t, renyi.ok(t, "team", nil), "Rocket\n")
+	})
+
+	t.Run("news for a large team reaches everyone", func(t *testing.T) {
+		post := func(path string, body in, out any) {
+			data, _ := json.Marshal(body)
+			req, _ := http.NewRequest("POST", teamURL+path, bytes.NewReader(data))
+			req.Header.Set("Content-Type", "application/json")
+			if path == "/api/invites" {
+				req.SetBasicAuth("renyi@team.internal", read(r.home, ".baton", "password"))
+			}
+			res, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer res.Body.Close()
+			if err := json.NewDecoder(res.Body).Decode(out); err != nil || res.StatusCode != 200 {
+				t.Error(path, res.StatusCode, err)
+			}
+		}
+		// Mail servers take 100 addresses for one message, unless told otherwise.
+		var all sync.WaitGroup
+		busy := make(chan bool, 8)
+		for i := range 100 {
+			all.Go(func() {
+				busy <- true
+				defer func() { <-busy }()
+				var invite struct{ Link string }
+				post("/api/invites", in{"user": fmt.Sprint("crowd-", i)}, &invite)
+				_, token, _ := strings.Cut(invite.Link, "#")
+				post("/api/join", in{"token": token, "device": "x"}, &struct{}{})
+			})
+		}
+		all.Wait()
+		_ = os.Remove(filepath.Join(r.home, ".baton", "team.json"))
+		if s := r.cursor().ok(t, "assign", in{"project": "crowd", "tasks": []in{{"title": "Wave", "owner": "alex", "reviewer": "dana"}}}); strings.Contains(s, "did not get it") {
+			t.Error(s)
+		}
 	})
 
 	t.Run("doctor passes, including the forged sender check", func(t *testing.T) {

@@ -18,6 +18,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pelletier/go-toml/v2"
+	"github.com/pelletier/go-toml/v2/unstable"
 	"github.com/tailscale/hujson"
 
 	"github.com/reny1cao/baton/skill"
@@ -254,17 +256,21 @@ func editEntry(text string, l *Launch, t *Tool) (string, error) {
 	var keys, have map[string]any
 	data, _ := json.Marshal(t.entry(l))
 	_ = json.Unmarshal(data, &keys)
-	doc, err := hujson.Parse([]byte(strings.TrimPrefix(text, "\ufeff")))
-	if err != nil {
+	if have = jsonEntry(text, t); have == nil {
 		return editJSON(text, t.entry(l), t.at, entryName)
 	}
-	old := doc.Find(pointer(t.at, entryName))
-	if old == nil || readLoose(string(old.Clone().Pack()), &have) != nil || have == nil {
-		return editJSON(text, t.entry(l), t.at, entryName)
-	}
+	var err error
 	for _, k := range slices.Sorted(maps.Keys(keys)) {
 		if _, there := have[k]; there && k == "enabled" {
 			continue // the person may have turned it off
+		}
+		if env, isMap := keys[k].(map[string]any); isMap && have[k] != nil {
+			for _, name := range slices.Sorted(maps.Keys(env)) {
+				if err == nil {
+					text, err = editJSON(text, env[name], t.at, entryName, k, name)
+				}
+			}
+			continue
 		}
 		if err == nil {
 			text, err = editJSON(text, keys[k], t.at, entryName, k)
@@ -276,6 +282,15 @@ func editEntry(text string, l *Launch, t *Tool) (string, error) {
 		}
 	}
 	return text, err
+}
+
+// jsonEntry is what these settings say about Baton.
+func jsonEntry(text string, t *Tool) (entry map[string]any) {
+	var all map[string]any
+	_ = readLoose(text, &all)
+	servers, _ := all[t.at].(map[string]any)
+	entry, _ = servers[entryName].(map[string]any)
+	return
 }
 
 // equal compares what is in a file with what should be there.
@@ -319,26 +334,36 @@ func tidy(doc *hujson.Value, text string, at []any, added bool) {
 		return []byte("[" + strings.Join(strings.Fields(strings.Trim(string(b), "[]")), " ") + "]")
 	}))
 	v.Value = laid.Value
-	v.BeforeExtra = hujson.Extra(" ")
+	// below starts a new line, after any comments that are there.
+	below := func(have hujson.Extra, indent string) hujson.Extra {
+		return hujson.Extra(strings.TrimRight(string(have), " \t\r\n") + "\n" + indent)
+	}
 	parent := doc.Find(pointer(at[:depth-1]...))
 	switch p := parent.Value.(type) {
 	case *hujson.Object:
 		for i := range p.Members {
 			if name, ok := p.Members[i].Name.Value.(hujson.Literal); ok && name.String() == fmt.Sprint(at[depth-1]) {
-				if len(p.Members[i].Name.BeforeExtra) == 0 {
-					p.Members[i].Name.BeforeExtra = hujson.Extra("\n" + prefix)
+				v.BeforeExtra = hujson.Extra(" ")
+				if b := string(p.Members[i].Name.BeforeExtra); strings.TrimLeft(b, " \t\r\n") != "" || b == "" {
+					p.Members[i].Name.BeforeExtra = below(p.Members[i].Name.BeforeExtra, prefix)
 				}
 				if i == len(p.Members)-1 && !strings.Contains(string(p.AfterExtra), "\n") {
-					p.AfterExtra = hujson.Extra("\n" + strings.Repeat(unit, depth-1))
+					p.AfterExtra = below(p.AfterExtra, strings.Repeat(unit, depth-1))
 				}
 			}
 		}
 	case *hujson.Array:
 		if i := len(p.Elements) - 1; i > 0 {
-			v.BeforeExtra = p.Elements[i-1].BeforeExtra
+			like := string(p.Elements[i-1].BeforeExtra)
+			if at := strings.LastIndexByte(like, '\n'); at >= 0 {
+				like = like[at+1:]
+				v.BeforeExtra = below(v.BeforeExtra, like[:len(like)-len(strings.TrimLeft(like, " \t"))])
+			} else if strings.TrimSpace(string(v.BeforeExtra)) == "" {
+				v.BeforeExtra = hujson.Extra(" ")
+			}
 		} else {
-			v.BeforeExtra = hujson.Extra("\n" + prefix)
-			p.AfterExtra = hujson.Extra("\n" + strings.Repeat(unit, depth-1))
+			v.BeforeExtra = below(v.BeforeExtra, prefix)
+			p.AfterExtra = below(p.AfterExtra, strings.Repeat(unit, depth-1))
 		}
 	}
 }
@@ -354,147 +379,221 @@ func readLoose(text string, v any) error {
 
 // ---- Codex ------------------------------------------------------------------
 
-var (
-	codexHeader = regexp.MustCompile(`^\s*\[\[?([^\[\]]+)\]\]?\s*(?:#.*)?$`)
-	codexKey    = regexp.MustCompile(`^\s*["']?([A-Za-z0-9_-]+)["']?\s*=`)
-)
+// statement is one line of config.toml, or several when a value goes on.
+type statement struct {
+	path     []string // what it is about, from the top of the file
+	header   bool     // [a.b]
+	note     bool     // a comment on lines of its own
+	from, to int
+}
+
+func statements(text string) (out []statement, err error) {
+	p := unstable.Parser{KeepComments: true}
+	p.Reset([]byte(text))
+	var in []string
+	for p.NextExpression() {
+		e := p.Expression()
+		s := statement{note: e.Kind == unstable.Comment, header: e.Kind == unstable.Table || e.Kind == unstable.ArrayTable}
+		from, to := int(e.Raw.Offset), int(e.Raw.Offset+e.Raw.Length)
+		if !s.note {
+			for k := e.Key(); k.Next(); {
+				s.path = append(s.path, string(k.Node().Data))
+				if at := k.Node().Raw; s.header {
+					from, to = int(at.Offset), int(at.Offset+at.Length)
+				}
+			}
+			if s.header {
+				in = s.path
+			} else {
+				s.path = slices.Concat(in, s.path)
+			}
+		}
+		s.from, s.to = strings.LastIndexByte(text[:from], '\n')+1, len(text)
+		if end := strings.IndexByte(text[to:], '\n'); end >= 0 {
+			s.to = to + end + 1
+		}
+		out = append(out, s)
+	}
+	return out, p.Error()
+}
 
 func quote(s string) string { data, _ := json.Marshal(s); return string(data) }
 
-// table is one part of config.toml: its header, the comments right above that, and what follows.
-type table struct {
-	name               string
-	above, header, own []string
-}
+func belongs(path, in []string) bool { return len(path) >= len(in) && slices.Equal(path[:len(in)], in) }
 
-func (t *table) lines() []string { return slices.Concat(t.above, t.header, t.own) }
+var codexEntry = []string{"mcp_servers", entryName}
 
-func isNote(line string) bool {
-	line = strings.TrimSpace(line)
-	return line == "" || line[0] == '#'
-}
-
-// tables splits config.toml so that putting the parts together gives the same text again.
-func tables(text string) []*table {
-	out := []*table{{}}
-	start := func(t *table) {
-		last := out[len(out)-1]
-		at := len(last.own)
-		for at > 0 && isNote(last.own[at-1]) {
-			at--
-		}
-		t.above, last.own = slices.Clone(last.own[at:]), last.own[:at]
-		out = append(out, t)
+// codexParts reads config.toml: everything but Baton, and Baton.
+func codexParts(text string) (rest, ours map[string]any, err error) {
+	if err := toml.Unmarshal([]byte(text), &rest); err != nil {
+		return nil, nil, errors.New("it is not valid TOML, so it was left alone")
 	}
-	quotes := "" // what ends a text that goes on over several lines
-	for _, line := range strings.SplitAfter(text, "\n") {
-		if m := codexHeader.FindStringSubmatch(strings.TrimRight(line, "\r\n")); m != nil && quotes == "" {
-			start(&table{name: strings.NewReplacer(`"`, "", "'", "", " ", "", "\t", "").Replace(m[1]), header: []string{line}})
-			continue
+	if servers, _ := rest[codexEntry[0]].(map[string]any); servers != nil {
+		ours, _ = servers[entryName].(map[string]any)
+		delete(servers, entryName)
+		if len(servers) == 0 {
+			delete(rest, codexEntry[0])
 		}
-		out[len(out)-1].own = append(out[len(out)-1].own, line)
-		for rest := line; quotes != "" || !isNote(line); {
-			if quotes != "" {
-				_, after, ended := strings.Cut(rest, quotes)
-				if !ended {
-					break
-				}
-				quotes, rest = "", after
+	}
+	return
+}
+
+// editCodex adds, updates or removes Baton's entry. Everything else stays as
+// it is, letter by letter, and so does what the person added to the entry.
+func editCodex(text string, l *Launch) (string, error) {
+	mark := ""
+	if after, ok := strings.CutPrefix(text, "\ufeff"); ok {
+		mark, text = "\ufeff", after
+	}
+	rest, have, err := codexParts(text)
+	if err != nil {
+		return "", err
+	}
+	var want map[string]any
+	if l != nil {
+		if want = maps.Clone(have); want == nil {
+			want = map[string]any{}
+		}
+		want["command"], want["args"] = l.Command, []any{"mcp"}
+		env, _ := want["env"].(map[string]any)
+		env = maps.Clone(env)
+		delete(env, "BATON_HOME")
+		for k, v := range l.Env {
+			if env == nil {
+				env = map[string]any{}
 			}
-			a, b := strings.Index(rest, `"""`), strings.Index(rest, "'''")
-			if a < 0 && b < 0 {
+			env[k] = v
+		}
+		if want["env"] = env; env == nil {
+			delete(want, "env")
+		}
+	}
+	if reflect.DeepEqual(have, want) {
+		return mark + text, nil
+	}
+	ways := []func(string, *Launch, map[string]any) (string, error){changeCodex, rewriteCodex}
+	if l == nil {
+		ways = ways[1:]
+	}
+	for _, way := range ways {
+		// Whatever people wrote, this must come out: the entry as it should be, and nothing else changed.
+		if next, err := way(text, l, want); err == nil {
+			if r, o, err := codexParts(next); err == nil && reflect.DeepEqual(r, rest) && reflect.DeepEqual(o, want) {
+				return mark + next, nil
+			}
+		}
+	}
+	return "", fmt.Errorf("[%s] is written there in a way Baton cannot change safely, so it was left alone. Please change it by hand", strings.Join(codexEntry, "."))
+}
+
+// cutOut takes statements out, with the empty lines above them.
+func cutOut(text string, all []statement, gone func(statement) bool) string {
+	out, at := "", 0
+	for i, s := range all {
+		if gone(s) {
+			above := 0
+			if i > 0 {
+				above = all[i-1].to
+			}
+			out, at = out+text[at:max(at, above)], s.to
+		}
+	}
+	return out + text[at:]
+}
+
+// changeCodex changes only the lines that are Baton's own.
+func changeCodex(text string, l *Launch, _ map[string]any) (string, error) {
+	all, err := statements(text)
+	if err != nil {
+		return "", err
+	}
+	text = cutOut(text, all, func(s statement) bool {
+		if s.note || s.header || !belongs(s.path, codexEntry) {
+			return false
+		}
+		switch p := s.path[2:]; len(p) {
+		case 1:
+			return p[0] == "command" || p[0] == "args"
+		case 2:
+			_, ours := l.Env[p[1]]
+			return p[0] == "env" && (ours || p[1] == "BATON_HOME")
+		}
+		return false
+	})
+	if all, err = statements(text); err != nil {
+		return "", err
+	}
+	under := func(path []string) int { // the end of its header
+		if i := slices.IndexFunc(all, func(s statement) bool { return s.header && slices.Equal(s.path, path) }); i >= 0 {
+			return all[i].to
+		}
+		return -1
+	}
+	line := func(at int) string { // nothing, or what ends the line before
+		if strings.HasSuffix(text[:at], "\n") {
+			return ""
+		}
+		return "\n"
+	}
+	at := under(codexEntry)
+	if at < 0 {
+		return "", errors.New("it has no header")
+	}
+	env := ""
+	for _, k := range slices.Sorted(maps.Keys(l.Env)) {
+		env += k + " = " + quote(l.Env[k]) + "\n"
+	}
+	entry := "command = " + quote(l.Command) + "\nargs = [\"mcp\"]\n"
+	if env == "" {
+		return text[:at] + line(at) + entry + text[at:], nil
+	}
+	at2, title := under(append(slices.Clone(codexEntry), "env")), ""
+	if at2 < 0 {
+		title = "\n[" + strings.Join(codexEntry, ".") + ".env]\n"
+		for _, s := range all { // after the last line of the entry itself
+			if s.from >= at && s.header {
 				break
 			}
-			at := max(a, b)
-			if a >= 0 && b >= 0 {
-				at = min(a, b)
+			if s.to >= at && !s.note {
+				at2 = s.to
 			}
-			quotes, rest = rest[at:at+3], rest[at+3:]
 		}
 	}
-	start(&table{}) // so that notes at the very end belong to no table
-	return out
+	if at2 < at {
+		return "", errors.New("its parts are in an unusual order")
+	}
+	return text[:at] + line(at) + entry + text[at:at2] + line(at2) + title + env + text[at2:], nil
 }
 
-// without drops these keys and what belongs to them, which may be several lines.
-func (t *table) without(keys ...string) (out []string) {
-	drop := false
-	var notes []string // after something dropped; they are part of it if it goes on
-	for _, line := range t.own {
-		if m := codexKey.FindStringSubmatch(line); m != nil {
-			drop = slices.Contains(keys, m[1])
-			out, notes = append(out, notes...), nil
-		} else if drop && isNote(line) {
-			notes = append(notes, line)
-			continue
-		} else {
-			notes = nil
-		}
-		if !drop {
-			out = append(out, line)
-		}
+// rewriteCodex takes the entry out, however it is written, and puts it at the end.
+func rewriteCodex(text string, l *Launch, want map[string]any) (string, error) {
+	all, err := statements(text)
+	if err != nil {
+		return "", err
 	}
-	return append(out, notes...)
-}
-
-func editCodex(text string, l *Launch) string {
-	const main = "mcp_servers." + entryName
-	parts := tables(text)
-	find := func(name string) *table {
-		if i := slices.IndexFunc(parts, func(t *table) bool { return t.name == name }); i >= 0 {
-			return parts[i]
-		}
-		return nil
-	}
+	text = cutOut(text, all, func(s statement) bool { return !s.note && belongs(s.path, codexEntry) })
 	if l == nil {
-		for _, t := range parts {
-			if t.name != main && !strings.HasPrefix(t.name, main+".") {
-				continue
-			}
-			t.name, t.header, t.own = "", nil, nil
-			if !slices.ContainsFunc(t.above, func(s string) bool { return strings.TrimSpace(s) != "" }) {
-				t.above = nil
-			}
-		}
-	} else {
-		// add finds a table, or makes it after another one.
-		add := func(name string, after *table) *table {
-			if t := find(name); t != nil {
-				return t
-			}
-			t := &table{name: name, header: []string{"[" + name + "]\n"}}
-			at := len(parts) - 1
-			if after != nil {
-				at = slices.Index(parts, after) + 1
-			}
-			before := ""
-			for _, p := range parts[:at] {
-				before += strings.Join(p.lines(), "")
-			}
-			if before != "" {
-				if !strings.HasSuffix(before, "\n") {
-					t.above = []string{"\n"}
-				}
-				t.above = append(t.above, "\n")
-			}
-			parts = slices.Insert(parts, at, t)
-			return t
-		}
-		t := add(main, nil)
-		t.own = append([]string{"command = " + quote(l.Command) + "\n", "args = [\"mcp\"]\n"}, t.without("command", "args")...)
-		if env := find(main + ".env"); env != nil || len(l.Env) > 0 {
-			env = add(main+".env", t)
-			env.own = env.without(append(slices.Collect(maps.Keys(l.Env)), "BATON_HOME")...)
-			for _, k := range slices.Backward(slices.Sorted(maps.Keys(l.Env))) {
-				env.own = slices.Insert(env.own, 0, k+" = "+quote(l.Env[k])+"\n")
-			}
-		}
+		return text, nil
 	}
-	out := ""
-	for _, t := range parts {
-		out += strings.Join(t.lines(), "")
+	more := maps.Clone(want)
+	delete(more, "command")
+	delete(more, "args")
+	data, err := toml.Marshal(map[string]any{codexEntry[0]: map[string]any{entryName: more}})
+	if err != nil {
+		return "", err
 	}
-	return out
+	title := "[" + strings.Join(codexEntry, ".") + "]\n"
+	_, own, _ := strings.Cut(string(data), title)
+	if text != "" {
+		if !strings.HasSuffix(text, "\n") {
+			text += "\n"
+		}
+		text += "\n"
+	}
+	if strings.HasPrefix(own, "[") {
+		own = "\n" + own
+	}
+	return text + title + "command = " + quote(l.Command) + "\nargs = [\"mcp\"]\n" + own, nil
 }
 
 // ---- Hooks ------------------------------------------------------------------
@@ -577,7 +676,10 @@ func editHook(text string, l *Launch, t *Tool, system string) (string, error) {
 		return "", err
 	}
 	if want == nil {
-		// Leave no empty shells behind.
+		// Leave no empty shells behind, unless somebody left a comment in there.
+		if now, err := hujson.Parse([]byte(strings.TrimPrefix(text, "\ufeff"))); err != nil || !now.Find(pointer("hooks")).IsStandard() {
+			return text, err
+		}
 		if len(ours) > 0 && left == 0 {
 			if len(doc.Hooks) == 1 {
 				return editJSON(text, nil, "hooks")
@@ -586,7 +688,7 @@ func editHook(text string, l *Launch, t *Tool, system string) (string, error) {
 		}
 		return text, nil
 	}
-	if len(all) == 0 {
+	if all == nil {
 		return editJSON(text, []any{want}, "hooks", t.hook.event)
 	}
 	return editJSON(text, want, "hooks", t.hook.event, left)
@@ -632,19 +734,43 @@ func (t *Tool) set(path string, l *Launch) error {
 			}
 			return nil
 		}
+		var entry map[string]any
+		if l != nil {
+			text, err := readSettings(path)
+			if err != nil {
+				return err
+			}
+			next, err := editEntry(text, l, t)
+			if err != nil {
+				return fmt.Errorf("%s: %w", path, err)
+			}
+			if next == text {
+				return nil
+			}
+			entry = jsonEntry(next, t)
+		}
 		_ = claude("remove", "--scope", "user", entryName) // it may not be there
 		if l != nil {
-			args := []string{"add", "--scope", "user", entryName}
-			for k, v := range l.Env {
-				args = append(args, "--env", k+"="+v)
-			}
-			return claude(append(args, "--", l.Command, "mcp")...)
+			data, _ := json.Marshal(entry)
+			_ = claude("add-json", "--scope", "user", entryName, string(data))
 		}
-		// If that did not work, it is taken out below.
+		// Whatever that did not do is done here.
+		return edit(path, func(text string) (string, error) {
+			have := jsonEntry(text, t)
+			for k, v := range entry {
+				if !reflect.DeepEqual(have[k], v) {
+					return editJSON(text, entry, t.at, entryName)
+				}
+			}
+			if l == nil {
+				return editJSON(text, nil, t.at, entryName)
+			}
+			return text, nil
+		})
 	}
 	return edit(path, func(text string) (string, error) {
 		if t.at == "" {
-			return editCodex(text, l), nil
+			return editCodex(text, l)
 		}
 		if l == nil {
 			return editJSON(text, nil, t.at, entryName)
