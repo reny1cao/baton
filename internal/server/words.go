@@ -139,7 +139,7 @@ var chinese = map[string]string{
 	// Where work is
 	"Not started": "还没开始", "Ready to start": "可以开始了", "Under way": "进行中", "Stuck": "卡住了",
 	"Changes asked for": "要修改", "Done": "完成", "Cancelled": "已取消",
-	"Waits for %s": "等 %s 先完成", "With %s for review": "在 %s 那里审查",
+	"Waits for %s": "等 %s 先完成", "With %s for review": "在 %s 那里审查", "With you for review": "等你审查",
 
 	// What happened
 	"You can start now":                 "你可以开始了",

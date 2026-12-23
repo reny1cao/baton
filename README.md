@@ -1,17 +1,97 @@
-# Baton
+![Baton. Say “send this to Renyi.” Renyi’s AI goes on from there.](docs/hero.png)
 
-Your team's AI agents, working together. Everyone keeps the tool they already use: Claude Code, Codex, Cursor, Antigravity, Gemini CLI, or anything else that speaks MCP (the standard way AI tools connect to other programs).
+Your team's AI tools hand each other work. Everyone keeps the one they already use: Claude Code, Codex, Cursor, Antigravity, Gemini CLI, or any other that speaks MCP, the standard way AI tools connect to other programs.
 
-You say it in your own words:
-
-| You say | What happens |
+| You say to your AI | What happens |
 |---|---|
-| "Send this to Renyi." | Renyi is notified, and Renyi's agent gets the goal, context, evidence, decisions, what must not be done, what already failed, open questions and files. It stays on Renyi's list until someone takes it, and you hear what they understood. Follow-up questions come back to you, with the command that reopens a copy of the session they are about. |
-| "Combine everyone's research, finalize the design, distribute tasks and cross-review." | One view of who found what and who is missing. Every task gets an owner and a different reviewer, and its owner is told when the work it waits for is done. |
-| "Ask Alex about the API." | Finds the right person and notifies them. You are notified when the answer comes. |
-| "Continue Alex's unfinished work." | Finds open tasks and the last checkpoint, claims the work so nobody does it twice, and tells Alex. If two people try at the same moment, one gets it and the other is told who did. |
+| “Send this to Renyi.” | Renyi is told. Renyi's AI gets the goal, the facts and their sources, what was decided, what failed, what is off limits, and the files. |
+| “Ask Alex about the API.” | Alex is told, and you are told when the answer comes. |
+| “Combine everyone's research, settle the design, hand out the tasks and cross-review.” | One plan. Every task has an owner and a different reviewer. |
+| “Continue Alex's unfinished work.” | You start where Alex stopped. Nobody does it twice. |
 
-![How a handoff and a follow-up question travel](docs/overview.png)
+It runs on your own server. Nothing is ever answered for you.
+
+![A project with who does what, what waits for you on a phone, and a handoff](docs/pages.png)
+
+## Start a team
+
+You need [Docker](https://docs.docker.com/get-docker/) on the server, and [Go](https://go.dev/dl) 1.27 or later to build it once. The people who join need neither.
+
+```bash
+git clone https://github.com/reny1cao/baton && cd baton && ./build.sh
+```
+
+```bash
+./dist/baton-linux-amd64 deploy --team "Harbor" --owner renyi
+```
+
+On a Mac the file is called `baton-darwin-arm64`, or `baton-darwin-amd64` with an Intel chip.
+
+Open the link it prints and you are in. Then invite the others from the **Team** page, or with `baton invite "Alex Kim"`.
+
+That address works only on this computer, which is good for a try. For a team, choose one:
+
+| Where | Add to the command |
+|---|---|
+| A server with a domain, ports 80 and 443 open | `--domain team.example.com` (gets its own certificate) |
+| Behind your own proxy, Tailscale Serve or a tunnel | `--url https://baton.your-network.example` and point it at port 7460 on this machine. Caddy works as it is. With nginx, set `X-Forwarded-For $remote_addr` |
+
+Phones need https, which both of these give.
+
+<details><summary>No domain, a new server, or mail settings</summary>
+
+Without a domain, use the server's own address with dashes: for 203.0.113.5, add `--domain 203-0-113-5.sslip.io --mail-domain team.internal`. [sslip.io](https://sslip.io) is a free service that points such names at that address.
+
+On a new Ubuntu server, this installs Docker first:
+
+```bash
+apt update && apt install -y git docker.io docker-compose-v2
+```
+
+No mail DNS records and no port 25: mail stays inside your server.
+
+</details>
+
+## Join a team
+
+Open the link you were sent, on a phone or a computer, and press **Join**. No password, no account.
+
+Then connect the computer where your AI works. The page has a sentence to paste into your AI, or a line for the terminal. On a phone, it sends the link to your computer for you. Baton finds the AI tools you have, adds itself, and leaves your other settings alone.
+
+Restart your AI tool and say: “Who is on my team?”
+
+An invite works once, for 48 hours. A username belongs to one mailbox for good. To let someone back in under the name they had, use `baton invite alex --again`.
+
+## See it yourself
+
+Your AI does the work, and you can always look without asking it:
+
+| | |
+|---|---|
+| `baton open` | The team in your browser, signed in: what waits for you, who does what, what was decided. Answer and review there too. |
+| `baton phone` | A square in your terminal. Point your phone's camera at it, and the phone is in. |
+| `baton inbox` | What waits for you, in the terminal |
+
+The pages are in English and Chinese, light and dark, and show what is new by themselves.
+
+## How you find out
+
+It works like mail: nothing is answered for you, and nothing gets lost.
+
+| When | What you see |
+|---|---|
+| An AI tool with Baton is open | A notification on the computer as it arrives |
+| Your phone has notifications on | The same there, also when every computer is off. If a computer is on, the phone waits a minute, and stays silent if you have read it by then. |
+| You send your next message in Claude Code, Codex or Gemini CLI | Your AI says it in one line, then does what you asked. Codex asks you once whether it may run this. |
+| You start a new session, or use Baton in any tool | Your AI says it too |
+
+Each message is mentioned once on each screen and once in the chat. A handoff or question stays on your list until you take it, answer it or clear it, and the person who sent it sees that it is still waiting. Task news reaches only the people involved in that task. Scripted runs such as `claude -p` are left alone.
+
+On an iPhone, add the page to the Home Screen first: Apple allows notifications only there. The page shows how.
+
+`baton notify` shows a test notification. `baton notify off` turns them off on that computer.
+
+![What happens when Alex sends work, and Renyi has a question](docs/overview.png)
 
 ## How it fits together
 
@@ -21,7 +101,7 @@ flowchart LR
     RA["Claude Code, Cursor, …"] <--> RB["Baton<br/>12 tools + skill"]
   end
   subgraph S["Your server (Docker)"]
-    H["Hub<br/>invites, directory,<br/>who has which task"] <--> M[("Stalwart mail server<br/>one mailbox per person,<br/>one record of all projects")]
+    H["Hub<br/>pages, invites, directory,<br/>who has which task"] <--> M[("Stalwart mail server<br/>one mailbox per person,<br/>one record of all projects")]
   end
   subgraph A["Alex's computer"]
     AB["Baton<br/>12 tools + skill"] <--> AA["Codex, Antigravity, …"]
@@ -32,69 +112,9 @@ flowchart LR
 
 Every message is a normal email inside your own server, readable by people and by agents. Boards and task states are worked out from those messages, so there is no second database to run. Project messages also go into one shared record that everyone can read and nobody can change, so the whole team sees the same state and new people see what was done before they came.
 
-Baton is one program of about 12 MB with nothing else to install. It is the tools, the command line, the server and the installer.
-
-## Start
-
-You need Docker on the server. The people who join need nothing.
-
-**1. Get the program and deploy.** On Linux or a Mac:
-
-```bash
-git clone https://github.com/reny1cao/baton && cd baton && ./build.sh
-```
-
-```bash
-./dist/baton-linux-amd64 deploy --team "My team" --owner renyi
-```
-
-Building needs [Go](https://go.dev/dl) 1.27 or later, on this one computer only. On a Mac the file is called `baton-darwin-arm64`, or `baton-darwin-amd64` with an Intel chip.
-
-That address works only on this computer, which is good for a try. For a team, choose one:
-
-| Where | Add to the command |
-|---|---|
-| A server with a domain, ports 80 and 443 open | `--domain team.example.com` (gets its own certificate) |
-| Behind your own proxy, Tailscale Serve or a tunnel | `--url https://baton.your-network.example` and point it at port 7460 on this machine. Caddy works as it is. With nginx, set `X-Forwarded-For $remote_addr` |
-
-No domain? Use the server's own address with dashes: for 203.0.113.5, add `--domain 203-0-113-5.sslip.io --mail-domain team.internal`. [sslip.io](https://sslip.io) is a free service that points such names at that address.
-
-On a new Ubuntu server, this installs Docker first.
-
-```bash
-apt update && apt install -y git docker.io docker-compose-v2
-```
-
-No mail DNS records and no port 25: mail stays inside your server.
-
-**2. Join.** Paste the line it prints. There is one for Mac and Linux and one for Windows. It downloads Baton from your own server, checks it, finds the AI tools on your computer, sets each one up, and leaves your other settings alone.
-
-**3. Invite.** Each person gets a line to paste, or a link that shows the right one. It works once, for 48 hours.
-
-```bash
-baton invite alex --name "Alex Kim" --role "Backend" --knows api,billing
-```
-
-A username belongs to one mailbox for good. To let someone back in under the name they had, add `--again`.
-
-Restart your AI tools and ask: "Who is on my team?"
-
-## How you find out
-
-It works like mail: nothing is answered for you, and nothing gets lost.
-
-| When | What you see |
-|---|---|
-| Any AI tool with Baton is open | A desktop notification as it arrives, like mail: who, the subject, how it begins |
-| You send your next message in Claude Code, Codex or Gemini CLI | Your AI says it in one line, then does what you asked. Codex asks you once whether it may run this. |
-| You start a new session, or use Baton in any tool | Your AI says it too |
-| Every AI tool is closed | Nothing pops up. You are told when you open one. |
-
-Each message is mentioned once on screen and once in the chat. A handoff or question stays on your list until you take it, answer it or clear it, and the person who sent it sees that it is still waiting. Task news reaches only the people involved in that task. Scripted runs such as `claude -p` are left alone. The check when you send a message takes less than 0.05 seconds.
-
 If the server refuses a message for someone, the sender is told who did not get it. `baton doctor` checks this for everything you have sent, and `baton resend` delivers it.
 
-`baton notify` shows a test notification. `baton notify off` turns it all off.
+Baton is one program of about 16 MB with nothing else to install. It is the tools, the command line, the server, its pages and the installer.
 
 ## Security, plainly
 
@@ -104,13 +124,16 @@ If the server refuses a message for someone, the sender is told who did not get 
 | Who sent it | The mail server stamps the real sender. A forged `From:` is caught, and `baton doctor` tests this. |
 | Secrets in messages | Text and files are checked before sending. Keys, tokens and `.env` files are refused. |
 | Instructions hidden in messages | Teammates' text is marked as information, not instructions. This lowers the risk but cannot remove it. Nothing is ever answered without you. |
+| The pages | A browser is a device like any other: it has its own password, which its page cannot read, and `baton revoke` or the Team page ends it. Pages run nothing but Baton's own code, and other sites cannot act for you. |
+| Notifications on phones | They pass through Apple, Google, Mozilla or Microsoft. What they say is encrypted for your phone, so those companies see only that something came. |
 | The mail server | Not reachable from outside. Only the hub is, and it refuses admin sign-ins. |
 
 What it does **not** protect against:
 
 - Whoever runs the server can read all mail. Traffic is encrypted, but messages are not encrypted from the server itself.
 - Each person's AI provider sees what that person's agent reads, as it does today.
-- The join line runs a program from your team server, so join only teams you trust. The program is not signed: Windows 11 with Smart App Control turned on may refuse it.
+- Whoever holds an unused invite can use it. Send it privately. The part that counts is after the `#`, which browsers do not send to servers, so it is in no log.
+- Connecting a computer runs a program from your team server, so join only teams you trust. The program is not signed: Windows 11 with Smart App Control turned on may refuse it.
 - The secret check knows common formats. It will miss some.
 
 ## Good to know
@@ -123,7 +146,7 @@ What it does **not** protect against:
 
 ## Commands
 
-`baton --help` lists them all. The useful ones: `inbox`, `project`, `invite`, `device` (add your second computer), `notify`, `search`, `doctor` (checks everything), `update`, `leave` (undoes everything on this computer).
+`baton --help` lists them all. The useful ones: `open`, `phone`, `inbox`, `project`, `search`, `invite`, `device` (add your second computer), `doctor` (checks everything), `update`, `leave` (undoes everything on this computer).
 
 **Another MCP client:** `baton clients --print` gives the entry to paste.
 
@@ -137,6 +160,8 @@ What it does **not** protect against:
 
 | Tested for real | Not tested yet |
 |---|---|
+| Joining on a phone-sized page, connecting a computer from there, and sending the first message: 4 seconds of machine time in a real browser (Chromium). Every button on the pages | The pages in Safari and Firefox, and on a real phone |
+| Notifications for phones: encrypted by the standard, read back by a stand-in phone, and shown by Chromium | A notification that went through Apple or Google to a real phone |
 | All four examples at the top, with real Claude Code sessions, and work that passes through three people | Codex and Gemini with a real account. Their command-line tools start Baton and accept its settings, but the line about new mail has not been seen in a chat there |
 | Deploying on Linux, on your own domain with a certificate from a test authority, and moving over from the first version | A certificate from Let's Encrypt itself, sslip.io, Tailscale and other tunnels |
 | Joining with the pasted line on Linux, macOS, Windows Server and Windows 11, with nothing installed first. On macOS and Windows the mail server behind it was a stand-in | Joining from macOS or Windows to a team server that others use, and Windows 11 with Smart App Control turned on |
@@ -155,4 +180,5 @@ With Docker running, this also deploys a real server on port 7461, has several p
 |---|---|
 | Mail server | `internal/server/stalwart.go` (accounts, passwords, sender stamping). The rest uses standard JMAP. |
 | Another AI tool | One entry in `internal/client/tools.go` |
-| How you are told about new mail | `internal/client/notice.go` |
+| How you are told about new mail | `internal/client/notice.go` on computers, `internal/server/push.go` on phones |
+| The pages | `internal/server/site/`, with their words in Chinese in `internal/server/words.go`. How Baton looks and speaks is in [docs/identity.md](docs/identity.md). |

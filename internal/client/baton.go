@@ -84,6 +84,7 @@ func Connect(c *Config, password string) (*Baton, error) {
 	}
 	b.Hub = &Hub{c.URL, b.auth}
 	b.mailbox = newMailbox(b.mail(c.URL), c.Address, mailPath(), false)
+	b.mailbox.pages = c.URL
 	return b, nil
 }
 func mailPath() string   { return Home("cache", "mail.json") }

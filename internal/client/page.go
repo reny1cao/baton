@@ -19,6 +19,8 @@ type Visit struct {
 	// Where the mail server answers, and how each request gets there.
 	URL  string
 	HTTP *http.Client
+	// Where people read the pages.
+	Pages string
 	// The person, and the password of the device they look with.
 	User, Address, Password string
 	// The login for the team's shared record, or empty.
@@ -35,6 +37,7 @@ func Visiting(v Visit) *Baton {
 		return newMailbox(&jmap.Client{Base: v.URL, Auth: auth, Using: jmap.MailUsing, HTTP: v.HTTP}, v.Address, "", shared)
 	}
 	b.mailbox = box(b.auth, false)
+	b.mailbox.pages = v.Pages
 	if v.Record != "" {
 		b.record = box(v.Record, true)
 	}

@@ -164,6 +164,7 @@ type Mailbox struct {
 	msgs     map[string]*Msg
 	folders  *folders
 	identity string
+	pages    string // where people read this in a browser
 }
 
 func newMailbox(c *jmap.Client, address, path string, shared bool) *Mailbox {
@@ -175,6 +176,14 @@ func newMailbox(c *jmap.Client, address, path string, shared bool) *Mailbox {
 		b.msgs[m.EID] = m
 	}
 	return b
+}
+
+// link is where a mail program can send its reader for the whole story, and to answer.
+func (b *Mailbox) link(id string) string {
+	if b.pages == "" {
+		return ""
+	}
+	return "Read and answer: " + b.pages + "/m/" + id
 }
 
 func (b *Mailbox) setup(ctx context.Context) error {
@@ -351,7 +360,7 @@ func (b *Mailbox) Send(ctx context.Context, env *Envelope, files []attachment, a
 		"mailboxIds": map[string]bool{b.folders.drafts: true}, "keywords": map[string]bool{"$draft": true, "$seen": true},
 		"from": []any{map[string]any{"email": b.address}}, "to": address(env.To), "subject": env.Subject(), "messageId": []string{env.ID + "@" + domain},
 		"bodyStructure": map[string]any{"type": "multipart/mixed", "subParts": parts},
-		"bodyValues":    map[string]any{"text": map[string]any{"value": env.Render() + "\n\n--\nSent with Baton (" + env.ID + ")"}, "data": map[string]any{"value": string(data)}},
+		"bodyValues":    map[string]any{"text": map[string]any{"value": env.Render() + "\n\n--\n" + Join("\n", b.link(env.ID), "Sent with Baton ("+env.ID+")")}, "data": map[string]any{"value": string(data)}},
 	}
 	var refs []string
 	for _, id := range slices.Compact([]string{env.Thread, env.Re}) {

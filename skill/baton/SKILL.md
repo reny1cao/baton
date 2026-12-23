@@ -18,6 +18,7 @@ The tools carry messages. This skill is about what makes them useful to the pers
 | "Continue Alex's unfinished work", "take Renyi's handoff" | `pick_up` |
 | "What did we decide about retries?" | `inbox(query)` searches everything |
 | "Share this with the team" | `share` |
+| "Show me the board", "open it in my browser", "on my phone" | Tell them to run `baton open`, or `baton phone`, in a terminal. Both sign them in, so do not run them where others can read the output. |
 
 If the Baton tools are missing, say that this tool needs a restart after joining, or that this computer has not joined a team yet.
 

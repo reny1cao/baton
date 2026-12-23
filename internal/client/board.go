@@ -393,6 +393,14 @@ func (b *Board) waiting(me string) (w Waiting) {
 			w.Tasks = append(w.Tasks, t)
 		}
 	}
+	// A task that is on one of these lists is not news as well.
+	w.Updates = slices.DeleteFunc(w.Updates, func(m *Msg) bool {
+		if m.Env.Kind == Assign {
+			return slices.ContainsFunc(m.Env.Tasks, func(t Task) bool { return t.Owner == me })
+		}
+		t := b.Tasks[m.Env.Re]
+		return m.Env.Kind == TaskUpdate && m.Env.Status == "ready_for_review" && t != nil && t.Reviewer == me
+	})
 	// What can be done now comes first.
 	slices.SortStableFunc(w.Tasks, func(a, b *TaskNow) int { return len(a.Waits()) - len(b.Waits()) })
 	return

@@ -1,6 +1,7 @@
 package client
 
 import (
+	"bytes"
 	"os"
 	"os/exec"
 	"syscall"
@@ -50,7 +51,7 @@ func powershell(script string, env ...string) error {
 
 func popup(title, body string) error {
 	icon := Home("baton.png")
-	if !exists(icon) {
+	if data, _ := os.ReadFile(icon); !bytes.Equal(data, assets.PNG) {
 		_ = writePrivate(icon, assets.PNG)
 	}
 	return powershell(toast, "BATON_TITLE="+title, "BATON_BODY="+body, "BATON_ICON="+icon)

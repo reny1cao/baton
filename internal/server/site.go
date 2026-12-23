@@ -441,7 +441,7 @@ func (h *Hub) visit(user, auth, ip string) (*client.Baton, error) {
 		return nil, refuse(401, "Not signed in.")
 	}
 	c := client.Visit{
-		URL: h.o.StalwartURL, HTTP: &http.Client{Transport: asking{ip, http.DefaultTransport}, CheckRedirect: jmap.NoRedirects},
+		URL: h.o.StalwartURL, Pages: h.o.PublicURL, HTTP: &http.Client{Transport: asking{ip, http.DefaultTransport}, CheckRedirect: jmap.NoRedirects},
 		User: user, Address: address, Password: password, Team: h.team,
 	}
 	if h.state.Record != "" {
@@ -745,6 +745,9 @@ func (v *view) lane(t *client.TaskNow) *lane {
 		l.State = v.say("Ready to start")
 	case t.State == client.InReview:
 		l.State = v.say("With %s for review", v.name(t.Reviewer))
+		if v.Me != nil && t.Reviewer == v.Me.User {
+			l.State = v.say("With you for review")
+		}
 	default:
 		l.State = v.say(map[client.State]string{client.Open: "Not started", client.InProgress: "Under way", client.Blocked: "Stuck", client.ChangesRequested: "Changes asked for", client.Done: "Done", client.Cancelled: "Cancelled"}[t.State])
 	}
