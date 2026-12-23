@@ -20,6 +20,7 @@
 <div class="copy tall"><pre data-link="prompt" data-text="{{t "Set up Baton for me. It is the inbox my team’s AI tools share, and it comes from my team’s own server. Run this in the terminal, then tell me what it says and which AI tools I have to restart:"}}">{{t "Getting your line ready…"}}</pre><button class="btn" data-link="copy-prompt" disabled>{{t "Copy"}}</button></div></div>
 <div data-pane="term" hidden><p>{{t "It finds the AI tools on this computer, sets each one up, and leaves your other settings alone."}}</p>
 <div class="copy tall"><pre data-link="command">{{t "Getting your line ready…"}}</pre><button class="btn" data-link="copy-command" disabled>{{t "Copy"}}</button></div></div>
+<p class="fine">{{t "It adds one small program from %s’s own server. To undo everything: baton leave." .Team}}</p>
 <p class="fine">{{t "This computer runs"}} <select data-link="system" aria-label="{{t "This computer runs"}}"><option value="unix">macOS / Linux</option><option value="windows">Windows</option></select> {{t "The line works once, for 48 hours."}}</p>
 {{end}}
 <p class="wrong" role="alert" hidden></p>

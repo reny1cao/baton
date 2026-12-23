@@ -361,6 +361,8 @@ type Waiting struct {
 	Updates                      []*Msg
 	// What this person sent that nobody has dealt with yet.
 	Sent []*Msg
+	// Their work that is with a reviewer.
+	Given []*TaskNow
 }
 
 // waiting is what this person should look at, most urgent kinds separated out.
@@ -389,7 +391,11 @@ func (b *Board) waiting(me string) (w Waiting) {
 		if t.Reviewer == me && t.State == InReview {
 			w.Reviews = append(w.Reviews, t)
 		}
-		if t.Owner == me && t.IsOpen() && t.State != InReview {
+		switch {
+		case t.Owner != me || !t.IsOpen():
+		case t.State == InReview:
+			w.Given = append(w.Given, t)
+		default:
 			w.Tasks = append(w.Tasks, t)
 		}
 	}

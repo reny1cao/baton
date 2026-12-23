@@ -132,6 +132,7 @@ func (t *Team) waiting(b *Board, w Waiting) string {
 		list("Waiting for your review:", each(w.Reviews, task)),
 		list("Your tasks:", each(w.Tasks, task)),
 		list("Other news:", each(w.Updates[max(0, len(w.Updates)-20):], t.line)),
+		list("Your tasks that are with a reviewer:", each(w.Given, task)),
 		list("Sent by you, and still waiting for them:", each(w.Sent, func(m *Msg) string {
 			who := b.waitsFor(m)
 			if m.Env.Kind == Question {

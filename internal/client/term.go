@@ -134,6 +134,8 @@ func (t *Team) forPerson(b *Board, w Waiting, me string) string {
 		}
 		_, title := Happened(m, t, b, me, English)
 		return entry(t.Named(who[0]), t.names(who)+" "+what, unfence(flat(title)), about(m))
+	}), each(w.Given, func(x *TaskNow) string {
+		return entry(t.Named(x.Reviewer), t.Named(x.Reviewer)+" has your work to review", unfence(x.Title), Join(" · ", x.ID, x.Project))
 	}))
 	return strings.Join(parts, "\n\n") + "\n\n" + dim("Read one: "+CommandName()+" read ID     In a browser: "+CommandName()+" open")
 }

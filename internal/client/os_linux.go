@@ -8,6 +8,8 @@ import (
 	"syscall"
 )
 
+func computerName() string { return hostName() }
+
 func popup(title, body string) error { return popupLinux(title, body) }
 func forgetPopups()                  {}
 func hideWindow(*exec.Cmd)           {}

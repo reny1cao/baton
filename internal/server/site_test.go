@@ -64,7 +64,7 @@ func TestEveryPageSaysWhatToDoNext(t *testing.T) {
 		code int
 		says string
 	}{
-		{"/", 200, "Say “send this to"}, {"/join", 200, "R&lt;b&gt;&amp;D"}, {"/m/h-abcdefgh", 401, "baton phone"}, {"/nowhere", 404, "Nothing here"}, {"/offline", 200, "No connection"},
+		{"/", 200, "Say “send this to"}, {"/join", 200, "R&lt;b&gt;&amp;D"}, {"/m/h-abcdefgh", 401, "baton phone"}, {"/nowhere", 404, "private or gone"}, {"/offline", 200, "No connection"},
 	} {
 		code, page, head := surf(t, "GET", hub.URL+c.path, "", "")
 		if code != c.code || !strings.Contains(page, c.says) || !next.MatchString(page) {

@@ -11,6 +11,8 @@ import (
 	"github.com/reny1cao/baton/assets"
 )
 
+func computerName() string { return hostName() }
+
 func hideWindow(c *exec.Cmd) {
 	c.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
 }

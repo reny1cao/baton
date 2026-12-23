@@ -1,22 +1,22 @@
 {{define "packet"}}{{with .P}}
-{{if .Stops}}<section class="stops"><h3>{{t "Off limits"}}</h3><ul>{{range .Stops}}<li>{{.Stop}}{{with .Until}}<small>{{t "Until: %s" .}}</small>{{end}}</li>{{end}}</ul></section>{{end}}
-{{with .Intent}}<section><h3>{{t "Goal"}}</h3>{{md .}}</section>{{end}}
-{{with .DoneWhen}}<section><h3>{{t "Done when"}}</h3>{{md .}}</section>{{end}}
-{{with .NeededBy}}<section><h3>{{t "Needed by"}}</h3><p>{{.}}</p></section>{{end}}
-{{with .Context}}<section><h3>{{t "What to know"}}</h3>{{md .}}</section>{{end}}
-{{if .Decisions}}<section><h3>{{t "Decided"}}</h3><ul class="facts">{{range .Decisions}}<li>{{.Decision}}{{with .Why}}<small>{{.}}</small>{{end}}</li>{{end}}</ul></section>{{end}}
-{{if .Evidence}}<section><h3>{{t "Facts, and where they come from"}}</h3><ul class="facts">{{range .Evidence}}<li>{{.Claim}}{{with .Source}}<small class="src">{{.}}</small>{{end}}</li>{{end}}</ul></section>{{end}}
-{{if .Tried}}<section><h3>{{t "Tried, did not work"}}</h3><ul class="facts">{{range .Tried}}<li>{{.What}}{{with .Result}}<small>{{.}}</small>{{end}}</li>{{end}}</ul></section>{{end}}
-{{if .OpenQuestions}}<section><h3>{{t "Still open"}}</h3><ul class="facts">{{range .OpenQuestions}}<li>{{.}}</li>{{end}}</ul></section>{{end}}
-{{if .NextSteps}}<section><h3>{{t "Next"}}</h3><ol>{{range .NextSteps}}<li>{{.}}</li>{{end}}</ol></section>{{end}}
+{{if .Stops}}<section class="stops"><h2 class="h">{{t "Off limits"}}</h2><ul>{{range .Stops}}<li>{{.Stop}}{{with .Until}}<small>{{t "Until: %s" .}}</small>{{end}}</li>{{end}}</ul></section>{{end}}
+{{with .Intent}}<section><h2 class="h">{{t "Goal"}}</h2>{{md .}}</section>{{end}}
+{{with .DoneWhen}}<section><h2 class="h">{{t "Done when"}}</h2>{{md .}}</section>{{end}}
+{{with .NeededBy}}<section><h2 class="h">{{t "Needed by"}}</h2><p>{{.}}</p></section>{{end}}
+{{with .Context}}<section><h2 class="h">{{t "What to know"}}</h2>{{md .}}</section>{{end}}
+{{if .Decisions}}<section><h2 class="h">{{t "Decided"}}</h2><ul class="facts">{{range .Decisions}}<li>{{.Decision}}{{with .Why}}<small>{{.}}</small>{{end}}</li>{{end}}</ul></section>{{end}}
+{{if .Evidence}}<section><h2 class="h">{{t "Facts, and where they come from"}}</h2><ul class="facts">{{range .Evidence}}<li>{{.Claim}}{{with .Source}}<small class="src">{{.}}</small>{{end}}</li>{{end}}</ul></section>{{end}}
+{{if .Tried}}<section><h2 class="h">{{t "Tried, did not work"}}</h2><ul class="facts">{{range .Tried}}<li>{{.What}}{{with .Result}}<small>{{.}}</small>{{end}}</li>{{end}}</ul></section>{{end}}
+{{if .OpenQuestions}}<section><h2 class="h">{{t "Still open"}}</h2><ul class="facts">{{range .OpenQuestions}}<li>{{.}}</li>{{end}}</ul></section>{{end}}
+{{if .NextSteps}}<section><h2 class="h">{{t "Next"}}</h2><ol>{{range .NextSteps}}<li>{{.}}</li>{{end}}</ol></section>{{end}}
 {{end}}{{end}}
 
 {{define "said"}}
 {{with .Body}}<div class="body">{{md .}}</div>{{end}}
 {{template "packet" .}}
-{{if .Tasks}}<section><h3>{{t "Tasks"}}</h3><ul class="rows small">{{range .Tasks}}{{template "row" .}}{{end}}</ul></section>{{end}}
-{{with .Repo}}<section><h3>{{t "The code at that moment"}}</h3><p class="src">{{.}}</p></section>{{end}}
-{{if .Files}}{{$id := .Env.ID}}<section><h3>{{t "Files"}}</h3><ul class="files">{{range $n, $f := .Files}}<li><a href="/m/{{$id}}/{{$n}}" download>{{$f.Name}}</a> <small>{{size $f.Size}}</small></li>{{end}}</ul></section>{{end}}
+{{if .Tasks}}<section><h2 class="h">{{t "Tasks"}}</h2><ul class="rows small">{{range .Tasks}}{{template "row" .}}{{end}}</ul></section>{{end}}
+{{with .Repo}}<section><h2 class="h">{{t "The code at that moment"}}</h2><p class="src">{{.}}</p></section>{{end}}
+{{if .Files}}{{$id := .Env.ID}}<section><h2 class="h">{{t "Files"}}</h2><ul class="files">{{range $n, $f := .Files}}<li><a href="/m/{{$id}}/{{$n}}" download>{{$f.Name}}</a> <small>{{size $f.Size}}</small></li>{{end}}</ul></section>{{end}}
 {{range .Passed}}<details><summary>{{template "face" .Who}}<span>{{.What}}{{with .P}}{{with .Title}} <b>{{.}}</b>{{end}}{{end}}</span></summary>{{template "said" .}}</details>{{end}}
 {{end}}
 
@@ -31,11 +31,14 @@
 {{with $d.Lane}}<div class="big">{{template "face" .From}}<span class="name">{{.From.Name}}</span>{{template "lane" .}}{{if .To.User}}{{template "face" .To}}<span class="name">{{.To.Name}}</span>{{end}}</div>{{end}}
 {{if $d.Sent}}<p class="ok" role="status">{{t "Sent."}}</p>{{end}}
 {{if $d.Waiting}}<p class="fine">{{t "Not picked up yet by"}} {{range $i, $f := $d.Waiting}}{{if $i}}, {{end}}{{$f.Name}}{{end}}</p>{{end}}
-{{with $d.Tell}}<div class="tell"><p>{{if $.Phone}}{{t "To go on, say this to your AI on the computer:"}}{{else}}{{t "To go on, say this to your AI:"}}{{end}}</p><div class="copy"><q>{{.}}</q><button class="btn small" data-copy="{{.}}">{{t "Copy"}}</button></div></div>{{end}}
+{{if not $d.CanReview}}{{template "tell" .}}{{end}}
 {{if $d.CanAnswer}}{{template "answer" $d}}{{end}}
-{{if $d.CanReview}}<form method="post" action="/m/{{$d.ID}}/review" class="write"><label for="text">{{t "Your review"}}</label><textarea id="text" name="text" rows="3" placeholder="{{t "What must change, or what you checked"}}"></textarea><p class="acts"><button class="btn" name="verdict" value="approve">{{t "Approve"}}</button><button class="btn two" name="verdict" value="request_changes" data-needs="{{t "Write what must change first."}}">{{t "Ask for changes"}}</button></p></form>{{end}}
-{{with $d.Task}}{{with .Detail}}<section><h3>{{t "What to do"}}</h3>{{md .}}</section>{{end}}{{with .Acceptance}}<section><h3>{{t "Done when"}}</h3>{{md .}}</section>{{end}}{{end}}
-{{if $d.After}}<section><h3>{{t "Comes after"}}</h3><ul class="rows small">{{range $d.After}}{{template "row" .}}{{end}}</ul></section>{{end}}
+{{if $d.CanReview}}{{with $d.Task.Acceptance}}<section><h2 class="h">{{t "Done when"}}</h2>{{md .}}</section>{{end}}
+{{with $d.Work}}<div class="work">{{template "by" .}}{{if .Body}}{{template "said" .}}{{else}}<p>{{t "They wrote nothing about the result. Ask what to look at."}}</p>{{end}}</div>{{end}}
+<form method="post" action="/m/{{$d.ID}}/review" class="write"><label for="text">{{t "Your review"}}</label><textarea id="text" name="text" rows="3" placeholder="{{t "What must change, or what you checked"}}"></textarea><p class="acts"><button class="btn" name="verdict" value="approve">{{t "Approve"}}</button><button class="btn two" name="verdict" value="request_changes" data-needs="{{t "Write what must change first."}}">{{t "Ask for changes"}}</button></p></form>
+{{template "tell" .}}{{end}}
+{{with $d.Task}}{{with .Detail}}<section><h2 class="h">{{t "What to do"}}</h2>{{md .}}</section>{{end}}{{if not $d.CanReview}}{{with .Acceptance}}<section><h2 class="h">{{t "Done when"}}</h2>{{md .}}</section>{{end}}{{end}}{{end}}
+{{if $d.After}}<section><h2 class="h">{{t "Comes after"}}</h2><ul class="rows small">{{range $d.After}}{{template "row" .}}{{end}}</ul></section>{{end}}
 {{with $d.First}}{{template "said" .}}{{end}}
 {{if $d.Rest}}<h2>{{t "Since then"}}</h2>{{range $d.Rest}}<div class="later">{{template "by" .}}{{template "said" .}}</div>{{end}}{{end}}
 <div id="last"></div>
@@ -43,5 +46,7 @@
 {{if or $d.CanTake $d.CanAnswer}}<form method="post" action="/m/{{$d.ID}}/done" class="acts"><button class="plain">{{t "Take this off my list. Nobody is told."}}</button></form>{{end}}
 </article>
 {{template "end" .}}
+
+{{define "tell"}}{{with .Data.Tell}}<div class="tell"><p>{{if $.Data.CanReview}}{{if $.Phone}}{{t "Or let your AI look first, on the computer. Say:"}}{{else}}{{t "Or let your AI look first. Say:"}}{{end}}{{else if $.Phone}}{{t "To go on, say this to your AI on the computer:"}}{{else}}{{t "To go on, say this to your AI:"}}{{end}}</p><div class="copy"><q>{{.}}</q>{{if $.Phone}}<button class="btn small two" data-share="{{.}}">{{t "Send it there"}}</button>{{else}}<button class="btn small" data-copy="{{.}}">{{t "Copy"}}</button>{{end}}</div></div>{{end}}{{end}}
 
 {{define "answer"}}<form method="post" action="/m/{{.ID}}/reply" class="write"><label for="text">{{if .CanAnswer}}{{t "Your answer"}}{{else}}{{t "Write back"}}{{end}}</label><textarea id="text" name="text" rows="3" required></textarea><p class="acts"><button class="btn">{{if .CanAnswer}}{{t "Send the answer"}}{{else}}{{t "Send"}}{{end}}</button></p></form>{{end}}

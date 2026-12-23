@@ -180,8 +180,7 @@ func JoinTeam(ctx context.Context, o JoinOptions, say Printer) error {
 	}
 	device := o.Device
 	if device == "" {
-		host, _ := os.Hostname()
-		device, _, _ = strings.Cut(host, ".")
+		device = computerName()
 	}
 	device = Cut(first(strings.TrimSpace(device), "computer"), 60)
 	var j struct{ User, Address, Password, Team string }
@@ -223,6 +222,12 @@ func JoinTeam(ctx context.Context, o JoinOptions, say Printer) error {
 	say("\n%s %s", bold("Restart "+tools+"."), `Then say: "Who is on my team?"`)
 	say("%s", dim("To see it in a browser: "+CommandName()+" open. On your phone: "+CommandName()+" phone."))
 	return nil
+}
+
+func hostName() string {
+	host, _ := os.Hostname()
+	name, _, _ := strings.Cut(host, ".")
+	return name
 }
 
 func firstWord(s string) string { f, _, _ := strings.Cut(strings.TrimSpace(s), " "); return f }

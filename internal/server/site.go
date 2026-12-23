@@ -351,9 +351,9 @@ func (h *Hub) sorry(w http.ResponseWriter, r *http.Request, status int, message 
 	d := trouble{Status: status, Title: v.say("That did not work"), Text: v.say(message), SignedIn: me != nil}
 	switch {
 	case status == 404:
-		d.Title, d.Text = v.say("Nothing here"), v.say("The address may be mistyped, or this was only for someone else.")
+		d.Title, d.Text = v.say("This page is private or gone."), v.say("Only the people it was sent to can open it. Ask whoever gave you the address to send it to you with Baton.")
 	case status == 401:
-		_ = h.render(w, 401, "welcome", h.stranger(v, true))
+		_ = h.render(w, 401, "welcome", h.stranger(v, r))
 		return
 	case status >= 500:
 		d.Title, d.Text, d.Again = v.say("Baton is catching its breath"), v.say("The team server is starting or has a problem. Your mail is safe. This page tries again by itself."), true
@@ -533,8 +533,7 @@ func (h *Hub) page(w http.ResponseWriter, r *http.Request) error {
 	}
 	if me == nil {
 		if p == "/" && r.Method != "POST" {
-			_, had := r.Cookie(cookieName)
-			return h.render(w, 200, "welcome", h.stranger(v, had == nil))
+			return h.render(w, 200, "welcome", h.stranger(v, r))
 		}
 		return refuse(401, "Not signed in.")
 	}
@@ -557,10 +556,12 @@ func inside(to string) string {
 	return to
 }
 
-func (h *Hub) stranger(v *view, out bool) *view {
+func (h *Hub) stranger(v *view, r *http.Request) *view {
+	_, had := r.Cookie(cookieName)
+	out := had == nil
 	v.Title = v.say("%s on Baton", v.Team)
 	v.Me = nil
-	v.Data = map[string]any{"Out": out}
+	v.Data = map[string]any{"Out": out, "Private": !out && r.URL.Path != "/"}
 	return v
 }
 
@@ -908,11 +909,11 @@ func (h *Hub) members(w http.ResponseWriter, r *http.Request, route string, v *v
 }
 
 type home struct {
-	Rows, Sent, News []row
-	Count            int
-	Computer, Alone  bool
-	Try              []string // things to say to one's AI
-	Joined           []face
+	Rows, Mine, Sent, News []row
+	Count                  int
+	Computer, Alone        bool
+	Try                    []string // things to say to one's AI
+	Joined                 []face
 }
 
 func (h *Hub) home(w http.ResponseWriter, r *http.Request, v *view, b *client.Board, team *client.Team) error {
@@ -939,7 +940,12 @@ func (h *Hub) home(w http.ResponseWriter, r *http.Request, v *view, b *client.Bo
 	for _, t := range x.Tasks {
 		n := v.task(t)
 		n.What = v.say("Your task")
-		d.Rows = append(d.Rows, n)
+		d.Mine = append(d.Mine, n)
+	}
+	for _, t := range x.Given {
+		n := v.task(t)
+		n.What, n.Who, n.Lane = v.say("%s has your work to review", v.name(t.Reviewer)), v.face(t.Reviewer), nil
+		d.Sent = append(d.Sent, n)
 	}
 	slices.Reverse(x.Updates)
 	d.News = each(x.Updates[:min(20, len(x.Updates))], func(m *wire.Msg) row { return v.row(m, b, team) })
@@ -1065,6 +1071,7 @@ type talk struct {
 	Task               *client.TaskNow
 	Lane               *lane
 	First              *said
+	Work               *said // what the owner says is ready, for the reviewer
 	Rest               []said
 	After              []row
 	CanAnswer          bool // it asks this person
@@ -1138,6 +1145,16 @@ func (h *Hub) message(w http.ResponseWriter, r *http.Request, v *view, b *client
 			}
 			if m.Mine {
 				d.Waiting = each(board.WaitsFor(m), v.face)
+			}
+		}
+	}
+	if d.CanReview {
+		// The work comes first, then the question whether it is good.
+		for i, x := range slices.Backward(all) {
+			if x.From == t.Owner {
+				work := v.said(x, board, team)
+				d.Work, all = &work, slices.Delete(slices.Clone(all), i, i+1)
+				break
 			}
 		}
 	}

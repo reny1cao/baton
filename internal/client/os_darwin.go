@@ -17,6 +17,12 @@ import (
 func hideWindow(*exec.Cmd) {}
 func forgetPopups()        {}
 
+// computerName is what the person sees in System Settings, such as "Mei's MacBook Air".
+func computerName() string {
+	name, _ := exec.Command("/usr/sbin/scutil", "--get", "ComputerName").Output()
+	return first(strings.TrimSpace(string(name)), hostName())
+}
+
 func alive(pid int) bool {
 	err := syscall.Kill(pid, 0)
 	return err == nil || err == syscall.EPERM

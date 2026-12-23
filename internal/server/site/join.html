@@ -8,7 +8,7 @@
 
 <div data-state="open" hidden>
 <h1><span data-fill="first"></span>{{t ", "}}<span data-if="by"><span data-fill="by"></span> {{t "wants you on"}}</span><span data-if="noby">{{t "you’re invited to"}}</span> {{.Team}}{{t "."}}</h1>
-<p class="lead">{{t "Your AI tools can hand each other work here. You say “send this to %s”, and their AI gets all of it: the goal, the facts, what was decided." "§"}}</p>
+<p class="lead">{{t "Your AI tools can hand each other work here. You say “send this to %s”, and their AI gets the goal, the facts and what was decided. Only what you send is shared." "§"}}</p>
 <div class="crew" data-if="people"><span data-fill="faces"></span><span data-fill="crew"></span></div>
 <p class="acts"><button class="btn" data-act="join">{{t "Join %s" .Team}}</button>
 {{if .Phone}}<button class="btn two" data-act="send" data-text="{{t "My invite to %s on Baton. Open it on the computer." .Team}}">{{t "Send it to my computer"}}</button>{{end}}</p>
