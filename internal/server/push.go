@@ -1,0 +1,355 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	webpush "github.com/SherClockHolmes/webpush-go"
+
+	"github.com/reny1cao/baton/internal/client"
+	"github.com/reny1cao/baton/internal/jmap"
+	"github.com/reny1cao/baton/internal/wire"
+)
+
+// Notifications on a phone, or in a browser that is closed: Web Push. The hub
+// watches the mailbox of whoever asked for them, and sends what is new through
+// the service of the phone's maker. That service sees when something is sent,
+// and not what: only the phone can read it.
+
+// pushHosts are where browsers get their notifications from. The address comes
+// from a browser, and the hub must not be sent anywhere else with it.
+var pushHosts = []string{"fcm.googleapis.com", "updates.push.services.mozilla.com", ".push.services.mozilla.com", ".push.apple.com", ".notify.windows.com"}
+
+type subscriber struct {
+	webpush.Subscription
+	User   string `json:"user"`
+	Lang   string `json:"lang"`
+	Device string `json:"device"`
+	// The device's own login, to read its mailbox. It ends when the device is removed.
+	Auth string `json:"login"`
+	IP   string `json:"ip"`
+}
+
+type pusher struct {
+	h     *Hub
+	http  *http.Client
+	hosts []string
+
+	mu    sync.Mutex // guards what follows
+	saved struct {
+		Private string              `json:"private"`
+		Public  string              `json:"public"`
+		Subs    []subscriber        `json:"subscribers"`
+		Told    map[string][]string `json:"told"` // by user, so that nothing is said twice
+	}
+	watching map[string]context.CancelFunc
+}
+
+func newPusher(h *Hub) (*pusher, error) {
+	p := &pusher{h: h, http: &http.Client{Timeout: 20 * time.Second, CheckRedirect: jmap.NoRedirects}, hosts: pushHosts, watching: map[string]context.CancelFunc{}}
+	data, err := os.ReadFile(p.path())
+	if err == nil {
+		err = json.Unmarshal(data, &p.saved)
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("%s: %w", p.path(), err)
+	}
+	if p.saved.Told == nil {
+		p.saved.Told = map[string][]string{}
+	}
+	return p, nil
+}
+
+func (p *pusher) path() string { return filepath.Join(p.h.o.Data, "push.json") }
+
+// save needs p.mu.
+func (p *pusher) save() error {
+	data, err := json.Marshal(p.saved)
+	if err != nil {
+		return err
+	}
+	return put(p.path(), data, 0o600)
+}
+
+// key is what a browser needs to know who may send it something. It is made once.
+func (p *pusher) key() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.saved.Public == "" {
+		private, public, err := webpush.GenerateVAPIDKeys()
+		if err != nil {
+			return ""
+		}
+		p.saved.Private, p.saved.Public = private, public
+		if err := p.save(); err != nil {
+			log.Printf("push.json: %v", err)
+			p.saved.Private, p.saved.Public = "", ""
+		}
+	}
+	return p.saved.Public
+}
+
+// start watches for everyone who asked before the hub was restarted.
+func (p *pusher) start(ctx context.Context) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, s := range p.saved.Subs {
+		p.watch(ctx, s.User)
+	}
+}
+
+// watch needs p.mu.
+func (p *pusher) watch(ctx context.Context, user string) {
+	if p.watching[user] != nil {
+		return
+	}
+	ctx, stop := context.WithCancel(ctx)
+	p.watching[user] = stop
+	go func() {
+		p.listen(ctx, user)
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		stop()
+		delete(p.watching, user)
+		// Someone may have asked again at the very moment this ended.
+		if ctx.Err() == nil && slices.ContainsFunc(p.saved.Subs, func(s subscriber) bool { return s.User == user }) {
+			p.watch(context.WithoutCancel(ctx), user)
+		}
+	}()
+}
+
+func (p *pusher) of(user string) []subscriber {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.DeleteFunc(slices.Clone(p.saved.Subs), func(s subscriber) bool { return s.User != user })
+}
+
+func (p *pusher) drop(gone func(subscriber) bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	n := len(p.saved.Subs)
+	if p.saved.Subs = slices.DeleteFunc(p.saved.Subs, gone); len(p.saved.Subs) != n {
+		_ = p.save()
+	}
+}
+
+// An open AI tool shows a notification on the computer. The phone waits this
+// long, and stays silent if the person has read it by then.
+const patience = time.Minute
+
+func (p *pusher) listen(ctx context.Context, user string) {
+	noticed := map[string]time.Time{}
+	pause := func(d time.Duration) {
+		select {
+		case <-ctx.Done():
+		case <-time.After(d):
+		}
+	}
+	for ctx.Err() == nil {
+		subs := p.of(user)
+		if len(subs) == 0 {
+			return
+		}
+		login := subs[0]
+		b, err := p.h.visit(user, login.Auth, login.IP)
+		var board *client.Board
+		if err == nil {
+			board, err = b.Board(ctx)
+		}
+		if jmap.Is(err, "auth") {
+			p.drop(func(s subscriber) bool { return s.Auth == login.Auth }) // that device was removed
+			continue
+		}
+		if err != nil {
+			pause(10 * time.Second)
+			continue
+		}
+		wait := time.Minute
+		if fresh := p.untold(user, board.News(user)); len(fresh) > 0 {
+			hold := time.Duration(0)
+			if p.h.listening(user) {
+				for _, m := range fresh {
+					if _, ok := noticed[m.Env.ID]; !ok {
+						noticed[m.Env.ID] = time.Now()
+					}
+					hold = max(hold, patience-time.Since(noticed[m.Env.ID]))
+				}
+			}
+			if hold <= 0 {
+				clear(noticed)
+				p.tell(user, fresh)
+				p.send(ctx, user, board, fresh)
+			} else {
+				wait = hold
+			}
+		}
+		b.Wait(ctx, wait)
+	}
+}
+
+func (p *pusher) untold(user string, msgs []*wire.Msg) []*wire.Msg {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.DeleteFunc(slices.Clone(msgs), func(m *wire.Msg) bool { return slices.Contains(p.saved.Told[user], m.Env.ID) })
+}
+
+func (p *pusher) tell(user string, msgs []*wire.Msg) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	all := p.saved.Told[user]
+	for _, m := range msgs {
+		all = append(all, m.Env.ID)
+	}
+	p.saved.Told[user] = all[max(0, len(all)-1000):]
+	_ = p.save()
+}
+
+// notification is what a phone shows. Safari reads it by itself, thanks to the
+// number in front. Elsewhere the page's worker reads the same thing.
+type notification struct {
+	WebPush      int    `json:"web_push"`
+	Badge        string `json:"app_badge,omitempty"`
+	Notification struct {
+		Title    string `json:"title"`
+		Body     string `json:"body"`
+		Navigate string `json:"navigate"`
+		Tag      string `json:"tag,omitempty"`
+		Lang     string `json:"lang"`
+	} `json:"notification"`
+}
+
+func (p *pusher) note(lang, title, body, to, tag string, badge int) notification {
+	n := notification{WebPush: 8030, Badge: strconv.Itoa(max(0, badge))}
+	n.Notification.Title, n.Notification.Body, n.Notification.Navigate, n.Notification.Tag, n.Notification.Lang = title, wire.Cut(body, 500), p.h.o.PublicURL+to, tag, lang
+	return n
+}
+
+func (p *pusher) send(ctx context.Context, user string, board *client.Board, msgs []*wire.Msg) {
+	w := board.For(user)
+	badge := len(w.Questions) + len(w.Handoffs) + len(w.Reviews)
+	for _, s := range p.of(user) {
+		title, body := client.Heard(msgs, p.h.team(), board, user, func(x string, a ...any) string { return translate(s.Lang, x, a...) })
+		to, tag := "/", ""
+		if len(msgs) == 1 {
+			to, tag = "/m/"+msgs[0].Env.ID, msgs[0].Env.ID
+			if re := msgs[0].Env.Re; re != "" {
+				to = "/m/" + re // the answer, with the question it answers
+			}
+		}
+		go p.deliver(ctx, s, p.note(s.Lang, title, body, to, tag, badge))
+	}
+}
+
+// joined tells whoever invited someone that they came.
+func (p *pusher) joined(by, user, name string) {
+	for _, s := range p.of(by) {
+		go p.deliver(context.Background(), s, p.note(s.Lang, translate(s.Lang, "%s joined %s", name, p.h.team().Name), translate(s.Lang, "Say it to your AI: “Send this to %s.”", name), "/team", "joined-"+user, 0))
+	}
+}
+
+func (p *pusher) allowed(endpoint string) bool {
+	u, err := url.Parse(endpoint)
+	return err == nil && u.Scheme == "https" && u.User == nil && slices.ContainsFunc(p.hosts, func(h string) bool {
+		return u.Host == h || strings.HasPrefix(h, ".") && strings.HasSuffix(u.Host, h)
+	})
+}
+
+func (p *pusher) deliver(ctx context.Context, s subscriber, n notification) error {
+	data, err := json.Marshal(n)
+	if err != nil {
+		return err
+	}
+	for wait := 5 * time.Second; ; wait *= 4 {
+		p.mu.Lock()
+		o := &webpush.Options{
+			HTTPClient: p.http, Subscriber: contact(p.h.o.PublicURL), TTL: 3 * 24 * 3600, Urgency: webpush.UrgencyHigh,
+			VAPIDPublicKey: p.saved.Public, VAPIDPrivateKey: p.saved.Private,
+		}
+		p.mu.Unlock()
+		res, err := webpush.SendNotificationWithContext(ctx, data, &s.Subscription, o)
+		status := 0
+		if err == nil {
+			status = res.StatusCode
+			_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 10_000))
+			res.Body.Close()
+		}
+		switch {
+		case status/100 == 2:
+			return nil
+		case status == 404 || status == 410:
+			// The person turned it off, or the browser is gone.
+			p.drop(func(x subscriber) bool { return x.Endpoint == s.Endpoint })
+			return errors.New("This browser no longer takes notifications.")
+		case status != 0 && status != 429 && status < 500 || wait > 2*time.Minute:
+			log.Printf("push: the service answered %d (%v)", status, err)
+			return fmt.Errorf("The notification service answered %d.", status)
+		}
+		select {
+		case <-time.After(wait):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+// contact is where a push service can find who sends. It wants an https address.
+func contact(public string) string {
+	if strings.HasPrefix(public, "https://") {
+		return public
+	}
+	return "https://github.com/reny1cao/baton"
+}
+
+// subscribe turns notifications on or off for the browser that asks.
+func (h *Hub) subscribe(w http.ResponseWriter, r *http.Request, v *view, auth string) error {
+	s := subscriber{User: v.Me.User, Lang: v.Lang, Auth: auth, IP: h.clientIP(r), Device: thisDevice(r)}
+	if json.NewDecoder(r.Body).Decode(&s.Subscription) != nil || !h.push.allowed(s.Endpoint) {
+		return refuse(400, "This browser gave an address for notifications that Baton does not know.")
+	}
+	p := h.push
+	if r.Method == "DELETE" {
+		p.drop(func(x subscriber) bool { return x.Endpoint == s.Endpoint && x.User == s.User })
+		answer(w, 200, map[string]bool{"on": false})
+		return nil
+	}
+	b, err := h.visit(s.User, auth, s.IP)
+	if err != nil {
+		return err
+	}
+	board, err := b.Board(r.Context())
+	if err != nil {
+		return err
+	}
+	// A test, at once: this is the moment to find out that it does not work.
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	if err := p.deliver(ctx, s, p.note(s.Lang, v.say("Notifications are on"), v.say("You will see this when a teammate needs you."), "/", "on", 0)); err != nil {
+		return refuse(502, "%s", err.Error())
+	}
+	if len(p.of(s.User)) == 0 {
+		p.tell(s.User, board.News(s.User)) // what is there already is on the page
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.saved.Subs = slices.DeleteFunc(p.saved.Subs, func(x subscriber) bool { return x.Endpoint == s.Endpoint })
+	p.saved.Subs = append(p.saved.Subs, s)
+	if err := p.save(); err != nil {
+		return err
+	}
+	p.watch(context.Background(), s.User)
+	answer(w, 200, map[string]bool{"on": true})
+	return nil
+}

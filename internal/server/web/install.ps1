@@ -17,7 +17,7 @@
   [void](New-Item -ItemType Directory -Force $dir)
   $new = Join-Path $dir "new-$PID.exe"
   try {
-    'Downloading Baton'
+    "Getting Baton from $team"
     Invoke-WebRequest "$base/$file" -OutFile $new -UseBasicParsing
     $sums = (Invoke-WebRequest "$base/SHA256SUMS" -UseBasicParsing).Content
     if ($sums -is [byte[]]) { $sums = [Text.Encoding]::ASCII.GetString($sums) }

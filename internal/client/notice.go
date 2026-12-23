@@ -70,68 +70,159 @@ func first(s ...string) string {
 	return ""
 }
 
-// outcome is said only where the words of the message may not say it themselves.
-func outcome(e *Envelope) string {
-	switch {
-	case e.Kind == Assign && len(e.Tasks) == 1:
-		return "New task"
-	case e.Kind == Assign:
-		return fmt.Sprintf("%d new tasks", len(e.Tasks))
-	case e.Kind == Claim:
-		return "Picked up"
-	case e.Verdict != "":
-		return map[string]string{"approve": "Approved", "request_changes": "Changes requested"}[e.Verdict]
-	case e.Status != "":
-		s := Words(e.Status)
-		return strings.ToUpper(s[:1]) + s[1:]
+// Say puts a sentence in the reader's language. English is the key.
+type Say func(sentence string, args ...any) string
+
+// English is what computers show. Phones and browsers follow their owner's language.
+func English(sentence string, args ...any) string {
+	if len(args) == 0 {
+		return sentence
 	}
-	return ""
+	return fmt.Sprintf(sentence, args...)
 }
 
-// asMail is a message the way a mail app lists it: its subject, and how it begins.
-func asMail(m *Msg, b *Board, me string) (subject, text string) {
-	e := &m.Env
-	for _, t := range b.unblocked[e.ID] {
-		if t.Owner == me {
-			return flat(t.Title), "Ready to start: the work it waited for is done"
-		}
-	}
+// Happened is a message as one sentence about people, and what it is about:
+// "Alex hands you work" and "Payment retries, second half".
+func Happened(m *Msg, t *Team, b *Board, me string, say Say) (what, about string) {
+	e, who := &m.Env, t.Named(m.From)
 	p := e.Packet
 	if p == nil {
 		p = &Packet{}
 	}
-	about := ""
-	if t := b.Tasks[e.Re]; t != nil {
-		about = t.Title
-	} else if o := b.ByID[e.Re]; o != nil {
-		if o.Env.Packet != nil {
-			about = o.Env.Packet.Title
+	for _, x := range b.unblocked[e.ID] {
+		if x.Owner == me {
+			return say("You can start now"), flat(x.Title)
 		}
-		about = first(about, o.Env.Body)
 	}
-	if about != "" {
-		subject = "Re: " + about
-	} else {
-		subject = first(p.Title, strings.Join(each(e.Tasks, func(t Task) string { return t.Title }), ", "))
+	task := b.Tasks[e.Re]
+	about = b.title(e.Re)
+	switch e.Kind {
+	case Question:
+		if e.Wants == "handoff" {
+			return say("%s asks you to hand over", who), first(about, e.Body)
+		}
+		return say("%s asks you", who), e.Body
+	case Handoff:
+		return say("%s hands you work", who), p.Title
+	case Answer:
+		return say("%s answers you", who), about
+	case Assign:
+		var mine, check []string
+		for _, x := range e.Tasks {
+			if x.Owner == me {
+				mine = append(mine, x.Title)
+			} else if x.Reviewer == me {
+				check = append(check, x.Title)
+			}
+		}
+		if len(mine) == 1 {
+			return say("%s gives you a task", who), mine[0]
+		}
+		if len(mine) > 1 {
+			return say("%s gives you %d tasks", who, len(mine)), strings.Join(mine, ", ")
+		}
+		if len(check) > 0 {
+			return say("%s counts on your review", who), strings.Join(check, ", ")
+		}
+		return say("%s gave out tasks", who), strings.Join(each(e.Tasks, func(x Task) string { return x.Title }), ", ")
+	case Claim:
+		return say("%s picked this up", who), about
+	case Review:
+		switch e.Verdict {
+		case "approve":
+			return say("%s approves", who), about
+		case "request_changes":
+			return say("%s asks for changes", who), about
+		}
+		return say("%s comments", who), about
+	case TaskUpdate:
+		switch {
+		case task != nil && task.Reviewer == me && (e.Status == "ready_for_review" || e.Status == "done"):
+			return say("%s wants your review", who), about
+		case e.Status == "blocked":
+			return say("%s is stuck", who), about
+		case e.Status == "done":
+			return say("%s finished", who), about
+		case e.Status == "ready_for_review":
+			return say("%s is ready for review", who), about
+		case e.Status == "cancelled":
+			return say("%s cancelled a task", who), about
+		}
+		return say("%s is working on it", who), about
+	case Share:
+		if e.Share != nil && e.Share.Type == "design" {
+			if e.Share.Final {
+				return say("%s settled a design", who), p.Title
+			}
+			return say("%s proposes a design", who), p.Title
+		}
+		if e.Share != nil && e.Share.Type == "checkpoint" {
+			return say("%s saved where work stands", who), p.Title
+		}
+		return say("%s shared with the team", who), p.Title
 	}
-	says := first(e.Body, p.Intent, p.Context)
-	if says == "" && len(e.Tasks) == 1 {
-		says = e.Tasks[0].Detail
+	return say("%s writes", who), first(about, p.Title)
+}
+
+// title is what a task or message is called.
+func (b *Board) title(id string) string {
+	if t := b.Tasks[id]; t != nil {
+		return t.Title
 	}
-	if p.NeededBy != "" {
-		says = "Needed by " + p.NeededBy + ". " + flat(says)
+	if o := b.ByID[id]; o != nil && o.Env.Packet != nil && o.Env.Packet.Title != "" {
+		return o.Env.Packet.Title
+	} else if o != nil {
+		return o.Env.Body
 	}
-	return Cut(flat(subject), 100), Cut(Join(": ", outcome(e), flat(says)), 200)
+	return ""
+}
+
+// words is how a message begins, where its sentence and title do not say it.
+func words(e *Envelope, me string) string {
+	p := e.Packet
+	if p == nil {
+		p = &Packet{}
+	}
+	s := e.Body
+	if e.Kind == Question {
+		s = ""
+	}
+	s = first(s, p.Intent, p.Context)
+	if e.Kind == Assign {
+		var mine []Task
+		for _, x := range e.Tasks {
+			if x.Owner == me {
+				mine = append(mine, x)
+			}
+		}
+		if len(mine) == 1 {
+			s = mine[0].Detail
+		}
+	}
+	return flat(s)
 }
 
 // popupText is one notification, however many messages: coming back from holiday must not mean fifty of them.
-func popupText(msgs []*Msg, t *Team, b *Board, me string) (title, body string) {
+func popupText(msgs []*Msg, t *Team, b *Board, me string, say Say) (title, body string) {
 	if len(msgs) == 1 {
-		subject, text := asMail(msgs[0], b, me)
-		if subject != "" && text != "" {
-			return t.Named(msgs[0].From) + ": " + subject, text
+		m := msgs[0]
+		what, about := Happened(m, t, b, me, say)
+		about, says := Cut(flat(about), 200), words(&m.Env, me)
+		if p := m.Env.Packet; p != nil && p.NeededBy != "" {
+			says = Join(". ", say("Needed by %s", flat(p.NeededBy)), says)
 		}
-		return t.Named(msgs[0].From), first(subject, text, `Ask your AI: "Anything for me?"`)
+		if re := flat(b.title(m.Env.Re)); m.Env.Kind == Question && re != "" && re != about {
+			says = say("About: %s", re)
+		}
+		says = Cut(says, 200)
+		if m.Env.Kind == Answer || m.Env.Kind == Note {
+			// What was said is the news. What it is about comes after.
+			if about != "" && says != "" {
+				about = say("About: %s", about)
+			}
+			return Cut(what, 100), first(Join("\n", says, about), say(`Ask your AI: "Anything for me?"`))
+		}
+		return Cut(what, 100), first(Join("\n", about, says), say(`Ask your AI: "Anything for me?"`))
 	}
 	var people []string
 	for _, m := range msgs {
@@ -139,13 +230,14 @@ func popupText(msgs []*Msg, t *Team, b *Board, me string) (title, body string) {
 			people = append(people, n)
 		}
 	}
-	title = fmt.Sprintf("%d new from %s", len(msgs), strings.Join(people[:min(3, len(people))], ", "))
+	names := strings.Join(people[:min(3, len(people))], ", ")
+	title = say("%d new from %s", len(msgs), names)
 	if len(people) > 3 {
-		title += " and others"
+		title = say("%d new from %s and others", len(msgs), names)
 	}
 	return title, strings.Join(each(msgs[max(0, len(msgs)-3):], func(m *Msg) string {
-		subject, text := asMail(m, b, me)
-		return t.Named(m.From) + ": " + first(subject, text)
+		what, about := Happened(m, t, b, me, say)
+		return Join(": ", what, Cut(flat(first(about, words(&m.Env, me))), 100))
 	}), "\n")
 }
 
@@ -282,13 +374,24 @@ func (b *Baton) showNew(ctx context.Context) ([]*Msg, error) {
 	if err != nil {
 		return nil, err
 	}
-	fresh := board.news(b.Me())
-	if c, err := LoadConfig(); err != nil || c.Quiet() || len(fresh) == 0 {
+	c, err := LoadConfig()
+	if err != nil || c.Quiet() {
 		return nil, err
 	}
 	t, err := b.Team(ctx)
 	if err != nil {
 		return nil, err
+	}
+	// Whoever invited someone wants to know that they came.
+	for _, m := range t.Members {
+		at, err := time.Parse(time.RFC3339, m.JoinedAt)
+		if err == nil && m.By == b.Me() && m.User != b.Me() && time.Since(at) < 24*time.Hour && len(once("shown", []string{"joined:" + m.User + m.JoinedAt})) > 0 {
+			Popup(fmt.Sprintf("%s joined %s", m.Name, t.Name), fmt.Sprintf("Say to your AI: “Send this to %s.”", m.Name))
+		}
+	}
+	fresh := board.news(b.Me())
+	if len(fresh) == 0 {
+		return nil, nil
 	}
 	show := onceMsgs("shown", fresh)
 	if slices.ContainsFunc(show, func(m *Msg) bool { return t.Named(m.From) == m.From }) {
@@ -297,7 +400,7 @@ func (b *Baton) showNew(ctx context.Context) ([]*Msg, error) {
 		}
 	}
 	if len(show) > 0 {
-		title, body := popupText(show, t, board, b.Me())
+		title, body := popupText(show, t, board, b.Me(), English)
 		Popup(title, body)
 	}
 	return show, nil

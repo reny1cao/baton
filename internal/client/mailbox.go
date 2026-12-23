@@ -301,6 +301,9 @@ func (b *Mailbox) load(ctx context.Context, ids []string) error {
 }
 
 func (b *Mailbox) save() {
+	if b.path == "" {
+		return // a browser's visit
+	}
 	data, _ := json.Marshal(mailCache{cacheVersion, b.address, b.state, b.list()})
 	_ = writePrivate(b.path, data)
 }

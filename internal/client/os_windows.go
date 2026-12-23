@@ -58,3 +58,10 @@ func popup(title, body string) error {
 
 // forgetPopups undoes what showing notifications left outside Baton's own folder.
 func forgetPopups() { _ = powershell(`Remove-Item '` + registryKey + `' -Recurse`) }
+
+// terminalColors turns them on: Windows consoles have them, and off until asked.
+func terminalColors() bool {
+	h := windows.Handle(os.Stdout.Fd())
+	var mode uint32
+	return windows.GetConsoleMode(h, &mode) == nil && windows.SetConsoleMode(h, mode|windows.ENABLE_VIRTUAL_TERMINAL_PROCESSING) == nil
+}

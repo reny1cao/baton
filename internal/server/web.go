@@ -4,11 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
-	"crypto/rand"
 	"embed"
-	"encoding/base64"
-	"html"
-	"net/http"
 	"regexp"
 	"strings"
 )
@@ -65,17 +61,4 @@ func (h *Hub) commands(link string) (unix, windows string) {
 	_, token, _ := strings.Cut(link, "#")
 	return "curl -fsSL " + h.o.PublicURL + "/install.sh | BATON_INVITE=" + token + " sh",
 		"$env:BATON_INVITE='" + token + "'; irm " + h.o.PublicURL + "/install.ps1 | iex"
-}
-
-func joinPage(w http.ResponseWriter, team string) {
-	b := make([]byte, 16)
-	_, _ = rand.Read(b)
-	nonce := base64.RawURLEncoding.EncodeToString(b)
-	h := w.Header()
-	h.Set("Content-Type", "text/html; charset=utf-8")
-	h.Set("Referrer-Policy", "no-referrer")
-	h.Set("X-Frame-Options", "DENY")
-	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'nonce-"+nonce+"'; script-src 'nonce-"+nonce+"'; base-uri 'none'")
-	page, _ := web.ReadFile("web/join.html")
-	_, _ = strings.NewReplacer("@TEAM@", html.EscapeString(team), "@NONCE@", nonce).WriteString(w, string(page))
 }

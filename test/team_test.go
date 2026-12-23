@@ -87,11 +87,11 @@ func teammate(t *testing.T, root, user string) *person {
 	return &person{t: t, home: home, env: []string{"HOME=" + home, "PATH=" + filepath.Join(root, "bin") + ":/usr/bin:/bin", "BATON_PASSWORD_STORE=file"}}
 }
 func (p *person) popups() []string {
-	return strings.Split(strings.TrimSpace(read(p.home, "popups")), "\n")
+	return strings.Split(strings.TrimSpace(read(p.home, "popups")), "\n") // each on one line: see notify-send below
 }
 func (p *person) join(line string) {
 	p.t.Helper()
-	if out, ok := p.run(nil, "sh", "-c", line); !ok || !strings.Contains(out, "Joined Rocket as ") {
+	if out, ok := p.run(nil, "sh", "-c", line); !ok || !strings.Contains(out, "You're on Rocket, ") {
 		p.t.Fatal(out)
 	}
 }
@@ -100,7 +100,14 @@ func (p *person) cursor(extra ...string) tools {
 	return p.agent(command{filepath.Join(p.home, ".baton", "bin", "baton"), []string{"mcp"}}, "cursor", extra...)
 }
 
-var inviteLine = regexp.MustCompile(`curl -fsSL \S+/install\.sh \| BATON_INVITE=\S+ sh`)
+// inviteLine is what the page of an invite shows for a terminal.
+func inviteLine(said string) string {
+	m := regexp.MustCompile(`(\S+)/join#(\S+)`).FindStringSubmatch(said)
+	if m == nil {
+		return "echo no link in: " + strconv.Quote(said)
+	}
+	return "curl -fsSL " + m[1] + "/install.sh | BATON_INVITE=" + m[2] + " sh"
+}
 
 func TestTeam(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
@@ -108,7 +115,7 @@ func TestTeam(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Stands in for the desktop: writes down every notification, and on whose computer.
-	write(t, filepath.Join(root, "bin", "notify-send"), "#!/bin/sh\nwhile [ $# -gt 2 ]; do shift; done\nprintf \"%s | %s\\n\" \"$1\" \"$2\" >> \"$HOME/popups\"\n")
+	write(t, filepath.Join(root, "bin", "notify-send"), "#!/bin/sh\nwhile [ $# -gt 2 ]; do shift; done\nprintf \"%s | %s\\n\" \"$1\" \"$(printf %s \"$2\" | tr '\\n' /)\" >> \"$HOME/popups\"\n")
 	_ = os.Chmod(filepath.Join(root, "bin", "notify-send"), 0o755)
 
 	dir := filepath.Join(root, "server")
@@ -132,9 +139,9 @@ func TestTeam(t *testing.T) {
 	})
 	out := deploy("--team", "Rocket", "--owner", "renyi", "--name", "Renyi")
 	r, a, d := teammate(t, root, "renyi"), teammate(t, root, "alex"), teammate(t, root, "dana")
-	r.join(inviteLine.FindString(out)) // the printed line, as it is
+	r.join(regexp.MustCompile(`curl -fsSL \S+/install\.sh \| BATON_INVITE=\S+ sh`).FindString(out)) // the printed line, as it is
 	invite := func(user string, more ...string) string {
-		return inviteLine.FindString(r.baton(append([]string{"invite", user}, more...)...))
+		return inviteLine(r.baton(append([]string{"invite", user}, more...)...))
 	}
 	a.join(invite("alex", "--name", "Alex Kim", "--knows", "api,billing"))
 	d.join(invite("dana", "--name", "Dana Lee"))
@@ -167,7 +174,7 @@ func TestTeam(t *testing.T) {
 		if ok {
 			t.Error("twice")
 		}
-		want(t, out, "already used or has expired")
+		want(t, out, "was used already")
 		bin := filepath.Join(a.home, ".baton", "bin", "baton")
 		for _, args := range [][]string{{"invite", "mallory"}, {"invite", "alex", "--admin"}} {
 			out, _ := a.run(nil, bin, args...)
@@ -200,7 +207,9 @@ func TestTeam(t *testing.T) {
 		})
 		want(t, sent, "1 changed file not committed and 1 commit not pushed")
 		h := id(t, sent, "h")
-		if d := eventually(t, "a notification", 10*time.Second, func() bool { return slices.Contains(r.popups(), "Alex Kim: Retry logic | Stop losing webhooks") }); d > 2*time.Second {
+		if d := eventually(t, "a notification", 10*time.Second, func() bool {
+			return slices.Contains(r.popups(), "Alex Kim hands you work | Retry logic/Stop losing webhooks")
+		}); d > 2*time.Second {
 			t.Error("too slow:", d)
 		}
 		// In Claude Code, the next message the user types brings it up, once, and never in a scripted run.
@@ -231,19 +240,21 @@ func TestTeam(t *testing.T) {
 		wantNot(t, renyi.ok(t, "inbox", nil), h)
 		eventually(t, "a notification", 10*time.Second, func() bool {
 			return slices.ContainsFunc(a.popups(), func(s string) bool {
-				return strings.HasPrefix(s, "Renyi: Re: Retry logic | Picked up: Goal: no lost webhooks.")
+				return strings.HasPrefix(s, "Renyi picked this up | Retry logic/Goal: no lost webhooks.")
 			})
 		})
 		wantNot(t, dana.ok(t, "inbox", nil), h) // it was between those two
 
 		// A follow-up. Alex is told, and can go back to the session that knows the answer.
 		q := id(t, renyi.ok(t, "ask", in{"about": h, "question": "When do retries stop?"}), "q")
-		eventually(t, "a notification", 10*time.Second, func() bool { return slices.Contains(a.popups(), "Renyi: Re: Retry logic | When do retries stop?") })
+		eventually(t, "a notification", 10*time.Second, func() bool {
+			return slices.Contains(a.popups(), "Renyi asks you | When do retries stop?/About: Retry logic")
+		})
 		want(t, alex.ok(t, "read", in{"id": q}), "cd "+filepath.Join(a.home, "work")+" && claude --fork-session --resume session-of-alex")
 		wantNot(t, writer.ok(t, "read", in{"id": q}), "claude --") // not said inside that very session
 		writer.ok(t, "reply", in{"id": q, "body": "After 5 attempts."})
 		eventually(t, "a notification", 10*time.Second, func() bool {
-			return slices.Contains(r.popups(), "Alex Kim: Re: When do retries stop? | After 5 attempts.")
+			return slices.Contains(r.popups(), "Alex Kim answers you | After 5 attempts./About: When do retries stop?")
 		})
 		want(t, renyi.ok(t, "inbox", in{"query": "exponentially overloaded"}), h)
 	})
@@ -456,7 +467,7 @@ func TestTeam(t *testing.T) {
 		want(t, reviewer.ok(t, "review", in{"id": task, "verdict": "approve", "comments": "Ran them all"}), "| done |")
 		want(t, alex.ok(t, "project", in{"name": "checkout-v2"}), "1 done")
 		eventually(t, "Dana hears that she can start", 10*time.Second, func() bool {
-			return slices.ContainsFunc(d.popups(), func(s string) bool { return strings.Contains(s, ": Page | Ready to start") }) || rows[0][4] == "Dana Lee"
+			return slices.ContainsFunc(d.popups(), func(s string) bool { return strings.HasPrefix(s, "You can start now | Page") }) || rows[0][4] == "Dana Lee"
 		})
 		want(t, dana.ok(t, "inbox", nil), "ready to start")
 	})
@@ -606,7 +617,7 @@ func TestTeam(t *testing.T) {
 	t.Run("one person can use many computers", func(t *testing.T) {
 		for i := range 7 {
 			p := teammate(t, root, fmt.Sprint("renyi-", i))
-			p.join(inviteLine.FindString(r.baton("device")))
+			p.join(inviteLine(r.baton("device")))
 		}
 		if n := strings.Count(r.baton("devices"), ", added "); n != 8 {
 			t.Error(n)

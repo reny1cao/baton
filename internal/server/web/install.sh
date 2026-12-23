@@ -26,7 +26,7 @@ main() {
   new="$dir/new-$$$ext"
   trap 'rm -f "$new"' EXIT
   trap 'exit 1' INT TERM HUP
-  echo "Downloading Baton"
+  echo "Getting Baton from $team"
   get "$base/$file" >"$new"
   want=$(get "$base/SHA256SUMS" | awk -v f="$file" '$2 == f || $2 == "*" f { print $1 }')
   have=$(sha "$new")

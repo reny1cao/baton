@@ -40,8 +40,28 @@ func stand(t *testing.T, proxied bool) (hub *httptest.Server, asked func() []str
 			fmt.Fprint(w, `{"methodResponses":[["x:Account/query",{"ids":["1","2"]},"0"]]}`)
 		case has("x:Account/get"):
 			fmt.Fprint(w, `{"methodResponses":[["x:Account/get",{"list":[{"id":"1","emailAddress":"dana@t.i"},{"id":"2","emailAddress":"left@t.i","description":"Lee"}]},"0"]]}`)
-		case len(body) > 0:
-			fmt.Fprint(w, `{"methodResponses":[]}`)
+		case has("x:Account/query"):
+			fmt.Fprint(w, `{"methodResponses":[["x:Account/query",{"ids":[]},"0"]]}`)
+		case has("x:Domain/query"):
+			fmt.Fprint(w, `{"methodResponses":[["x:Domain/query",{"ids":["d"]},"0"]]}`)
+		case has("x:Account/set"):
+			fmt.Fprint(w, `{"methodResponses":[["x:Account/set",{"created":{"a":{"id":"3"}}},"0"]]}`)
+		case has("x:AppPassword/set"):
+			fmt.Fprint(w, `{"methodResponses":[["x:AppPassword/set",{"created":{"p":{"id":"dev1","secret":"right"}}},"0"]]}`)
+		case len(body) > 0: // an empty mailbox
+			var in struct{ MethodCalls [][3]json.RawMessage }
+			_ = json.Unmarshal(body, &in)
+			out := []string{}
+			for i, m := range in.MethodCalls {
+				a := map[string]string{
+					`"Mailbox/get"`:  `{"list":[{"id":"d","role":"drafts"},{"id":"s","role":"sent"},{"id":"i","role":"inbox"}]}`,
+					`"Identity/get"`: `{"list":[{"id":"i","email":"` + user + `"}]}`,
+				}[string(m[0])]
+				if a != "" {
+					out = append(out, fmt.Sprintf(`[%s,%s,"%d"]`, m[0], a, i))
+				}
+			}
+			fmt.Fprintf(w, `{"methodResponses":[%s]}`, strings.Join(out, ","))
 		default:
 			fmt.Fprintf(w, `{"username":%q,"accounts":{"a":{}},"apiUrl":"/jmap/"}`, user)
 		}

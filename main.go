@@ -22,24 +22,30 @@ import (
 // version is set when a release is built.
 var version = "0.2.0"
 
-const help = `baton %s: your team's AI agents, working together.
+const help = `Baton %s. Your team's AI tools hand each other work.
 
-Start a team
-  baton deploy [--domain team.example.com | --url https://…] [--team NAME] [--owner USER]
-  baton invite USER [--name "Alex Kim"] [--role "Backend"] [--knows api,auth] [--admin] [--again]
+Say it to your AI: "Send this to Alex." "Ask Alex about the API." "Anything for me?"
 
-Every day (your AI tools do this for you)
-  baton inbox                What is waiting for you
-  baton read ID              A conversation or task
+See it yourself
+  baton open                 The team in your browser: what waits for you, who does what
+  baton phone                The same on your phone, with notifications
+  baton inbox                What waits for you, here in the terminal
+  baton read ID              One message with everything said about it
   baton search WORDS         Find a message
   baton project [NAME]       One project, or all of them
   baton team                 Who is on the team
+
+Bring people in
+  baton invite "Alex Kim"    A link to send them
+                             [--role "Backend"] [--knows api,auth] [--admin] [--again]
+  baton deploy               Start a team server
+                             [--domain team.example.com | --url https://…] [--team NAME] [--owner USER]
 
 Settings
   baton profile [--name …] [--role …] [--knows a,b]
   baton notify [on | off]    Tell you when something arrives. Alone, it shows a test
   baton clients [--add ID | --print]   AI tools set up on this computer
-  baton device               Add another computer of yours
+  baton device               A link for another computer of yours
   baton devices [USER] | baton revoke USER [DEVICE]
   baton doctor               Check everything
   baton resend               Send again what the server once refused
@@ -106,17 +112,12 @@ func confirm(question string, yes bool) bool {
 
 const unchanged = "Nothing changed. Add --yes to do it without asking."
 
-type invitation struct {
-	Command, Windows, Link string
-	Hours                  int
-}
-
-func show(i invitation) {
-	if i.Windows == "" { // a server from before this existed
-		say("  %s", i.Command)
-		return
+// here is a warning for a team server that others cannot reach yet.
+func here(url string) string {
+	if !client.IsLoopback(url) {
+		return ""
 	}
-	say("  Mac or Linux, in a terminal:\n\n%s\n\n  Windows, in PowerShell:\n\n%s\n\n  Or open this, which shows the right one:\n\n%s", i.Command, i.Windows, i.Link)
+	return "\n\nOnly this computer can open that for now. To let others in, run deploy again with --domain or --url (see the README)."
 }
 
 func run(ctx context.Context, cmd string, args []string, o options) error {
@@ -172,15 +173,11 @@ func run(ctx context.Context, cmd string, args []string, o options) error {
 		if err != nil {
 			return err
 		}
-		say("\nThe team server is running.")
-		if o.domain == "" && (o.url == "" || client.IsLoopback(o.url)) && (i == nil || strings.Contains(i.Unix, "http://localhost")) {
-			say("Only this computer can reach it for now. To let the team in, run deploy again with --domain or --url (see the README).")
-		}
-		if i == nil {
-			say("People, mail and settings were kept. Everyone can get this version with: baton update")
+		if i.Link == "" {
+			say("\n%s\n\nPeople, mail and settings were kept. Everyone gets this version with: baton update%s", client.Headline(i.Team+" is up to date."), here(i.URL))
 			return nil
 		}
-		say("\nJoin it yourself by pasting this. It works once, for 48 hours.\n\n  Mac or Linux:\n\n%s\n\n  Windows, in PowerShell:\n\n%s\n\nThen invite people with: baton invite alex --name \"Alex Kim\" --knows api,auth", i.Unix, i.Windows)
+		say("\n%s\n\nOpen this link to be its first member. Then invite the others from the page.\n\n%s\n\nIt works once, for 48 hours. No browser at hand? Paste this into a terminal instead:\n%s%s", client.Headline(i.Team+" is running."), i.Link, i.Unix, here(i.URL))
 		return nil
 	case "doctor":
 		bad, err := client.Doctor(ctx, say)
@@ -207,7 +204,7 @@ func run(ctx context.Context, cmd string, args []string, o options) error {
 	case "langmail":
 		return langmail()
 	}
-	known := []string{"resend", "invite", "device", "team", "profile", "inbox", "read", "search", "project", "devices", "revoke"}
+	known := []string{"resend", "open", "phone", "invite", "device", "team", "profile", "inbox", "read", "search", "project", "devices", "revoke"}
 	if !slices.Contains(known, cmd) {
 		return fmt.Errorf("Unknown command %q.\n\n"+help, cmd, version)
 	}
@@ -217,29 +214,40 @@ func run(ctx context.Context, cmd string, args []string, o options) error {
 		return err
 	}
 	switch cmd {
+	case "open":
+		return b.Open(ctx, say)
+	case "phone":
+		return b.Phone(ctx, say)
 	case "invite", "device":
 		body := map[string]any{"user": b.Me()}
 		if cmd == "invite" {
 			if arg(0) == "" {
-				return usage(`invite USER [--name "Alex Kim"] [--role …] [--knows a,b] [--again]`)
+				return usage(`invite "Alex Kim" [--role …] [--knows a,b] [--admin] [--again]`)
 			}
-			body["user"] = server.ToUsername(arg(0))
+			// "Alex Kim" is a name, and "alex" a username.
+			if first, _, more := strings.Cut(strings.TrimSpace(strings.Join(args, " ")), " "); more {
+				body["user"], body["name"] = server.ToUsername(first), strings.Join(args, " ")
+			} else {
+				body["user"] = server.ToUsername(first)
+			}
 			for k, v := range map[string]any{"name": o.name, "role": o.role, "knows": split(o.knows), "admin": o.admin, "hours": o.hours, "again": o.again} {
 				if o.given[k] {
 					body[k] = v
 				}
 			}
 		}
-		var i invitation
+		var i client.Link
 		if err := b.Hub.Call(ctx, "POST", "/api/invites", body, &i); err != nil {
 			return err
 		}
 		if cmd == "device" {
-			say("Paste one of these on your other computer. It works once, for %d hours.\n", i.Hours)
-		} else {
-			say("Send one of these to them privately. It works once, for %d hours.\n", i.Hours)
+			say("%s\n\n%s\n\nOr paste this into its terminal:\n%s\n\nEither works once, for %d hours.%s", client.Headline("Open this on your other computer."), i.Link, i.Command, i.Hours, here(i.Link))
+			return nil
 		}
-		show(i)
+		if i.Text == "" { // a server from before invites had words
+			i.Text = i.Link
+		}
+		say("%s\n\n%s\n\nIt works once, for %d hours, on a phone or a computer. You will be told when they are in.%s", client.Headline("Send this to them, privately."), i.Text, i.Hours, here(i.Link))
 	case "resend":
 		return b.Resend(ctx, say)
 	case "team":
@@ -247,7 +255,7 @@ func run(ctx context.Context, cmd string, args []string, o options) error {
 		if err != nil {
 			return err
 		}
-		say("%s\n%s", t.Name, t.List())
+		say("%s\n\n%s", client.Headline(t.Name), t.List())
 	case "profile":
 		change := map[string]any{}
 		for k, v := range map[string]any{"name": o.name, "role": o.role, "knows": split(o.knows)} {

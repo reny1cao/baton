@@ -129,3 +129,5 @@ func macApp(dir string) (string, error) {
 	_ = quietly(lsregister, os.Environ(), "-f", app)
 	return program, nil
 }
+
+func terminalColors() bool { return true }

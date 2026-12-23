@@ -314,8 +314,8 @@ func TestTheLineFromAnInvite(t *testing.T) {
 	if !ok {
 		t.Fatal(out)
 	}
-	want(t, out, "Joined Team as lei@team.internal", "✓ Claude Code", "✓ Cursor", "✓ Codex", "You should see a test notification")
-	wantNot(t, out, "secret-of-lei")
+	want(t, out, "You're on Team, ", "✓ Claude Code", "✓ Cursor", "✓ Codex", "A test notification should be on your screen now", "Restart ", "Who is on my team?")
+	wantNot(t, out, "secret-of-lei", "\x1b[") // colours only where a person looks
 	if n, _ := os.ReadDir(filepath.Join(p.home, ".baton", "bin")); len(n) != 1 {
 		t.Error("the download was left behind", n)
 	}

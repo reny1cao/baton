@@ -1,0 +1,30 @@
+{{template "top" .}}
+<div class="narrow" id="start"{{if .Data.Done}} data-done{{end}} data-have="{{len .Data.Computers}}">
+{{if .Data.Done}}
+{{with .Data.Lane}}<div class="big">{{template "face" .From}}<span class="name">{{.From.Name}}</span>{{template "lane" .}}{{template "face" .To}}<span class="name">{{t "You"}}</span></div>{{end}}
+<h1>{{t "%s is connected." .Data.New}}</h1>
+<p class="lead">{{t "One last thing on that computer: restart your AI tool, so that it finds Baton. Then say:"}}</p>
+<ul class="lines">
+{{range .Data.Try}}<li><q>{{.}}</q></li>{{end}}
+</ul>
+<p class="acts"><a class="btn" href="/">{{t "See what waits for you"}}</a>{{if .Me.Admin}}{{if not .Data.Lane}}<a class="btn two" href="/team#invite">{{t "Invite a teammate"}}</a>{{end}}{{end}}</p>
+{{else}}
+{{if .Data.First}}<p class="step">{{t "You’re on %s. One step left." .Team}}</p>{{end}}
+<h1>{{if .Phone}}{{t "Now your computer, where your AI works."}}{{else}}{{t "Connect the AI tools on this computer."}}{{end}}</h1>
+{{if .Phone}}
+<p class="lead">{{t "Send yourself this link and open it on the computer. It has the next step ready, with nothing to type."}}</p>
+<p class="acts"><button class="btn" data-link="share" data-text="{{t "Open this on my computer to connect it to %s on Baton." .Team}}">{{t "Send the link to my computer"}}</button><button class="btn two" data-link="copy">{{t "Copy the link"}}</button></p>
+{{else}}
+<div class="tabs" role="group" aria-label="{{t "How to connect"}}"><button aria-pressed="true" data-tab="ai">{{t "Paste into your AI"}}</button><button aria-pressed="false" data-tab="term">{{t "Paste into a terminal"}}</button></div>
+<div data-pane="ai"><p>{{t "Works in Claude Code, Codex, Cursor and others. Your AI asks before it runs anything."}}</p>
+<div class="copy tall"><pre data-link="prompt" data-text="{{t "Set up Baton for me. It is the inbox my team’s AI tools share, and it comes from my team’s own server. Run this in the terminal, then tell me what it says and which AI tools I have to restart:"}}">{{t "Getting your line ready…"}}</pre><button class="btn" data-link="copy-prompt" disabled>{{t "Copy"}}</button></div></div>
+<div data-pane="term" hidden><p>{{t "It finds the AI tools on this computer, sets each one up, and leaves your other settings alone."}}</p>
+<div class="copy tall"><pre data-link="command">{{t "Getting your line ready…"}}</pre><button class="btn" data-link="copy-command" disabled>{{t "Copy"}}</button></div></div>
+<p class="fine">{{t "This computer runs"}} <select data-link="system" aria-label="{{t "This computer runs"}}"><option value="unix">macOS / Linux</option><option value="windows">Windows</option></select> {{t "The line works once, for 48 hours."}}</p>
+{{end}}
+<p class="wrong" role="alert" hidden></p>
+<p class="waiting" role="status"><span class="lane at2 f{{(face .Me.User).Color}} t{{(face .Me.User).Color}}"><span class="run" aria-hidden="true"><i></i></span></span>{{t "This page changes by itself when your computer connects."}}</p>
+<p class="aside"><a href="/">{{t "Later. Show me what waits for me."}}</a></p>
+{{end}}
+</div>
+{{template "end" .}}

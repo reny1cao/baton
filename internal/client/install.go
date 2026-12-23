@@ -189,8 +189,7 @@ func JoinTeam(ctx context.Context, o JoinOptions, say Printer) error {
 		return err
 	}
 	// Save first: the invite works once, so nothing after this may lose the password.
-	where, err := SavePassword(j.Address, j.Password)
-	if err != nil {
+	if _, err := SavePassword(j.Address, j.Password); err != nil {
 		return err
 	}
 	c := &Config{URL: url, Team: j.Team, User: j.User, Address: j.Address, Device: device}
@@ -200,15 +199,20 @@ func JoinTeam(ctx context.Context, o JoinOptions, say Printer) error {
 	if err := c.Save(); err != nil {
 		return err
 	}
-	say("Joined %s as %s.", j.Team, j.Address)
-	say("Password for this device: %s. It is not in any AI tool's settings.\n", where)
-	if err := setUp(o.Tools, say); err != nil {
-		return err
-	}
 	b, err := Connect(c, j.Password)
 	if err != nil {
 		return err
 	}
+	name := j.User
+	if t, err := b.Team(ctx); err == nil {
+		name = firstWord(t.Named(j.User))
+	}
+	say("%s\n", Headline(fmt.Sprintf("You're on %s, %s.", j.Team, name)))
+	tools, err := setUp(o.Tools, say)
+	if err != nil {
+		return err
+	}
+	// The first look reads all mail there is, so that the first question is answered at once.
 	if _, err := b.Board(ctx); err != nil {
 		return err
 	}
@@ -216,22 +220,41 @@ func JoinTeam(ctx context.Context, o JoinOptions, say Printer) error {
 		say("")
 		TestPopup(say)
 	}
-	say("\nRestart those tools, then try: \"Who is on my team?\" or \"Anything for me in Baton?\"")
+	say("\n%s %s", bold("Restart "+tools+"."), `Then say: "Who is on my team?"`)
+	say("%s", dim("To see it in a browser: "+CommandName()+" open. On your phone: "+CommandName()+" phone."))
 	return nil
 }
 
-func setUp(only []string, say Printer) error {
+func firstWord(s string) string { f, _, _ := strings.Cut(strings.TrimSpace(s), " "); return f }
+
+// andList is "Cursor", "Cursor and Codex" or "Cursor, Codex and Gemini CLI".
+func andList(s []string) string {
+	if len(s) < 2 {
+		return strings.Join(s, "")
+	}
+	return strings.Join(s[:len(s)-1], ", ") + " and " + s[len(s)-1]
+}
+
+// setUp puts Baton into the AI tools, and says which ones have to be restarted.
+func setUp(only []string, say Printer) (restart string, err error) {
 	if err := installSelf(); err != nil {
-		return fmt.Errorf("Baton could not be copied to %s: %w", program(), err)
+		return "", fmt.Errorf("Baton could not be copied to %s: %w", program(), err)
 	}
 	installCommand()
-	say("AI tools set up:")
-	ShowTools(Install(ThisLaunch(), only), say)
+	results := Install(ThisLaunch(), only)
+	ShowTools(results, say)
+	var names []string
+	for _, r := range results {
+		if r.Err == nil {
+			names = append(names, r.Tool.Name)
+		}
+	}
+	restart = first(andList(names), "your AI tool")
 	// The first version was a Node program in this folder. Nothing starts it any more.
 	if exists(Home("app", "dist", "baton.mjs")) {
 		os.RemoveAll(Home("app"))
 	}
-	return nil
+	return restart, nil
 }
 
 // SetUp puts the running program in place: after an update, or before there is a team.
@@ -241,13 +264,15 @@ func SetUp(version string, say Printer) error {
 			return err
 		}
 		installCommand()
-		say("Baton %s is in %s.\n\nStart a team:   %s deploy --help\nJoin a team:    paste the line from your invite", version, program(), CommandName())
+		say("%s\n\nJoin a team:   open the link in your invite\nStart a team:  %s deploy --help", Headline("Baton "+version+" is here."), CommandName())
 		return nil
 	}
-	if err := setUp(nil, say); err != nil {
+	tools, err := setUp(nil, say)
+	if err != nil {
 		return err
 	}
-	say("Baton %s is ready. Restart those tools to use it.", version)
+	say("\n%s", Headline("Baton "+version+" is ready."))
+	say("\n%s They keep the old version until then.", bold("Restart "+tools+"."))
 	return nil
 }
 
@@ -258,23 +283,23 @@ func ShowTools(results []Result, say Printer) {
 			say("  ✗ %s: %v", r.Tool.Name, r.Err)
 			continue
 		}
-		say("  ✓ %s", r.Tool.Name)
+		say("  %s %s", paint("32", "✓"), r.Tool.Name)
 		codex = codex || r.Tool.ID == "codex" && runtime.GOOS != "windows"
 	}
 	if len(results) == 0 {
 		say("  No AI tools found. For any MCP client, add:\n%s", Generic(ThisLaunch()))
 	}
 	if codex {
-		say("  Codex asks once whether to trust a new hook. Baton's tells you about new mail.")
+		say("\nCodex will ask once whether to trust a new hook. Say yes: it is how Codex tells you about new mail.")
 	}
 }
 
 // TestPopup: the person is looking at the terminal now, so this is the moment to find out that notifications are blocked.
 func TestPopup(say Printer) {
-	if Popup("Baton", "You will see this when a teammate sends you something.") {
-		say("You should see a test notification now. %s", PopupHelp())
+	if Popup("Notifications are on", "You will see this when a teammate needs you.") {
+		say("A test notification should be on your screen now. %s", PopupHelp())
 	} else {
-		say("This computer cannot show desktop notifications here. Your AI tool will still tell you about new mail.")
+		say("This computer cannot show notifications here. Your AI tool still tells you about new mail.")
 	}
 }
 
@@ -481,11 +506,23 @@ func SetTools(add []string, print bool, say Printer) error {
 			return fmt.Errorf("Unknown: %s. Known: %s. For anything else: baton clients --print", id, strings.Join(known, ", "))
 		}
 	}
-	return setUp(add, say)
+	tools, err := setUp(add, say)
+	if err == nil {
+		say("\n%s", bold("Restart "+tools+"."))
+	}
+	return err
 }
 
 // Show is what the reading commands print.
 func (b *Baton) Show(ctx context.Context, what, arg string) (string, error) {
+	s, err := b.show(ctx, what, arg)
+	if what != "inbox" {
+		s = plain(s)
+	}
+	return s, err
+}
+
+func (b *Baton) show(ctx context.Context, what, arg string) (string, error) {
 	board, err := b.Board(ctx)
 	if err != nil {
 		return "", err
@@ -496,7 +533,7 @@ func (b *Baton) Show(ctx context.Context, what, arg string) (string, error) {
 	}
 	switch {
 	case what == "inbox":
-		return t.waiting(board, board.waiting(b.Me())), nil
+		return t.forPerson(board, board.waiting(b.Me()), b.Me()), nil
 	case what == "search" && arg != "":
 		if hits := board.search(arg, 20); len(hits) > 0 {
 			return strings.Join(each(hits, t.line), "\n"), nil
@@ -521,4 +558,33 @@ func (b *Baton) Show(ctx context.Context, what, arg string) (string, error) {
 	}
 	return "", fmt.Errorf("Usage: baton %s …", what)
 }
-func (t *Team) List() string { return t.list(true) }
+
+// List is the team as a person reads it, one teammate to a line.
+func (t *Team) List() string {
+	wide := 0
+	for _, m := range t.Members {
+		wide = max(wide, cells(m.Name))
+	}
+	return strings.Join(each(t.Members, func(m Member) string {
+		admin, knows := "", ""
+		if m.Admin {
+			admin = "admin"
+		}
+		if len(m.Knows) > 0 {
+			knows = "ask about " + strings.Join(m.Knows, ", ")
+		}
+		name := plain(m.Name)
+		return "  " + t.paint(m.User, name) + strings.Repeat(" ", wide-cells(name)+3) + dim(plain(Join(" · ", m.User, admin, m.Role, knows)))
+	}), "\n")
+}
+
+// cells is how many columns a terminal needs: Chinese, Japanese and Korean letters take two.
+func cells(s string) (n int) {
+	for _, r := range plain(s) {
+		n++
+		if r >= 0x1100 && r < 0x20000 && !(r > 0x2000 && r < 0x2E80) {
+			n++
+		}
+	}
+	return n
+}

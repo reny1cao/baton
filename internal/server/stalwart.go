@@ -188,22 +188,22 @@ type login struct {
 }
 
 // addDevice creates the mailbox if needed, then a password for this one device.
-func (s *stalwart) addDevice(ctx context.Context, l login) (string, error) {
+func (s *stalwart) addDevice(ctx context.Context, l login) (password, device string, err error) {
 	id, _, err := s.account(ctx, l.user, l.domain)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if id == "" {
 		var d struct{ IDs []string }
 		if err := s.Do(ctx, jmap.Call{Method: "x:Domain/query", Args: object{"filter": object{"name": l.domain}}, Out: &d}); err != nil {
-			return "", err
+			return "", "", err
 		}
 		if len(d.IDs) == 0 {
-			return "", fmt.Errorf("the mail server does not serve %s", l.domain)
+			return "", "", fmt.Errorf("the mail server does not serve %s", l.domain)
 		}
 		r, err := s.set(ctx, "x:Account", object{"create": object{"a": object{"@type": "User", "domainId": d.IDs[0], "name": l.user, "description": l.name, "roles": object{"@type": "User"}}}})
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
 		id = r.Created["a"].ID
 	}
@@ -215,9 +215,9 @@ func (s *stalwart) addDevice(ctx context.Context, l login) (string, error) {
 		"description": devicePrefix + l.device, "allowedIps": object{}, "permissions": object{"@type": "Replace", "permissions": allowed},
 	}}})
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	return r.Created["p"].Secret, nil
+	return r.Created["p"].Secret, r.Created["p"].ID, nil
 }
 
 func (s *stalwart) devices(ctx context.Context, user, domain string) (out []client.Device, err error) {

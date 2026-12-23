@@ -1,0 +1,59 @@
+{{template "top" .}}
+<div class="split" id="join" data-team="{{.Team}}"{{if .Phone}} data-phone{{end}}>
+<div class="hero">{{template "track" .}}<span class="mark">Baton</span></div>
+<div class="say">
+<noscript><h1>{{t "Join %s" .Team}}</h1><p class="lead">{{t "This page needs JavaScript to read your invite. Turn it on, or paste the link after “baton join” in a terminal."}}</p></noscript>
+
+<div data-state="wait"><h1>{{t "Join %s" .Team}}</h1><p class="lead" role="status">{{t "Checking your invite…"}}</p></div>
+
+<div data-state="open" hidden>
+<h1><span data-fill="first"></span>{{t ", "}}<span data-if="by"><span data-fill="by"></span> {{t "wants you on"}}</span><span data-if="noby">{{t "you’re invited to"}}</span> {{.Team}}{{t "."}}</h1>
+<p class="lead">{{t "Your AI tools can hand each other work here. You say “send this to %s”, and their AI gets all of it: the goal, the facts, what was decided." "§"}}</p>
+<div class="crew" data-if="people"><span data-fill="faces"></span><span data-fill="crew"></span></div>
+<p class="acts"><button class="btn" data-act="join">{{t "Join %s" .Team}}</button>
+{{if .Phone}}<button class="btn two" data-act="send" data-text="{{t "My invite to %s on Baton. Open it on the computer." .Team}}">{{t "Send it to my computer"}}</button>{{end}}</p>
+<p class="wrong" role="alert" data-fill="wrong" hidden></p>
+<p class="fine">{{t "No password, no account. This invite works once, for another"}} <span data-fill="left"></span>{{t "."}}</p>
+</div>
+
+<div data-state="own" hidden>
+<h1>{{t "Open %s here?" .Team}}</h1>
+<p class="lead">{{t "You are"}} <b data-fill="name"></b>{{t "."}} {{if .Phone}}{{t "This phone will show what waits for you, and you can answer from it."}}{{else}}{{t "This browser will show what waits for you, and you can answer from it."}}{{end}}</p>
+<p class="acts"><button class="btn" data-act="join">{{t "Open %s" .Team}}</button></p>
+<p class="wrong" role="alert" data-fill="wrong" hidden></p>
+<p class="fine">{{t "Only do this on a device that is yours. You can remove it again under Team."}}</p>
+</div>
+
+<div data-state="used" hidden>
+<h1>{{t "This invite was used already."}}</h1>
+<p class="lead">{{t "Each one works once, so that nobody else can take your place."}}</p>
+<ul class="ways">
+<li><b>{{t "Was that you?"}}</b> <span>{{t "Then you are on the team. On the device where you joined, open Baton and choose Team, then “Add a phone” or “Add a computer”."}}</span></li>
+<li><b>{{t "It was not you?"}}</b> <span data-if="by">{{t "Tell %s at once, and ask for a new invite." "§"}}</span><span data-if="noby">{{t "Tell whoever invited you at once, and ask for a new invite."}}</span></li>
+</ul>
+</div>
+
+<div data-state="gone" hidden>
+<h1>{{t "This invite no longer works."}}</h1>
+<p class="lead">{{t "It expired, a newer one replaced it, or a part of the link is missing."}}</p>
+<ul class="ways">
+<li><b>{{t "Look for a newer message"}}</b> <span>{{t "with an invite to %s, and open the whole link." .Team}}</span></li>
+<li><b>{{t "Or ask for a new one"}}</b> <span>{{t "from the person who invited you. It takes them ten seconds."}}</span></li>
+</ul>
+<p class="acts"><button class="btn two" data-act="ask" data-text="{{t "My invite to %s on Baton no longer works. Can you send me a new one?" .Team}}">{{t "Ask for a new invite"}}</button></p>
+</div>
+
+<div data-state="none" hidden>
+<h1>{{t "The key is missing from this link."}}</h1>
+<p class="lead">{{t "An invite to %s ends in # and a long code. Some apps cut it off. Go back to the message and copy the whole link." .Team}}</p>
+<p class="acts"><button class="btn two" data-act="ask" data-text="{{t "My invite to %s on Baton arrived without its key. Can you send the whole link again?" .Team}}">{{t "Ask for the whole link"}}</button></p>
+</div>
+
+<div data-state="off" hidden>
+<h1>{{t "The team server does not answer."}}</h1>
+<p class="lead">{{t "Your invite is fine and nothing was lost. Check your connection and try again."}}</p>
+<p class="acts"><button class="btn" data-act="again">{{t "Try again"}}</button></p>
+</div>
+</div>
+</div>
+{{template "end" .}}

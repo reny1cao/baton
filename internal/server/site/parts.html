@@ -1,0 +1,60 @@
+{{define "top"}}<!doctype html>
+<html lang="{{if eq .Lang "zh"}}zh-Hans{{else}}en{{end}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>{{.Title}} · Baton</title>
+<meta name="description" content="{{t "Say “send this to Renyi” to your AI. Renyi’s AI gets everything it needs to go on."}}">
+<meta property="og:title" content="{{if eq .Path "/join"}}{{t "You’re invited to %s on Baton" .Team}}{{else}}{{.Title}} · Baton{{end}}">
+<meta property="og:description" content="{{t "Say “send this to Renyi” to your AI. Renyi’s AI gets everything it needs to go on."}}">
+<meta property="og:image" content="{{.Home}}{{asset "preview.png"}}">
+<meta property="og:site_name" content="Baton">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme:light)">
+<meta name="theme-color" content="#151211" media="(prefers-color-scheme:dark)">
+<link rel="preload" href="{{asset "archivo.woff2"}}" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="{{asset "baton.css"}}">
+<link rel="icon" href="{{asset "icon.svg"}}" type="image/svg+xml">
+<link rel="apple-touch-icon" href="{{asset "icon-180.png"}}">
+<link rel="manifest" href="/app.webmanifest" crossorigin="use-credentials">
+<script src="{{asset "baton.js"}}" defer></script>
+</head>
+<body{{if .Me}} class="in" data-user="{{.Me.User}}"{{end}}>
+<a class="skip" href="#main">{{t "Skip to the content"}}</a>
+{{if .Me}}<header class="bar">
+<a class="home" href="/"><img src="{{asset "icon.svg"}}" alt="" width="32" height="32"><span>{{.Team}}</span></a>
+<nav aria-label="{{t "Main"}}">
+<a href="/"{{if eq .Here "home"}} aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 13.5 6 5h12l3 8.5V19H3zM3 13.5h5.5L10 16h4l1.500-2.500H21"/></svg>{{t "Waiting"}}</a>
+<a href="/projects"{{if eq .Here "projects"}} aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18M7 4v4M15 10v4M10 16v4"/></svg>{{t "Projects"}}</a>
+<a href="/team"{{if eq .Here "team"}} aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.500"/><path d="M2.500 20c.4-4 3-6 6.500-6s6.100 2 6.500 6M16 5a3.400 3.400 0 0 1 0 6.500M18 14.5c2 .7 3.200 2.500 3.500 5.500"/></svg>{{t "Team"}}</a>
+<a href="/search"{{if eq .Here "search"}} aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.500" cy="10.500" r="6.500"/><path d="m15.500 15.500 5.500 5.500"/></svg>{{t "Search"}}</a>
+</nav>
+</header>{{end}}
+<main id="main" tabindex="-1">{{end}}
+
+{{define "end"}}</main>
+<div id="live" class="sr" role="status"></div>
+<button id="fresh" class="fresh" hidden>{{t "Something new arrived. Show it"}}</button>
+{{if not .Me}}<footer class="foot">{{template "tongue" .}}<a href="https://github.com/reny1cao/baton">{{t "What is Baton?"}}</a></footer>{{end}}
+</body>
+</html>
+{{end}}
+
+{{define "tongue"}}<form method="post" action="/lang" class="tongue"><input type="hidden" name="to" value="{{if eq .Lang "zh"}}en{{else}}zh{{end}}"><input type="hidden" name="back" value="{{.Path}}"><button class="plain" lang="{{if eq .Lang "zh"}}en{{else}}zh-Hans{{end}}">{{if eq .Lang "zh"}}English{{else}}中文{{end}}</button></form>{{end}}
+
+{{define "face"}}<span class="face c{{.Color}}" aria-hidden="true">{{.Initials}}</span>{{end}}
+
+{{define "lane"}}<span class="lane at{{.At}} f{{.From.Color}} t{{if .To.User}}{{.To.Color}}{{else}}{{.From.Color}}{{end}}"><span class="run" aria-hidden="true"><i></i></span><span class="state">{{.State}}</span></span>{{end}}
+
+{{define "row"}}<li{{if .Unread}} class="new"{{end}}><a href="/m/{{.ID}}">{{template "face" .Who}}<span class="what">{{.What}}{{if .Unread}}<span class="sr"> ({{t "not read yet"}})</span>{{end}}</span><b>{{.Title}}</b>{{with .Lane}}{{template "lane" .}}{{end}}<small>{{with .More}}<span>{{.}}</span>{{end}}{{with .Tag}}<span>{{.}}</span>{{end}}<span>{{ago .At}}</span></small></a></li>{{end}}
+
+{{define "track"}}<svg class="track" viewBox="0 0 800 300" preserveAspectRatio="xMaxYMid slice" aria-hidden="true"><path class="red" d="M0 0h800v300H0z"/><circle class="field" cx="800" cy="420" r="150"/><g class="lines"><circle cx="800" cy="420" r="150"/><circle cx="800" cy="420" r="222"/><circle cx="800" cy="420" r="294"/><circle cx="800" cy="420" r="366"/><circle cx="800" cy="420" r="438"/><circle cx="800" cy="420" r="510"/><circle cx="800" cy="420" r="582"/><circle cx="800" cy="420" r="654"/><circle cx="800" cy="420" r="726"/><circle cx="800" cy="420" r="798"/><circle cx="800" cy="420" r="870"/></g><g transform="translate(594 146) rotate(-45)"><g class="stick"><path class="a" d="M0-30h-120a12 30 0 0 0 0 60H0z"/><path class="b" d="M0-30h120v60H0z"/><ellipse class="b" cx="120" rx="17" ry="30"/><ellipse class="hole" cx="120" rx="10.500" ry="20"/></g></g></svg>{{end}}
+
+{{define "alerts"}}<section class="alerts" id="alerts" data-key="{{.Push}}" hidden>
+<div data-when="ask" hidden><p><b>{{t "Know when a teammate needs you"}}</b> {{t "A notification on this device, also when Baton is closed."}}</p><p class="acts"><button class="btn small" data-alerts="on">{{t "Turn on notifications"}}</button><button class="plain" data-alerts="later">{{t "Not now"}}</button></p></div>
+<div data-when="install" hidden><p><b>{{t "Know when a teammate needs you"}}</b> {{t "iPhone and iPad allow this for apps on the Home Screen:"}}</p><ol><li>{{t "Tap Share"}} <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3m-4 4 4-4 4 4M7 11H5v10h14V11h-2"/></svg></li><li>{{t "Choose “Add to Home Screen”"}}</li><li>{{t "Open Baton from there and turn on notifications"}}</li></ol><p class="acts"><button class="plain" data-alerts="later">{{t "Not now"}}</button></p></div>
+<div data-when="on" hidden><p><b>{{t "Notifications are on for this device."}}</b></p><p class="acts"><button class="plain" data-alerts="off">{{t "Turn off"}}</button></p></div>
+<div data-when="blocked" hidden><p><b>{{t "Notifications are blocked for this site."}}</b> {{t "Allow them in the browser’s settings for this page, then come back here."}}</p></div>
+<div data-when="no" hidden><p>{{t "This browser cannot show notifications here. Your computer still does, while an AI tool is open."}}</p></div>
+<p class="wrong" role="alert" hidden></p>
+</section>{{end}}

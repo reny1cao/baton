@@ -34,3 +34,5 @@ func parentArgs() (args []string) {
 	}
 	return
 }
+
+func terminalColors() bool { return true }

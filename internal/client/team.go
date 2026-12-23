@@ -23,6 +23,8 @@ type Member struct {
 	Knows    []string `json:"knows"`
 	Admin    bool     `json:"admin"`
 	JoinedAt string   `json:"joinedAt"`
+	// Who invited them. Empty: whoever runs the server, or from before this was kept.
+	By string `json:"by,omitempty"`
 }
 type Team struct {
 	Name    string   `json:"team"`
@@ -94,18 +96,11 @@ func (t *Team) Find(who string) (*Member, error) {
 			return nil, fmt.Errorf("%q could be %s. Ask which one.", who, strings.Join(names, " or "))
 		}
 	}
-	return nil, fmt.Errorf("Nobody called %q is on the team. The team:\n%s", who, t.list(false))
+	return nil, fmt.Errorf("Nobody called %q is on the team. The team:\n%s", who, t.list())
 }
 
-func (t *Team) list(admins bool) string {
-	lines := make([]string, len(t.Members))
-	for i, m := range t.Members {
-		lines[i] = "- " + m.String()
-		if admins && m.Admin {
-			lines[i] += " [admin]"
-		}
-	}
-	return strings.Join(lines, "\n")
+func (t *Team) list() string {
+	return strings.Join(each(t.Members, func(m Member) string { return "- " + m.String() }), "\n")
 }
 
 // HubError is a refusal by the team server.

@@ -233,10 +233,11 @@ func put(path string, data []byte, mode os.FileMode) error {
 
 var domainName = regexp.MustCompile(`(?i)^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$`)
 
-// Invitation is the lines a new admin pastes. It is nil when the team already has people.
-type Invitation struct{ Unix, Windows string }
+// Deployed is the team server. Link and Unix, the line for a terminal, are for
+// its first member, and empty when the team has people already.
+type Deployed struct{ Team, URL, Link, Unix string }
 
-func Deploy(ctx context.Context, o DeployOptions, say client.Printer) (*Invitation, error) {
+func Deploy(ctx context.Context, o DeployOptions, say client.Printer) (*Deployed, error) {
 	o.Domain, o.MailDomain = strings.ToLower(o.Domain), strings.ToLower(o.MailDomain)
 	if o.Domain != "" && !domainName.MatchString(o.Domain) {
 		return nil, fmt.Errorf("%q is not a domain name.", o.Domain)
@@ -410,11 +411,9 @@ func Deploy(ctx context.Context, o DeployOptions, say client.Printer) (*Invitati
 			say("  %s does not answer yet (%v). Check that %s points to this server and that ports 80 and 443 are open. Logs: docker compose --project-directory %s logs hub", url, err, o.Domain, dir)
 		}
 	}
-	unix, windows, ok := strings.Cut(invitation, "\n")
-	if !ok {
-		return nil, nil
-	}
-	return &Invitation{unix, windows}, nil
+	d := &Deployed{Team: env["TEAM"], URL: env["PUBLIC_URL"]}
+	d.Unix, d.Link, _ = strings.Cut(invitation, "\n")
+	return d, nil
 }
 
 // alreadyHere stops a second deploy from another folder: it would take over the containers and mail of the first.
@@ -485,6 +484,7 @@ func Run(version string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	h.push.start(ctx)
 	plain := &http.Server{Addr: ":8080", Handler: h, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
 	servers := []*http.Server{plain}
 	failed := make(chan error, 2)
@@ -582,6 +582,6 @@ func Setup(ctx context.Context, version, step string, args ...string) (string, e
 	if err != nil {
 		return "", err
 	}
-	unix, windows := h.commands(link)
-	return unix + "\n" + windows, nil
+	unix, _ := h.commands(link)
+	return unix + "\n" + link, nil
 }

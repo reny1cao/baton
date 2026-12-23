@@ -50,6 +50,8 @@ type Baton struct {
 	mailbox *Mailbox
 	auth    string
 	allow   []*regexp.Regexp
+	// Who is on the team, when the hub itself asks. Otherwise the hub is asked.
+	directory func() *Team
 
 	mu     sync.Mutex
 	record *Mailbox
@@ -90,8 +92,13 @@ func (b *Baton) mail(base string) *jmap.Client {
 	return &jmap.Client{Base: base, Auth: b.auth, Using: jmap.MailUsing, HTTP: web}
 }
 
-func (b *Baton) Me() string                              { return b.Config.User }
-func (b *Baton) Team(ctx context.Context) (*Team, error) { return b.Hub.Team(ctx) }
+func (b *Baton) Me() string { return b.Config.User }
+func (b *Baton) Team(ctx context.Context) (*Team, error) {
+	if b.directory != nil {
+		return b.directory(), nil
+	}
+	return b.Hub.Team(ctx)
+}
 func (b *Baton) Wait(ctx context.Context, d time.Duration) bool {
 	return b.mailbox.WaitForChange(ctx, d)
 }
@@ -104,7 +111,7 @@ func (b *Baton) shared(ctx context.Context) (*Mailbox, error) {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.record == nil && t.Record != "" {
+	if b.record == nil && t.Record != "" && b.directory == nil {
 		b.record = newMailbox(b.mail(b.Config.URL+t.Record), b.Config.Address, recordPath(), true)
 	}
 	return b.record, nil
@@ -152,8 +159,10 @@ func (b *Baton) Person(ctx context.Context, who string) (*Member, error) {
 		return &t.Members[i], nil
 	}
 	// Someone who joined just now may fit the name better than anyone known.
-	if t, err = b.Hub.NewTeam(ctx); err != nil {
-		return nil, err
+	if b.directory == nil {
+		if t, err = b.Hub.NewTeam(ctx); err != nil {
+			return nil, err
+		}
 	}
 	return t.Find(who)
 }
