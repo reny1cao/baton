@@ -438,7 +438,7 @@ func run(ctx context.Context, cmd string, args []string, o options) error {
 			return err
 		}
 		for _, d := range all {
-			say("%s", client.Row(d.Name, d.ID+" · since "+fmt.Sprintf("%.10s", d.CreatedAt)))
+			say("%s", client.Row(d.Name, d.ID+" · added "+fmt.Sprintf("%.10s", d.CreatedAt)))
 		}
 		if len(all) == 0 {
 			say("No devices.")

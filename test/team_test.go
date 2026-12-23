@@ -619,7 +619,7 @@ func TestTeam(t *testing.T) {
 			p := teammate(t, root, fmt.Sprint("renyi-", i))
 			p.join(inviteLine(r.baton("device")))
 		}
-		if n := strings.Count(r.baton("devices"), ", added "); n != 8 {
+		if n := strings.Count(r.baton("devices"), " · added "); n != 8 {
 			t.Error(n)
 		}
 	})
