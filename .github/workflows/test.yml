@@ -51,16 +51,24 @@ jobs:
         if: matrix.os == 'macos-latest' && !cancelled()
         continue-on-error: true
         run: |
-          go run . popup 'Alex Kim: Login page' 'It works. Only the phone layout is left.' &
-          sleep 9
-          screencapture -x notification.png
+          go build -o baton .
+          # A banner stays for five seconds, and nobody knows when it comes, so take one picture a second.
+          (for i in 1 2 3 4 5 6 7 8; do screencapture -x "shot$i.png"; sleep 1; done) &
+          ./baton popup 'Alex Kim: Login page' 'It works. Only the phone layout is left.' && echo "sent after $SECONDS s"
+          wait
           # Also in the log, for whoever cannot download files from here.
-          sips -Z 900 -s format jpeg notification.png --out small.jpg > /dev/null && base64 -i small.jpg
+          for i in 1 2 3 4 5 6 7 8; do
+            sips -Z 640 -s format jpeg -s formatOptions 60 "shot$i.png" --out small.jpg > /dev/null
+            echo "shot$i $(base64 -i small.jpg)"
+          done
+          log show --last 1m --style compact --predicate 'process == "usernoted" OR process == "NotificationCenter"' 2>/dev/null | grep -i "reny1cao\|baton" | cut -c1-240 | tail -20 || true
       - if: (matrix.os == 'windows-latest' || matrix.os == 'macos-latest') && !cancelled()
         uses: actions/upload-artifact@v7
         with:
           name: notification-${{ matrix.os }}
-          path: notification.png
+          path: |
+            notification.png
+            shot*.png
           if-no-files-found: ignore
 
   # A real team server, three people and their AI tools.
