@@ -21,7 +21,9 @@
     Invoke-WebRequest "$base/$file" -OutFile $new -UseBasicParsing
     $sums = (Invoke-WebRequest "$base/SHA256SUMS" -UseBasicParsing).Content
     if ($sums -is [byte[]]) { $sums = [Text.Encoding]::ASCII.GetString($sums) }
-    $have = (Get-FileHash $new -Algorithm SHA256).Hash
+    # Get-FileHash is missing where PowerShell cannot load its script modules.
+    $read = [IO.File]::OpenRead($new)
+    try { $have = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($read)) -replace '-' } finally { $read.Dispose() }
     if ($sums -notmatch "(?mi)^$have\s+\*?$([regex]::Escape($file))\s*$") { throw 'Baton: the download is damaged: its checksum is wrong. Nothing was installed.' }
     # It copies itself into place.
     if ($env:BATON_INVITE) { & $new join $team } else { & $new setup }

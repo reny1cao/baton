@@ -354,6 +354,11 @@ func (b *Mailbox) Send(ctx context.Context, env *Envelope, files []attachment, a
 		NotCreated map[string]refusal
 	}
 	var sent struct{ NotCreated map[string]refusal }
+	var arrived struct {
+		List []struct {
+			DeliveryStatus map[string]struct{ Delivered, SMTPReply string }
+		}
+	}
 	f := b.folders
 	err = b.Do(ctx,
 		jmap.Call{Method: "Email/set", Args: map[string]any{"create": map[string]any{"m": mail}}, Out: &made},
@@ -362,7 +367,9 @@ func (b *Mailbox) Send(ctx context.Context, env *Envelope, files []attachment, a
 				"mailFrom": map[string]any{"email": b.address}, "rcptTo": address(slices.Concat(env.To, also)),
 			}}},
 			"onSuccessUpdateEmail": map[string]any{"#s": map[string]any{"mailboxIds/" + f.drafts: nil, "mailboxIds/" + f.sent: true, "keywords/$draft": nil}},
-		}, Out: &sent})
+		}, Out: &sent},
+		// The server says "created" also when it refused the message for some or all of them.
+		jmap.Call{Method: "EmailSubmission/get", Args: map[string]any{"ids": []string{"#s"}, "properties": []string{"deliveryStatus"}}, Out: &arrived})
 	if err != nil {
 		return err
 	}
@@ -370,13 +377,49 @@ func (b *Mailbox) Send(ctx context.Context, env *Envelope, files []attachment, a
 	if !bad {
 		problem, bad = sent.NotCreated["s"]
 	}
-	if !bad {
+	missed := map[string][]string{} // by reason
+	n := 0
+	for _, s := range arrived.List {
+		for to, d := range s.DeliveryStatus {
+			if d.Delivered == "no" {
+				who, _, _ := strings.Cut(to, "@")
+				if who == recordUser {
+					who = "the team's shared record"
+				}
+				missed[whyRefused(d.SMTPReply)] = append(missed[whyRefused(d.SMTPReply)], who)
+				n++
+			}
+		}
+	}
+	if !bad && n == 0 {
 		return nil
+	}
+	if !bad {
+		var say []string
+		for why, who := range missed {
+			slices.Sort(who)
+			say = append(say, strings.Join(who, ", ")+" ("+why+")")
+		}
+		slices.Sort(say)
+		if n < len(env.To)+len(also) {
+			return &jmap.Error{Type: "partly", Message: "Sent as " + env.ID + ", but these did not get it: " + strings.Join(say, "; ") + ". Tell the user. Do not send it to everyone again."}
+		}
+		problem = refusal{"refused", strings.Join(say, "; ")}
 	}
 	if id := made.Created["m"].ID; id != "" {
 		_ = b.Do(ctx, jmap.Call{Method: "Email/set", Args: map[string]any{"destroy": []string{id}}})
 	}
 	return &jmap.Error{Type: problem.Type, Message: "Not sent: " + first(problem.Description, problem.Type)}
+}
+
+func whyRefused(reply string) string {
+	switch {
+	case strings.Contains(reply, "ate limit"):
+		return "too many messages from you in the last hour"
+	case strings.Contains(reply, "does not exist"):
+		return "no mailbox"
+	}
+	return "the server said: " + Cut(reply, 200)
 }
 
 // Mark sets a keyword on messages in this person's own mailbox, on all their computers.

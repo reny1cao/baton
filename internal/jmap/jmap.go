@@ -83,6 +83,21 @@ func Unreachable(base string, err error) error {
 func (c *Client) do(ctx context.Context, method, u, contentType string, body []byte, limit time.Duration) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
+	for wait := time.Second; ; wait *= 2 {
+		data, err := c.once(ctx, method, u, contentType, body)
+		if !Is(err, "http-429") || wait > 8*time.Second {
+			return data, err
+		}
+		// Too many requests at the moment. It has done nothing with this one.
+		select {
+		case <-time.After(wait):
+		case <-ctx.Done():
+			return nil, err
+		}
+	}
+}
+
+func (c *Client) once(ctx context.Context, method, u, contentType string, body []byte) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, method, u, bytes.NewReader(body))
 	if err != nil {
 		return nil, err

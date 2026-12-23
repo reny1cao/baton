@@ -260,11 +260,12 @@ func (b *Baton) send(ctx context.Context, env Envelope, f From) (*Envelope, erro
 	if record != nil && forEveryone(env.Kind) && env.Project+env.Re != "" && !b.private(env.Re) {
 		also = []string{recordUser}
 	}
-	if err := b.mailbox.Send(ctx, &env, files, also...); err != nil {
+	err = b.mailbox.Send(ctx, &env, files, also...)
+	if err != nil && !jmap.Is(err, "partly") {
 		return nil, err
 	}
 	b.recent[string(data)] = sent{time.Now(), &env}
-	return &env, nil
+	return &env, err
 }
 
 // forEveryone: these change what the whole team sees, so they go in the shared record.

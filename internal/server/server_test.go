@@ -12,7 +12,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/reny1cao/baton/internal/client"
 )
@@ -77,9 +76,11 @@ func ask(t *testing.T, method, url, user, body string, headers ...string) (int, 
 
 func TestTheMailServerGetsAnAddressItAccepts(t *testing.T) {
 	hub, asked := stand(t, true)
+	n := 0 // someone new each time, because the hub remembers a login for a while
 	for _, path := range []string{"/api/team", "/jmap/session"} {
 		for _, c := range [][2]string{{"203.0.113.7", "203.0.113.7"}, {"6.6.6.6, 100.100.1.1", "100.100.1.1"}, {"::ffff:10.0.0.4", "10.0.0.4"}, {"127.0.0.1", "127.0.0.1"}, {"nonsense", "127.0.0.1"}} {
-			ask(t, "GET", hub.URL+path, "u"+fmt.Sprint(time.Now().UnixNano())+"@t.i", "", "X-Forwarded-For", c[0])
+			n++
+			ask(t, "GET", hub.URL+path, fmt.Sprintf("u%d@t.i", n), "", "X-Forwarded-For", c[0])
 			got := asked()
 			// The last two: the address the hub itself saw. In Docker that is the network's gateway.
 			if len(got) != 1 || !strings.HasPrefix(got[0], c[1]+" ") {

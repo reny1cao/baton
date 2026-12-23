@@ -104,7 +104,8 @@ func (s *stalwart) configure(ctx context.Context) error {
 	}{
 		// Everyone reaches Stalwart through the hub, so take the client address from
 		// the hub's header. Otherwise one person's typos would ban the whole team.
-		{"x:Http", object{"clientIpSource": "xForwardedFor", "forwardedHops": 1, "usePermissiveCors": false}},
+		// Everyone reads the shared record with one login, so 1000 requests a minute are soon used up.
+		{"x:Http", object{"clientIpSource": "xForwardedFor", "forwardedHops": 1, "usePermissiveCors": false, "rateLimitAuthenticated": object{"count": 20_000, "period": 60_000}}},
 		// Always stamp the real sender on top. By default Stalwart skips this when a
 		// message already carries a Return-Path, so a teammate could supply their own.
 		{"x:MtaStageData", object{"addReturnPathHeader": object{"else": "true"}}},
@@ -116,6 +117,17 @@ func (s *stalwart) configure(ctx context.Context) error {
 		if _, err := s.set(ctx, x.kind, object{"update": object{"singleton": x.change}}); err != nil {
 			return err
 		}
+	}
+	// By default the whole team together can send one person 25 messages an hour.
+	// That is meant for strangers on the internet. Only an agent that has run away
+	// sends 300 an hour to the same person.
+	var old struct{ IDs []string }
+	if err := s.Do(ctx, jmap.Call{Method: "x:MtaInboundThrottle/query", Args: object{}, Out: &old}); err != nil {
+		return err
+	}
+	limit := object{"description": "One person to one person", "enable": true, "key": object{"sender": true, "rcpt": true}, "match": object{"match": object{}, "else": "true"}, "rate": object{"count": 300, "period": 3_600_000}}
+	if _, err := s.set(ctx, "x:MtaInboundThrottle", object{"destroy": old.IDs, "create": object{"a": limit}}); err != nil {
+		return err
 	}
 	// Only the web port is needed, and it is only reachable through the hub.
 	var r struct{ List []struct{ ID, Name string } }

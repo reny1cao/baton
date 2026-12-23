@@ -283,6 +283,26 @@ func TestTeam(t *testing.T) {
 		}
 	})
 
+	t.Run("a busy hour loses nothing", func(t *testing.T) {
+		// Mail servers limit how much strangers may send. A team is not strangers.
+		p := teammate(t, root, "busy")
+		p.join(invite("busy"))
+		var tasks []in
+		for i := range 40 {
+			tasks = append(tasks, in{"title": fmt.Sprint("Part ", i), "owner": "busy", "reviewer": "alex"})
+		}
+		made := alex.ok(t, "assign", in{"project": "busy", "tasks": tasks})
+		busy := p.cursor()
+		for _, task := range regexp.MustCompile(`t-\w{8}`).FindAllString(made, -1) {
+			busy.ok(t, "update_task", in{"id": task, "status": "ready_for_review", "summary": "Finished"})
+		}
+		for name, who := range map[string]tools{"alex": alex, "renyi": renyi, "busy": busy} {
+			if n := strings.Count(who.ok(t, "project", in{"name": "busy"}), "| in review |"); n != 40 {
+				t.Errorf("%s sees %d of 40", name, n)
+			}
+		}
+	})
+
 	t.Run("the program ends when its AI tool closes", func(t *testing.T) {
 		cmd := exec.Command(filepath.Join(a.home, ".baton", "bin", "baton"), "mcp")
 		cmd.Env = a.env
