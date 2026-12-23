@@ -348,3 +348,33 @@ func TestANameIsNeverMissingFromASentence(t *testing.T) {
 		t.Error("a link without its key cannot know who invited")
 	}
 }
+
+func TestAnInviteCanBeTakenBack(t *testing.T) {
+	hub, _ := stand(t, false)
+	h := hub.Config.Handler.(*Hub)
+	token := invitation(t, hub.URL, "renyi", `{"user":"mei","name":"Mei Chen"}`)
+	if code, _ := ask(t, "DELETE", hub.URL+"/api/invites/mei", "alex@t.i", ""); code != 403 {
+		t.Error("only an admin may", code)
+	}
+	if code, text := ask(t, "DELETE", hub.URL+"/api/invites/mei", "renyi@t.i", ""); code != 200 || !strings.Contains(text, "Mei Chen") {
+		t.Error(code, text)
+	}
+	if s := h.peek(httptest.NewRequest("POST", "/api/look", nil), token); s.State != "gone" || s.Name != "" {
+		t.Errorf("the link still says %+v", s)
+	}
+	if code, text, _ := surf(t, "POST", hub.URL+"/in", "", `{"token":"`+token+`"}`); code != 403 {
+		t.Error("the link still works", code, text)
+	}
+	// It is for invites only. People who are in are removed another way.
+	if code, _ := ask(t, "DELETE", hub.URL+"/api/invites/alex", "renyi@t.i", ""); code != 404 {
+		t.Error(code)
+	}
+}
+
+func TestATeamIsCalledATeamOnce(t *testing.T) {
+	for name, want := range map[string]string{"Harbor": "the Harbor team", "My team": "My team", "The Lab": "The Lab", "设计组": "设计组"} {
+		if v := (&view{Team: name, Lang: "en"}); v.TheTeam() != want {
+			t.Errorf("%q", v.TheTeam())
+		}
+	}
+}

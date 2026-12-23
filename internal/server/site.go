@@ -211,7 +211,7 @@ func (v *view) tries() []string {
 			break
 		}
 	}
-	return []string{v.say("Send this to %s.", name), firstOf(ask, v.say("Ask %s what is still open.", name)), v.say("Continue %s’s unfinished work.", name)}
+	return []string{v.say("Send this to %s.", name), firstOf(ask, v.say("Ask %s what is still open.", name)), v.say("Continue the work %s handed over.", name)}
 }
 
 // firstName is what people say, in a language that puts it first.
@@ -783,6 +783,14 @@ func (v *view) row(m *wire.Msg, b *client.Board, team *client.Team) row {
 	return x
 }
 
+// TheTeam is the team's name in a sentence, for readers who have never heard of it: "the Harbor team", but "My team".
+func (v *view) TheTeam() string {
+	if name := strings.ToLower(v.Team); strings.Contains(name, "team") || strings.HasPrefix(name, "the ") || strings.ContainsAny(name, "队组部") {
+		return v.Team
+	}
+	return v.say("the %s team", v.Team)
+}
+
 // space goes after a sentence or a colon. Chinese full stops and colons bring their own.
 func (v *view) space() string {
 	if v.Lang == "zh" {
@@ -849,6 +857,16 @@ func (h *Hub) members(w http.ResponseWriter, r *http.Request, route string, v *v
 	}
 	if id, ok := strings.CutPrefix(route, "POST /team/devices/"); ok {
 		if _, err := h.signOut(ctx, me.User, id); err != nil {
+			return err
+		}
+		return back("/team")
+	}
+
+	if user, ok := strings.CutPrefix(route, "POST /team/invites/"); ok {
+		if !me.Admin {
+			return refuse(403, "Only a team admin can manage other people.")
+		}
+		if _, err := h.cancel(user); err != nil {
 			return err
 		}
 		return back("/team")
@@ -935,6 +953,7 @@ type home struct {
 	Rows, Mine, Sent, News []row
 	Count                  int
 	Computer, Alone        bool
+	Fresh, Projects        bool     // nobody has sent them anything yet; there is something to look at
 	Try                    []string // things to say to one's AI
 	On                     string   // the computer that this AI is on, when there is one
 	Joined                 []face
@@ -951,7 +970,9 @@ func (h *Hub) home(w http.ResponseWriter, r *http.Request, v *view, b *client.Bo
 	d := home{Computer: slices.ContainsFunc(have, func(d client.Device) bool { return !strings.HasSuffix(d.Name, browserMark) }), Alone: len(v.people) < 2}
 	add := func(ms []*wire.Msg) {
 		for _, m := range ms {
-			d.Rows = append(d.Rows, v.row(m, b, team))
+			n := v.row(m, b, team)
+			n.Unread = false // everything on this list needs them, read or not
+			d.Rows = append(d.Rows, n)
 		}
 	}
 	add(x.Questions)
@@ -1009,6 +1030,10 @@ func (h *Hub) home(w http.ResponseWriter, r *http.Request, v *view, b *client.Bo
 			d.On = ""
 		}
 	}
+	d.Projects = len(b.Projects) > 0
+	d.Fresh = !slices.ContainsFunc(b.Msgs, func(m *wire.Msg) bool {
+		return (m.Env.Kind == wire.Handoff || m.Env.Kind == wire.Question || m.Env.Kind == wire.Review) && slices.Contains(m.Env.To, v.Me.User)
+	})
 	d.Try = v.tries()
 	v.Here, v.Title, v.Data = "home", v.say("Waiting for you"), d
 	return h.render(w, 200, "home", v)

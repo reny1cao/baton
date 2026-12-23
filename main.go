@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -25,9 +26,10 @@ var version = "0.2.0"
 
 const help = `Baton %s. Your team's AI tools hand each other work.
 
-Say it to your AI: "Send this to Alex." "Ask Alex about the API." "Anything for me?"
+To send, ask or reply, tell your AI: "Send this to Alex." "Anything for me?"
 
 Usage: baton COMMAND        More about one: baton help COMMAND
+Not on a team yet? Open the link from your invite. To start a team: baton deploy
 
 See it yourself
   baton open                 Open the team in your browser: what waits, who does what
@@ -39,8 +41,8 @@ See it yourself
   baton team                 Show who is on the team
 
 Bring people in
-  baton invite NAME          Create a link to send them
-  baton remove USER          Remove someone from the team. It asks first
+  baton invite NAME          Create a link to send them. Admins only
+  baton remove USER          Remove someone, or cancel their invite. Admins only. It asks first
 
 You and your devices
   baton profile              Show or change what teammates see about you
@@ -55,14 +57,15 @@ The team server
 This computer
   baton clients              Choose the AI tools that Baton is set up in
   baton doctor               Check that everything works
-  baton resend               Send messages again that failed to send
+  baton resend               Retry messages that failed to send
   baton update               Update Baton here to the version of your team server
-  baton leave                Sign out and remove Baton from this computer. You stay on the team
+  baton leave                Sign out and uninstall Baton here. You stay on the team. It asks first
 `
 
 // more is what a command says about itself when its line above is not enough.
 var more = map[string]string{
 	"invite": `baton invite NAME          Create a link that brings someone into the team. It works once.
+                           Admins only. To cancel it: baton remove USER
 
   NAME                     Their full name, or a username such as alex
   --role "Backend"         Their job, as teammates and their AI see it. It gives no rights
@@ -223,6 +226,16 @@ func confirm(question string, yes bool) bool {
 	return slices.Contains([]string{"y", "yes"}, strings.ToLower(strings.TrimSpace(line)))
 }
 
+// ask is for what only the person knows. Without a person there, the answer is empty.
+func ask(question string) string {
+	if i, err := os.Stdin.Stat(); err != nil || i.Mode()&os.ModeCharDevice == 0 {
+		return ""
+	}
+	fmt.Print(question + " ")
+	line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+	return strings.TrimSpace(line)
+}
+
 const unchanged = "Nothing changed. Add --yes to do it without asking."
 
 // here is a warning for a team server that others cannot reach yet.
@@ -280,7 +293,7 @@ func run(ctx context.Context, cmd string, args []string, o options) error {
 		return client.JoinTeam(ctx, client.JoinOptions{Link: arg(0), Invite: os.Getenv("BATON_INVITE"), Device: o.device, Tools: split(o.clients)}, say)
 	case "deploy":
 		i, err := server.Deploy(ctx, server.DeployOptions{
-			Dir: o.dir, Team: o.team, Port: o.port, Domain: o.domain, URL: o.url, MailDomain: o.mailDomain,
+			Dir: o.dir, Team: o.team, Ask: ask, Port: o.port, Domain: o.domain, URL: o.url, MailDomain: o.mailDomain,
 			Owner: server.ToUsername(o.owner), OwnerName: o.name, Version: version,
 		}, say)
 		if err != nil {
@@ -381,7 +394,7 @@ func run(ctx context.Context, cmd string, args []string, o options) error {
 		if o.role != "" {
 			as = " (" + o.role + ")"
 		}
-		say("%s\n\n%s\n\nIt works once, for %d hours, on a phone or a computer. You get a notification when they are in.%s", client.Headline("An invite for "+i.Name+as+". Send these two lines privately:"), i.Text, i.Hours, here(i.Link))
+		say("%s\n\n%s\n\nIt works once, for %d hours, on a phone or a computer. You get a notification when they are in.\nSent it to the wrong person? Cancel it: baton remove %s%s", client.Headline("An invite for "+i.Name+as+". Send these two lines privately:"), i.Text, i.Hours, i.User, here(i.Link))
 	case "resend":
 		return b.Resend(ctx, say)
 	case "team":
@@ -451,6 +464,18 @@ func run(ctx context.Context, cmd string, args []string, o options) error {
 			return usage("revoke USER [DEVICE-ID]")
 		}
 		m, err := b.Person(ctx, arg(0))
+		if err != nil && arg(1) == "" {
+			// Someone who was invited and has not come yet.
+			var i struct{ Name string }
+			if !confirm(fmt.Sprintf("%s is not on the team. Cancel their invite?", arg(0)), o.yes) {
+				say(unchanged)
+				return nil
+			}
+			if b.Hub.Call(ctx, "DELETE", "/api/invites/"+url.PathEscape(strings.ToLower(arg(0))), nil, &i) == nil {
+				say("The invite for %s is cancelled. The link no longer works.", i.Name)
+				return nil
+			}
+		}
 		if err != nil {
 			return err
 		}

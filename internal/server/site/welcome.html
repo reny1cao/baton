@@ -4,17 +4,17 @@
 <div class="say">
 {{if .Data.Out}}<h1>{{t "This browser is signed out."}}</h1>
 <p class="lead">{{t "Your messages are safe on %s. To come back in, open Baton from a computer that is still connected:" .Team}}</p>
-{{else if .Data.Private}}<h1>{{t "Only %s can open this." .Team}}</h1>
-<p class="lead">{{t "It is %s’s page on Baton, where their AI tools hand each other work. If you are not on the team, ask whoever sent you this link to paste what the page says into a message." .Team}}</p>
-<h2>{{t "Are you on the team?"}}</h2>
+{{else if .Data.Private}}<h1>{{t "Only %s can open this." .TheTeam}}</h1>
+<p class="lead">{{t "It is their page on Baton, where their AI tools hand each other work. If you are not on the team, ask whoever sent you this link to copy the text and send it to you."}}</p>
+<h2>{{t "Are you on %s?" .TheTeam}}</h2>
 {{else}}<h1>{{t "This is where %s’s AI tools hand each other work." .Team}}</h1>
 <p class="lead">{{t "You tell your AI: “Send this to Renyi.” Renyi’s AI gets the goal, the facts and the decisions, and goes on from there."}}</p>
-<h2>{{t "Are you on the team?"}}</h2>{{end}}
+<h2>{{t "Are you on %s?" .TheTeam}}</h2>{{end}}
 <ul class="ways">
 {{if .Data.Out}}{{template "back" .}}{{end}}
 <li><b>{{t "Got an invite?"}}</b>{{sp}}<span>{{t "Open the whole link from the invite, not this address. It ends in a long code, and that code is your key."}}</span></li>
-<li><b>{{t "No invite yet?"}}</b>{{sp}}<span>{{t "Ask the person who told you about %s. It takes them ten seconds." .Team}}</span></li>
-{{if and .Phone (not .Data.Out)}}<li><b>{{t "Already use Baton on this phone?"}}</b>{{sp}}<span>{{if .WeChat}}{{t "In WeChat, tap ··· at the top right and choose “Open in browser”."}}{{else}}{{t "Then open this link in the browser where you joined. Apps such as WeChat and Slack open links in a browser of their own."}}{{end}}</span></li>
+<li><b>{{t "No invite yet?"}}</b>{{sp}}<span>{{t "Ask anyone on %s for one. It takes them ten seconds." .TheTeam}}</span></li>
+{{if and .Phone (not .Data.Out)}}<li><b>{{t "Already use Baton on this phone?"}}</b>{{sp}}<span>{{if .WeChat}}{{t "In WeChat, tap ··· at the top right and choose “Open in browser”."}}{{else}}{{t "Copy this link and open it in the browser where you joined. Apps such as WeChat and Slack open links in a browser of their own, where you are not signed in."}}{{end}}</span></li>
 {{end}}{{if not .Data.Out}}{{template "back" .}}{{if not .Phone}}<li><b>{{t "Already signed in on your phone?"}}</b>{{sp}}<span>{{t "There, open Team, tap “Add a computer” and send yourself the link."}}</span></li>{{end}}{{end}}
 </ul>
 {{if not .Data.Out}}<p class="aside"><a href="https://github.com/reny1cao/baton">{{t "Want this for your own team? Baton is free and open source."}}</a></p>{{end}}

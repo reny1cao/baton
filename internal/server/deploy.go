@@ -52,6 +52,8 @@ type DeployOptions struct {
 	// Gets an admin invite. Without it, only a new team's first person does.
 	Owner, OwnerName string
 	Version          string
+	// Asks the person at the keyboard. An empty answer means that there is none.
+	Ask func(question string) string
 }
 
 // ToUsername makes "Alex Kim" and "Alex@…" into usable usernames.
@@ -275,6 +277,10 @@ func Deploy(ctx context.Context, o DeployOptions, say client.Printer) (*Deployed
 	if !known {
 		if err := alreadyHere(dir); err != nil {
 			return nil, err
+		}
+		// The name is on every page and in every invite.
+		if o.Team == "" && o.Ask != nil {
+			o.Team = o.Ask("This starts a team server on this computer. What is your team called?")
 		}
 	}
 	url := o.URL

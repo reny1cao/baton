@@ -146,7 +146,8 @@ func (b *Board) apply(m *Msg) {
 	}
 	switch env.Kind {
 	case Answer, Note, Review:
-		if env.Re != "" {
+		// A line typed on a phone ("I will take this tonight") is not the work itself. Only agents have an origin.
+		if env.Re != "" && (env.Kind != Note || env.Origin != nil) {
 			b.replied[env.Re] = append(b.replied[env.Re], from)
 		}
 		// Adding to one's own question does not answer it.

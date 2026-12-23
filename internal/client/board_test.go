@@ -161,7 +161,7 @@ func TestAHandoffWaitsUntilSomeoneTakesIt(t *testing.T) {
 	done := read
 	done.Done = true
 	same(t, len(as("dana", &done).waiting("dana").Handoffs), 0, "put away")
-	for _, m := range []*Msg{msg("dana", Claim, Envelope{Re: h.Env.ID}), msg("dana", Note, Envelope{Re: h.Env.ID, Body: "No time, sorry"})} {
+	for _, m := range []*Msg{msg("dana", Claim, Envelope{Re: h.Env.ID}), msg("dana", Note, Envelope{Re: h.Env.ID, Body: "No time, sorry", Origin: &Origin{Client: "Codex"}})} {
 		same(t, len(as("dana", &read, m).waiting("dana").Handoffs), 0, string(m.Env.Kind))
 		same(t, len(as("alex", h, m).waiting("alex").Sent), 0, string(m.Env.Kind))
 	}
@@ -169,6 +169,19 @@ func TestAHandoffWaitsUntilSomeoneTakesIt(t *testing.T) {
 	old := read
 	old.ReceivedAt = time.Now().Add(-40 * 24 * time.Hour).UTC().Format(time.RFC3339)
 	same(t, len(as("dana", &old).waiting("dana").Handoffs), 0, "nothing stays in the way forever")
+}
+
+func TestALineFromAPhoneDoesNotTakeTheWork(t *testing.T) {
+	h := msg("alex", Handoff, Envelope{To: []string{"renyi"}, Packet: packet("Retry logic")})
+	h.Seen = true
+	typed := msg("renyi", Note, Envelope{To: []string{"alex"}, Re: h.Env.ID, Body: "I will take this tonight."})
+	if b := as("renyi", h, typed); len(b.waiting("renyi").Handoffs) != 1 {
+		t.Error("the work left the list before anyone began it")
+	}
+	agent := msg("renyi", Note, Envelope{To: []string{"alex"}, Re: h.Env.ID, Body: "Done.", Origin: &Origin{Client: "Codex"}})
+	if b := as("renyi", h, typed, agent); len(b.waiting("renyi").Handoffs) != 0 {
+		t.Error("an agent dealt with it")
+	}
 }
 
 func TestUnfinishedWork(t *testing.T) {

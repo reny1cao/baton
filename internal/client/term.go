@@ -201,8 +201,8 @@ func wrap(s string, most int) string {
 
 // Link is an invite as the hub gives it: for someone else, or for a device of one's own.
 type Link struct {
-	Link, Command, Windows, Name, Text, QR string
-	Hours                                  int
+	Link, Command, Windows, User, Name, Text, QR string
+	Hours                                        int
 }
 
 func (b *Baton) link(ctx context.Context, use string) (*Link, error) {

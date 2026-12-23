@@ -7,12 +7,13 @@
 <div data-state="wait"><h1>{{t "Join %s" .Team}}</h1><p class="lead" role="status">{{t "Checking your invite…"}}</p></div>
 
 <div data-state="open" hidden>
-<h1><span data-fill="first"></span>{{if eq .Lang "zh"}}，你好！<br>{{else}}, {{end}}<span data-if="by" hidden><span data-fill="by"></span> {{t "wants you on"}}</span><span data-if="noby">{{t "you’re invited to"}}</span> {{.Team}}{{if ne .Lang "zh"}}.{{end}}</h1>
+<h1><span data-fill="first"></span>{{if eq .Lang "zh"}}，你好！<br>{{else}}, {{end}}<span data-if="by" hidden><span data-fill="by"></span> {{t "wants you on"}}</span><span data-if="noby">{{t "you’re invited to"}}</span> {{.TheTeam}}{{if ne .Lang "zh"}}.{{end}}</h1>
 <p class="lead">{{t "Your team’s AI tools can hand each other work here. You say “send this to %s”, and their AI gets the goal, the facts and what was decided. Only what you send is shared." "§"}}</p>
 <div class="crew" data-if="people"><span data-fill="faces"></span><span data-fill="crew"></span></div>
-{{if .WeChat}}<p class="note plainnote">{{t "You opened this in WeChat. To find Baton again later, tap ··· at the top right, choose “Open in browser”, and join there."}}</p>
-{{end}}<p class="acts"><button class="btn" data-act="join">{{t "Join %s" .Team}}</button>
-{{if .Phone}}<button class="btn two" data-act="send" data-text="{{t "My invite to %s on Baton. Open it on the computer." .Team}}">{{t "Open this on my computer instead"}}</button>{{end}}</p>
+{{if .WeChat}}<p class="note plainnote"><b>{{t "Better not join inside WeChat."}}</b>{{sp}}<span>{{t "It shows no notifications, and this invite works only once. Tap ··· at the top right, choose “Open in browser”, and join there."}}</span></p>
+<p class="acts"><button class="btn" data-act="copy">{{t "Copy the invite link"}}</button><button class="btn two" data-act="join">{{t "Join here anyway"}}</button></p>
+{{else}}<p class="acts"><button class="btn" data-act="join">{{t "Join %s" .Team}}</button>
+{{if .Phone}}<button class="btn two" data-act="send" data-text="{{t "My invite to %s on Baton. Open it on the computer." .Team}}">{{t "Open this on my computer instead"}}</button>{{end}}</p>{{end}}
 <p class="wrong" role="alert" data-fill="wrong" hidden></p>
 <p class="fine">{{if .Phone}}{{t "No password, no account. You connect your computer next. This invite works once, for another"}}{{else}}{{t "No password, no account. This invite works once, for another"}}{{end}} <span data-fill="left"></span>{{t "."}}</p>
 </div>
@@ -36,7 +37,7 @@
 </div>
 
 <div data-state="gone" hidden>
-<div data-if="by" hidden><h1>{{t "This invite to %s has expired." .Team}}</h1>
+<div data-if="by" hidden><h1>{{t "This invite to %s has expired." .TheTeam}}</h1>
 <p class="lead">{{t "%s can send you a new one. It takes ten seconds." "§"}}</p></div>
 <div data-if="noby"><h1>{{t "This invite no longer works."}}</h1>
 <p class="lead">{{t "It expired, a newer one replaced it, or a part of the link is missing."}}</p></div>
@@ -50,7 +51,7 @@
 
 <div data-state="none" hidden>
 <h1>{{t "The key is missing from this link."}}</h1>
-<p class="lead">{{t "An invite to %s ends in # and a long code. Some apps cut it off. Go back to the message and copy the whole link." .Team}}</p>
+<p class="lead">{{t "An invite to %s ends in # and a long code. Some apps cut it off. Go back to the message and copy the whole link." .TheTeam}}</p>
 <p class="acts"><button class="btn" data-act="ask" data-text="{{t "My invite to %s on Baton arrived without its key. Can you send the whole link again?" .Team}}">{{t "Ask for the whole link"}}</button></p>
 <p class="fine">{{if .Phone}}{{t "This opens a message. You choose who gets it."}}{{else}}{{t "This copies a message. You choose who gets it."}}{{end}}</p>
 </div>

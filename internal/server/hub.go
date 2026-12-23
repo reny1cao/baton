@@ -666,6 +666,12 @@ func (h *Hub) api(w http.ResponseWriter, r *http.Request) (any, error) {
 		}
 		return map[string]bool{"yours": true}, h.claim(me, b.ID, b.Holder)
 	}
+	if user, ok := strings.CutPrefix(route, "DELETE /api/invites/"); ok {
+		if !me.Admin {
+			return nil, refuse(403, "Only a team admin can manage other people.")
+		}
+		return h.cancel(user)
+	}
 	if parts := strings.Split(path, "/"); len(parts) >= 4 && parts[2] == "members" && parts[3] != "" {
 		user := parts[3]
 		if !me.Admin && user != me.User {
@@ -699,6 +705,22 @@ func (h *Hub) edit(me *client.Member, name, role *string, knows *[]string) error
 }
 
 const onlyHere = "Only the computer that runs this team server can reach it for now. To let phones and teammates in, run deploy there again with --domain or --url."
+
+// cancel takes back an invite that nobody has used yet.
+func (h *Hub) cancel(user string) (any, error) {
+	// An invite that is being used at this moment is no longer open.
+	h.joins.Lock()
+	defer h.joins.Unlock()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	at := slices.IndexFunc(h.state.Invites, func(i invite) bool { return i.User == user && h.member(user) == nil })
+	if at < 0 {
+		return nil, refuse(404, "Not found.")
+	}
+	name := h.state.Invites[at].Name
+	h.state.Invites = slices.DeleteFunc(h.state.Invites, func(i invite) bool { return i.User == user })
+	return map[string]string{"name": name}, h.save()
+}
 
 // signOut ends one device's access, or takes a person off the team.
 func (h *Hub) signOut(ctx context.Context, user, device string) (any, error) {

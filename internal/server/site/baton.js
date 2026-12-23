@@ -87,6 +87,7 @@ if (join) {
     const el = b.closest('[data-state]')
     if (b.dataset.act === 'join') enter(b, el)
     if (b.dataset.act === 'send') share({ text: b.dataset.text, url: location.href }, b)
+    if (b.dataset.act === 'copy') copy(location.href, b)
     if (b.dataset.act === 'ask') share({ text: b.dataset.text }, b)
     if (b.dataset.act === 'again') look()
   })
