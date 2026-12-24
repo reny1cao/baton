@@ -54,6 +54,7 @@ var (
 const (
 	Declined  = "declined"  // whoever was handed the work will not take it
 	Withdrawn = "withdrawn" // its sender no longer needs the question or handoff
+	Nothing   = "nothing"   // somebody spoke about a handoff, and it goes on waiting
 )
 
 type Evidence struct {
@@ -139,7 +140,7 @@ type Envelope struct {
 	Tasks   []Task     `json:"tasks,omitempty"`
 	Status  string     `json:"status,omitempty"`
 	Verdict string     `json:"verdict,omitempty"`
-	Closes  string     `json:"closes,omitempty"` // note: Declined or Withdrawn, about Re
+	Closes  string     `json:"closes,omitempty"` // what this does to Re, see Declined
 	Repo    *Repo      `json:"repo,omitempty"`
 	// The messages this work came with, oldest first and word for word. Agents that
 	// retell work leave things out, and what must not be done goes first.

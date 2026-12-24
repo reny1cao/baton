@@ -181,12 +181,26 @@ func TestAHandoffWaitsUntilSomeoneTakesIt(t *testing.T) {
 func TestAReplyDoesNotTakeTheWork(t *testing.T) {
 	h := msg("alex", Handoff, Envelope{To: []string{"renyi"}, Packet: packet("Retry logic")})
 	h.Seen = true
-	// From a phone, and through an AI.
-	for _, from := range []*Origin{nil, {Client: "Codex"}} {
-		later := msg("renyi", Note, Envelope{To: []string{"alex"}, Re: h.Env.ID, Body: "I will look at it tomorrow.", Origin: from})
-		same(t, len(as("renyi", h, later).waiting("renyi").Handoffs), 1, "it left the list before anyone began it")
-		same(t, len(as("alex", h, later).waiting("alex").Sent), 1, "and its sender thinks that it is dealt with")
+	waits := func(k Kind, closes string, from *Origin) int {
+		m := msg("renyi", k, Envelope{To: []string{"alex"}, Re: h.Env.ID, Body: "I will look at it tomorrow.", Closes: closes, Origin: from})
+		n := len(as("renyi", h, m).waiting("renyi").Handoffs)
+		same(t, len(as("alex", h, m).waiting("alex").Sent), n, "both see the same")
+		return n
 	}
+	ai := &Origin{Client: "Codex"}
+	same(t, waits(Note, Nothing, nil), 1, "from a phone")
+	same(t, waits(Note, Nothing, ai), 1, "through an AI")
+	same(t, waits(Review, Nothing, ai), 1)
+	// Versions before 0.2.2 say nothing about that, and take what an agent says for
+	// the end. Work that was answered long ago must not come back.
+	same(t, waits(Note, "", ai), 0, "an old version")
+	same(t, waits(Note, "", nil), 1, "an old version, from a phone")
+	// This version says it each time.
+	f := &fakeServer{own: []map[string]any{stored(&h.Env, "i")}}
+	b := renyi(t, f)
+	e := must[*Envelope](t)(b.reply(t.Context(), h.Env.ID, "Tomorrow.", nil, From{Session: &Session{Agent: "codex", Session: "s"}}))
+	same(t, e.Closes, Nothing)
+	same(t, len(must[*Board](t)(b.Board(t.Context())).waiting("renyi").Handoffs), 1)
 }
 
 func TestWhatWasTakenBackWaitsForNobody(t *testing.T) {

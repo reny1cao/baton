@@ -66,6 +66,7 @@ type Project struct {
 }
 
 type Board struct {
+	At       string // the state of the person's own mailbox, see WaitAfter
 	Msgs     []*Msg
 	ByID     map[string]*Msg
 	Tasks    map[string]*TaskNow
@@ -81,6 +82,8 @@ type Board struct {
 	withdrawn map[string]*Msg
 	// Who said something about a message, so they have seen it.
 	replied map[string][]string
+	// Who dealt with a handoff by saying something about it, as versions before 0.2.2 have it.
+	settled map[string][]string
 	// Tasks that a message made ready to start.
 	unblocked map[string][]*TaskNow
 	// News about tasks whose assignment has not arrived yet.
@@ -103,7 +106,7 @@ func pickReviewer(owner string, people []string, load map[string]int) string {
 }
 
 func newBoard(input []*Msg) *Board {
-	b := &Board{ByID: map[string]*Msg{}, Tasks: map[string]*TaskNow{}, Projects: map[string]*Project{}, answered: map[string]bool{}, taken: map[string]*Msg{}, declined: map[string][]string{}, withdrawn: map[string]*Msg{}, replied: map[string][]string{}, unblocked: map[string][]*TaskNow{}, early: map[string][]*Msg{}}
+	b := &Board{ByID: map[string]*Msg{}, Tasks: map[string]*TaskNow{}, Projects: map[string]*Project{}, answered: map[string]bool{}, taken: map[string]*Msg{}, declined: map[string][]string{}, withdrawn: map[string]*Msg{}, replied: map[string][]string{}, settled: map[string][]string{}, unblocked: map[string][]*TaskNow{}, early: map[string][]*Msg{}}
 	// The first message to use an id keeps it, so nobody can replace or replay another's.
 	for _, m := range slices.SortedFunc(slices.Values(input), byTime(func(m *Msg) string { return m.ReceivedAt })) {
 		if b.ByID[m.Env.ID] == nil {
@@ -155,6 +158,12 @@ func (b *Board) apply(m *Msg) {
 	}
 	if env.Re != "" {
 		b.replied[env.Re] = append(b.replied[env.Re], from)
+		// Those versions told people that any answer of their agent takes a handoff off
+		// the list. This one says so when it does not. Without that, work which was
+		// done and answered long ago would come back as not picked up.
+		if env.Closes == "" && (env.Kind == Answer || env.Kind == Review || env.Kind == Note && env.Origin != nil) {
+			b.settled[env.Re] = append(b.settled[env.Re], from)
+		}
 	}
 	switch env.Kind {
 	case Answer:
@@ -291,6 +300,17 @@ func (t *TaskNow) needs(other *TaskNow) bool {
 	return walk(t)
 }
 
+// toldAll is true for what somebody said about the task to all who have to do with
+// it, or to the whole team, as versions before 0.2.2 did. It is part of the task.
+func (t *TaskNow) toldAll(m *Msg, team *Team) bool {
+	missed := func(who []string) bool {
+		return slices.ContainsFunc(who, func(u string) bool { return u != "" && u != m.From && !slices.Contains(m.Env.To, u) })
+	}
+	inside := t.involved()
+	return m.Env.Re == t.ID && m.Env.Kind == Note && (slices.Contains(inside, m.From) && !missed(inside) ||
+		!missed(each(team.Members, func(p Member) string { return p.User })))
+}
+
 // thread is every message in a conversation, oldest first.
 func (b *Board) thread(id string) (out []*Msg) {
 	root := id
@@ -368,7 +388,7 @@ func (b *Board) waitsFor(m *Msg) (out []string) {
 		return nil
 	}
 	for _, u := range m.Env.To {
-		if !slices.Contains(b.declined[id], u) {
+		if !slices.Contains(b.declined[id], u) && !slices.Contains(b.settled[id], u) {
 			out = append(out, u)
 		}
 	}

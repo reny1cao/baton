@@ -2,12 +2,16 @@ package client
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"os"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	. "github.com/reny1cao/baton/internal/wire"
 )
@@ -175,4 +179,66 @@ func TestDoctorKnowsWhichToolsHaveBaton(t *testing.T) {
 		}
 		same(t, tool.starts(), "/x/baton", tool.Name)
 	}
+}
+
+// The newest protocol sends no answer to what was cancelled. That must not keep a copy old, and a message that is on its way out must still get there.
+func TestACancelledCallDoesNotHoldBackAnUpdate(t *testing.T) {
+	a, b := io.Pipe()
+	c, d := io.Pipe()
+	l := newLines(a, d)
+	to := mcp.NewServer(&mcp.Implementation{Name: "x", Version: "1"}, nil)
+	to.AddReceivingMiddleware(l.count)
+	began, end := make(chan bool), make(chan bool)
+	mcp.AddTool(to, &mcp.Tool{Name: "slow"}, func(context.Context, *mcp.CallToolRequest, struct{}) (*mcp.CallToolResult, any, error) {
+		began <- true
+		<-end // it does not stop halfway
+		return &mcp.CallToolResult{}, nil, nil
+	})
+	if _, err := to.Connect(t.Context(), &mcp.IOTransport{Reader: l, Writer: l}, nil); err != nil {
+		t.Fatal(err)
+	}
+	tool, err := mcp.NewClient(&mcp.Implementation{Name: "x", Version: "1"}, nil).Connect(t.Context(), &mcp.IOTransport{Reader: c, Writer: b}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	go func() { <-began; cancel() }()
+	if _, err := tool.CallTool(ctx, &mcp.CallToolParams{Name: "slow", Arguments: struct{}{}}); err == nil {
+		t.Fatal("it was not cancelled")
+	}
+	asked := func() int { l.mu.Lock(); defer l.mu.Unlock(); return len(l.asked) }
+	for limit := time.Now().Add(5 * time.Second); asked() > 0 && time.Now().Before(limit); {
+		time.Sleep(time.Millisecond)
+	}
+	same(t, asked(), 0)
+	same(t, l.isFree(), false, "it is still at work")
+	close(end)
+	for limit := time.Now().Add(5 * time.Second); !l.isFree() && time.Now().Before(limit); {
+		time.Sleep(time.Millisecond)
+	}
+	same(t, l.isFree(), true)
+}
+
+func TestTwoListenersNeverRunAtOnce(t *testing.T) {
+	var now, most, runs atomic.Int32
+	start := oneAtATime(t.Context(), func(ctx context.Context) {
+		most.Store(max(most.Load(), now.Add(1)))
+		runs.Add(1)
+		<-ctx.Done()
+		if runs.Load() == 1 {
+			time.Sleep(2500 * time.Millisecond) // a notification that takes long
+		}
+		now.Add(-1)
+	})
+	stop := start()
+	for runs.Load() == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	same(t, stop(), false, "it is not over yet")
+	stop = start()
+	for limit := time.Now().Add(5 * time.Second); runs.Load() < 2 && time.Now().Before(limit); {
+		time.Sleep(time.Millisecond)
+	}
+	same(t, stop(), true)
+	same(t, []int32{runs.Load(), most.Load()}, []int32{2, 1})
 }

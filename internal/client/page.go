@@ -85,8 +85,12 @@ func (b *Baton) Write(ctx context.Context, id, text string) error {
 }
 
 // Decline says that this person will not take a handoff.
-func (b *Baton) Decline(ctx context.Context, id, text string) error {
-	_, err := b.decline(ctx, id, text, From{})
+func (b *Baton) Decline(ctx context.Context, m *Msg, text string) error {
+	_, err := b.decline(ctx, m.Env.ID, text, nil, From{})
+	if err == nil || jmap.Is(err, "partly") {
+		// Versions before 0.2.2 on their computers do not know what a no is, but they know this.
+		_ = b.Handled(ctx, m)
+	}
 	return err
 }
 

@@ -129,6 +129,12 @@ func (s *mailServer) has(user, id string) (there, read bool) {
 	return
 }
 
+func (s *mailServer) marked(user, id, keyword string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.ContainsFunc(s.boxes[user].mail, func(p *post) bool { return strings.Contains(p.data, `"id":"`+id+`"`) && p.keywords[keyword] })
+}
+
 // last is the newest message that someone got.
 func (s *mailServer) last(user string) *wire.Envelope {
 	s.mu.Lock()

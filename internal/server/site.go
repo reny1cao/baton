@@ -920,7 +920,9 @@ func (h *Hub) members(w http.ResponseWriter, r *http.Request, route string, v *v
 		case "reply":
 			if field(r, "no") == "" {
 				err = b.Write(ctx, id, text)
-			} else if err = b.Decline(ctx, id, strings.TrimSpace(v.say("I cannot take this.")+" "+text)); err == nil {
+			} else if m == nil {
+				return refuse(404, "Not found.")
+			} else if err = b.Decline(ctx, m, strings.TrimSpace(v.say("I cannot take this.")+" "+text)); err == nil {
 				return back("/?no=" + id)
 			}
 		case "back":
@@ -1272,7 +1274,7 @@ func (h *Hub) message(w http.ResponseWriter, r *http.Request, v *view, b *client
 		to = slices.DeleteFunc(to, func(u string) bool { return u == v.Me.User }) // alone on the team
 		d.CanReply = len(to) > 0
 		d.Goes = v.say("This goes to %s.", strings.Join(each(to, v.name), v.say(", ")))
-		if len(to) > 1 && len(to) >= len(v.people)-1 {
+		if len(to) > 1 && !slices.ContainsFunc(v.people, func(p client.Member) bool { return p.User != v.Me.User && !slices.Contains(to, p.User) }) {
 			d.Goes = v.say("This goes to the whole team.")
 		}
 	}

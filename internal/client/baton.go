@@ -105,15 +105,12 @@ func (b *Baton) Wait(ctx context.Context, d time.Duration) bool {
 	return b.mailbox.WaitForChange(ctx, d, nil)
 }
 
-// Known names the state of the mail that was looked at last, for WaitAfter.
-func (b *Baton) Known() string { return b.mailbox.at() }
-
 // WaitAfter is Wait for whoever did something with what they found: more can
 // come while a notification is on its way out, and nothing would tell of it.
-func (b *Baton) WaitAfter(ctx context.Context, d time.Duration, known string) bool {
+func (b *Baton) WaitAfter(ctx context.Context, d time.Duration, found *Board) bool {
 	return b.mailbox.WaitForChange(ctx, d, func() bool {
-		_, err := b.mailbox.Sync(ctx)
-		return err == nil && b.mailbox.at() != known
+		_, now, err := b.mailbox.look(ctx)
+		return err == nil && now != found.At
 	})
 }
 
@@ -147,12 +144,14 @@ func (b *Baton) Board(ctx context.Context) (*Board, error) {
 		msgs, err := r.Sync(ctx)
 		c <- result{msgs, err}
 	}()
-	own, err := b.mailbox.Sync(ctx)
+	own, at, err := b.mailbox.look(ctx)
 	r := <-c
 	if err = errors.Join(err, r.err); err != nil {
 		return nil, firstError(err)
 	}
-	return newBoard(merge(own, r.msgs)), nil
+	board := newBoard(merge(own, r.msgs))
+	board.At = at
+	return board, nil
 }
 
 // firstError: both mailboxes usually fail for one reason. Say it once.
@@ -297,6 +296,9 @@ func (b *Baton) send(ctx context.Context, env Envelope, f From) (*Envelope, erro
 	if err := NoSecret(env.Render()+"\n"+env.Subject(), "the message", b.allow); err != nil {
 		return nil, err
 	}
+	if env.Closes == "" && strings.HasPrefix(env.Re, "h-") && (env.Kind == Note || env.Kind == Review) {
+		env.Closes = Nothing
+	}
 	// An agent that retries after a slow reply must not send twice.
 	tasks := slices.Clone(env.Tasks)
 	for i := range tasks {
@@ -338,7 +340,10 @@ func (b *Baton) send(ctx context.Context, env Envelope, f From) (*Envelope, erro
 		return nil, err
 	}
 	// What was said about the same thing before this is no longer the last word: saying it again is news.
-	maps.DeleteFunc(b.recent, func(_ string, s sent) bool { return env.Re != "" && s.env.Re == env.Re })
+	// Neither is what was taken back: whoever asks it again wants to know after all.
+	maps.DeleteFunc(b.recent, func(_ string, s sent) bool {
+		return env.Re != "" && (s.env.Re == env.Re || env.Closes == Withdrawn && s.env.ID == env.Re)
+	})
 	b.recent[string(data)] = sent{at: time.Now(), env: &env}
 	return &env, err
 }
@@ -438,14 +443,22 @@ func (b *Baton) passOn(ctx context.Context, id string, to *Member) ([]Envelope, 
 	if err != nil {
 		return nil, nil, err
 	}
+	// What was said between the two who had the work goes on with it. What I asked
+	// someone else about it does not, and nor does what others wrote to me about
+	// work that I shared with everyone.
+	var with []string
+	if !f.msg.Mine {
+		with = []string{f.msg.From}
+	} else if !public(&f.msg.Env) {
+		with = f.msg.Env.To
+	}
 	var out []Envelope
 	var files []passedFile
 	for _, m := range f.about(id) {
 		if m.From == "" {
 			continue // no teammate wrote it
 		}
-		// What was between two people goes on with the work. What I asked someone else about it does not.
-		if private(id) && m.From != f.msg.From && !slices.Contains(m.Env.To, f.msg.From) {
+		if m != f.msg && !public(&m.Env) && !(f.task != nil && f.task.toldAll(m, t)) && !slices.ContainsFunc(with, func(u string) bool { return m.From == u || slices.Contains(m.Env.To, u) }) {
 			continue
 		}
 		e := m.Env
@@ -634,7 +647,7 @@ func (b *Baton) tell(ctx context.Context, to []string, text, id string, f From) 
 }
 
 // decline says that I will not take a handoff. It leaves my list, and its sender sees that it needs someone else.
-func (b *Baton) decline(ctx context.Context, id, why string, f From) (*Envelope, error) {
+func (b *Baton) decline(ctx context.Context, id, why string, p *Packet, f From) (*Envelope, error) {
 	about, err := b.find(ctx, id)
 	if err != nil {
 		return nil, err
@@ -646,7 +659,7 @@ func (b *Baton) decline(ctx context.Context, id, why string, f From) (*Envelope,
 	case !slices.Contains(about.waitsFor(m), b.Me()):
 		return nil, errors.New("This handoff does not wait for you any more. Nothing was sent.")
 	}
-	return b.send(ctx, Envelope{Kind: Note, Closes: Declined, To: []string{m.From}, Re: id, Thread: m.Env.Thread, Project: m.Env.Project, Body: first(strings.TrimSpace(why), "I cannot take this.")}, f)
+	return b.send(ctx, Envelope{Kind: Note, Closes: Declined, To: []string{m.From}, Re: id, Thread: m.Env.Thread, Project: m.Env.Project, Body: first(strings.TrimSpace(why), "I cannot take this."), Packet: p}, f)
 }
 
 // withdraw takes back a question or a handoff that nobody has dealt with yet.
@@ -672,6 +685,9 @@ func (b *Baton) withdraw(ctx context.Context, id, why string, f From) (*Envelope
 	}
 	if m.Env.Kind == Handoff {
 		// Someone may be picking it up at this moment. The hub lets one of the two through.
+		if err := NoSecret(why, "the message", b.allow); err != nil {
+			return nil, err // before the hub tells others that it was taken back
+		}
 		if err := b.settle(ctx, id, b.Me(), true); err != nil {
 			return nil, err
 		}
@@ -877,6 +893,9 @@ func (b *Baton) claim(ctx context.Context, id, plan string, f From) (*Board, []s
 		return nil, nil, errors.New("That is your own message. Carry on with it, there is nothing to pick up.")
 	case about.withdrawn[id] != nil:
 		return nil, nil, fmt.Errorf("%s took this back on %s, so there is nothing to pick up.", m.From, when(about.withdrawn[id].ReceivedAt))
+	}
+	if err := NoSecret(plan, "the message", b.allow); err != nil {
+		return nil, nil, err // before the hub tells others that it is taken
 	}
 	// Two people may do this at the same moment.
 	if err := b.settle(ctx, id, holder, false); err != nil {

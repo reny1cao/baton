@@ -22,8 +22,9 @@ type fakeServer struct {
 	to          [][]string
 	// What happens to the next message: "" arrives; "lost answer" arrives, but nobody
 	// says so; "down" gets lost, and nobody says so; "gone after" arrives, and then the server is gone.
-	next string
-	gone bool
+	next    string
+	gone    bool
+	uploads int
 }
 
 func stored(e *Envelope, box string, files ...File) map[string]any {
@@ -50,6 +51,7 @@ func (f *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case path == "/jmap/session":
 		fmt.Fprint(w, `{"accounts":{"a":{}},"apiUrl":"/jmap/","uploadUrl":"/up/","downloadUrl":"/dl/{blobId}/{name}"}`)
 	case path == "/up/":
+		f.uploads++
 		fmt.Fprint(w, `{"blobId":"uploaded"}`)
 	case path == "/dl/theirs/file":
 		fmt.Fprint(w, "content")
@@ -175,8 +177,9 @@ func TestPassingOnACheckpointOrATaskKeepsItsLimits(t *testing.T) {
 	stop := Packet{Title: "Retry", Context: "Half done", Stops: []Stop{{Stop: "migrate.sh must not run", Until: "Dana approves"}}}
 	checkpoint := msg("alex", Share, Envelope{To: []string{"renyi", "dana", "kim"}, Project: "p", Share: &ShareInfo{Type: "checkpoint"}, Packet: &stop, Repo: &Repo{Branch: "retry-v2"}})
 	plan := assigned(Task{ID: "t-aaaaaaaa", Title: "API", Owner: "renyi", Detail: "Leave v1 alone"}, Task{ID: "t-bbbbbbbb", Title: "Unrelated", Owner: "kim"})
-	note := msg("alex", Note, Envelope{Re: "t-aaaaaaaa", Body: "The vendor changed the format."})
-	f := &fakeServer{record: []map[string]any{stored(&checkpoint.Env, "i", File{Name: "trace.txt", Size: 7, BlobID: "theirs"}), stored(&plan.Env, "i")}, own: []map[string]any{stored(&note.Env, "i")}}
+	note := msg("alex", Note, Envelope{Re: "t-aaaaaaaa", To: []string{"renyi", "dana", "kim"}, Body: "The vendor changed the format."})
+	quiet := msg("alex", Note, Envelope{Re: "t-aaaaaaaa", To: []string{"renyi"}, Body: "Dana is slow, I think."})
+	f := &fakeServer{record: []map[string]any{stored(&checkpoint.Env, "i", File{Name: "trace.txt", Size: 7, BlobID: "theirs"}), stored(&plan.Env, "i")}, own: []map[string]any{stored(&note.Env, "i"), stored(&quiet.Env, "i")}}
 	b := renyi(t, f)
 	e, _, err := b.handoff(t.Context(), "dana", rest, "", checkpoint.Env.ID, From{})
 	if err != nil {
@@ -188,7 +191,75 @@ func TestPassingOnACheckpointOrATaskKeepsItsLimits(t *testing.T) {
 		t.Fatal(err)
 	}
 	has(t, e.Render(), "Leave v1 alone", "The vendor changed the format")
-	hasNot(t, e.Render(), "Unrelated")
+	hasNot(t, e.Render(), "Unrelated", "Dana is slow")
+}
+
+func TestPassingOnDoesNotTellWhatOthersWereAsked(t *testing.T) {
+	cp := msg("alex", Share, Envelope{To: []string{"renyi", "dana", "kim"}, Project: "p", Share: &ShareInfo{Type: "checkpoint"}, Packet: packet("Retry")})
+	plan := msg("alex", Assign, Envelope{Project: "p", To: []string{"renyi", "dana", "kim"}, Tasks: []Task{{ID: api, Title: "API", Owner: "renyi"}}})
+	theirs := msg("alex", Handoff, Envelope{To: []string{"renyi"}, Packet: packet("Webhooks")})
+	mine := msg("renyi", Handoff, Envelope{To: []string{"alex"}, Packet: packet("Cron")})
+	own := msg("renyi", Share, Envelope{To: []string{"alex", "dana", "kim"}, Project: "p", Share: &ShareInfo{Type: "checkpoint"}, Packet: packet("Billing")})
+	for _, work := range []*Msg{cp, plan, theirs, mine, own} {
+		id := work.Env.ID
+		if work == plan {
+			id = api
+		}
+		box := map[bool]string{true: "s", false: "i"}
+		about := func(from, to string, k Kind, re, text string) *Msg {
+			return msg(from, k, Envelope{To: []string{to}, Re: re, Thread: work.Env.Thread, Body: text})
+		}
+		q1 := about("renyi", "alex", Question, id, "Which file, Alex?")
+		a1 := about("alex", "renyi", Answer, q1.Env.ID, "It is retry.go")
+		q2 := about("renyi", "dana", Question, id, "Is Alex up to this?")
+		a2 := about("dana", "renyi", Answer, q2.Env.ID, "I doubt it")
+		f := &fakeServer{}
+		for _, m := range []*Msg{work, q1, a1, q2, a2} {
+			f.own = append(f.own, stored(&m.Env, box[m.From == "renyi"]))
+		}
+		e, _, err := renyi(t, f).handoff(t.Context(), "kim", rest, "", id, From{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		hasNot(t, e.Render(), "Is Alex up to this", "I doubt it")
+		if work == own { // Alex has no more to do with it than anyone else
+			hasNot(t, e.Render(), "Which file", "retry.go")
+		} else {
+			has(t, e.Render(), "Which file, Alex?", "It is retry.go")
+		}
+	}
+}
+
+func TestWhatWasTakenBackCanBeAskedAgain(t *testing.T) {
+	f := &fakeServer{}
+	b := renyi(t, f)
+	for range 2 {
+		q, _, err := b.ask(t.Context(), question{to: "alex", text: "Which port?"}, From{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		must[*Envelope](t)(b.withdraw(t.Context(), q.ID, "", From{}))
+		h, _, err := b.handoff(t.Context(), "alex", rest, "", "none", From{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		must[*Envelope](t)(b.withdraw(t.Context(), h.ID, "", From{}))
+	}
+	same(t, len(f.sent), 8, "each time it goes out")
+}
+
+func TestNobodyHearsOfAClaimThatWasRefused(t *testing.T) {
+	theirs := msg("alex", Handoff, Envelope{To: []string{"renyi"}, Packet: packet("Webhooks")})
+	mine := msg("renyi", Handoff, Envelope{To: []string{"alex"}, Packet: packet("Cron")})
+	b := renyi(t, &fakeServer{own: []map[string]any{stored(&theirs.Env, "i"), stored(&mine.Env, "s")}})
+	b.claims = func(id, _ string, _ bool) error { t.Error("the hub was told of", id); return nil }
+	secret := "with ghp_" + strings.Repeat("a1B2", 9)
+	if _, _, err := b.claim(t.Context(), theirs.Env.ID, secret, From{}); err == nil {
+		t.Error("it went out")
+	}
+	if _, err := b.withdraw(t.Context(), mine.Env.ID, secret, From{}); err == nil {
+		t.Error("it went out")
+	}
 }
 
 func TestNobodySaysThatWorkIsNewWithoutLooking(t *testing.T) {
@@ -284,11 +355,11 @@ func TestANoAndAnythingTakenBackIsTold(t *testing.T) {
 		}
 		return fmt.Sprint(err)
 	}
-	has(t, fails(b.decline(t.Context(), q.Env.ID, "", From{})), "Only a handoff")
+	has(t, fails(b.decline(t.Context(), q.Env.ID, "", nil, From{})), "Only a handoff")
 	has(t, fails(b.withdraw(t.Context(), h.Env.ID, "", From{})), "Only who sent this")
-	no := must[*Envelope](t)(b.decline(t.Context(), h.Env.ID, " ", From{}))
+	no := must[*Envelope](t)(b.decline(t.Context(), h.Env.ID, " ", nil, From{}))
 	same(t, []any{no.Kind, no.Closes, no.Body, no.To[0]}, []any{Note, Declined, "I cannot take this.", "alex"})
-	has(t, fails(b.decline(t.Context(), h.Env.ID, "Again", From{})), "does not wait for you")
+	has(t, fails(b.decline(t.Context(), h.Env.ID, "Again", nil, From{})), "does not wait for you")
 
 	mine, _, err := b.handoff(t.Context(), "dana", rest, "", "none", From{})
 	if err != nil {

@@ -140,7 +140,7 @@ What it does **not** protect against:
 ## Good to know
 
 - New people see everything shared in projects before they joined. They do not see handoffs and questions between two people.
-- When someone passes on a handoff, everything in it goes along word for word, with its files and what was asked and answered about it. What must not be done stays at the top. So the next person can read what you wrote to the one before.
+- When someone passes on a handoff, everything in it goes along word for word, with its files and what you and its sender asked and answered about it. What must not be done stays at the top. So the next person can read what you wrote to the one before.
 - When someone asks about your earlier work, Baton gives you the command that opens a copy of that session. The original stays as it was. This works for work done in Claude Code and Codex.
 - What you add to a question or handoff goes only to the people it was between. The page says who that is before you send it.
 - Someone can only continue work that was shared. Agents offer to save a checkpoint when you stop partway.

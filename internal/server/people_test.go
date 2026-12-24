@@ -86,6 +86,9 @@ func TestSayingNoAndTakingBackOnThePage(t *testing.T) {
 	if e := mail.last("alex"); e.Closes != wire.Declined || e.Body != "I cannot take this. I am away." {
 		t.Errorf("%+v", e)
 	}
+	if !mail.marked("renyi", "h-aaaaaaaa", "baton-done") {
+		t.Error("a computer with an older version still lists it")
+	}
 	home = open(alex, "/")
 	holds(t, home, "Renyi cannot take this")
 	holdsNot(t, home, "has not picked it up yet")
@@ -216,5 +219,47 @@ func TestInvitesGoWithWhoeverMadeThem(t *testing.T) {
 	}
 	if code, text := ask(t, "POST", hub.URL+"/api/join", "", `{"token":"`+kim+`","device":"x"}`); code != 200 {
 		t.Error("somebody else's invite is gone too:", code, text)
+	}
+}
+
+func TestThePageSaysWhoATaskGoesTo(t *testing.T) {
+	mail, _, hub := harbor(t)
+	me := signedIn(t, hub, "renyi")
+	// Sam had it, and has left the team since.
+	mail.deliver(wire.Envelope{ID: "g-aaaaaaaa", Kind: wire.Assign, Project: "p", From: "renyi", To: []string{"alex"}, Tasks: []wire.Task{{ID: "t-aaaaaaaa", Title: "API", Owner: "sam"}}})
+	mail.deliver(wire.Envelope{ID: "c-aaaaaaaa", Kind: wire.Claim, Project: "p", From: "alex", To: []string{"renyi"}, Re: "t-aaaaaaaa"})
+	_, text, _ := surf(t, "GET", hub.URL+"/m/t-aaaaaaaa", me, "")
+	holds(t, text, "This goes to ")
+	holdsNot(t, text, "This goes to the whole team.") // Dana hears nothing
+}
+
+// The hub looks at the mail to push it, and a page of the same browser may look right after. What that page saw first is still new to the hub.
+func TestWhatAnOpenPageSawFirstIsStillPushed(t *testing.T) {
+	mail, h, hub := harbor(t)
+	cookie := signedIn(t, hub, "renyi")
+	secret, _, _ := strings.Cut(strings.TrimPrefix(cookie, cookieName+"="), ".")
+	b, err := h.visit("renyi", "Basic "+secret, "192.0.2.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	board, err := b.Board(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	mail.deliver(wire.Envelope{ID: "q-aaaaaaaa", Kind: wire.Question, From: "alex", To: []string{"renyi"}, Body: "Which bank?"})
+	surf(t, "GET", hub.URL+"/", cookie, "")
+	start := time.Now()
+	b.WaitAfter(t.Context(), 5*time.Second, board)
+	if took := time.Since(start); took > 2*time.Second {
+		t.Error("it waited", took)
+	}
+	// With nothing new it waits, and does not go round and round.
+	if board, err = b.Board(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	start = time.Now()
+	b.WaitAfter(t.Context(), 300*time.Millisecond, board)
+	if took := time.Since(start); took < 250*time.Millisecond {
+		t.Error("it did not wait:", took)
 	}
 }

@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -69,6 +70,7 @@ type lines struct {
 	hello, ready []byte            // how the tool began
 	spoken       string            // the protocol version both agreed on
 	asked        map[string]bool   // the tool's requests that have no answer yet
+	working      atomic.Int32      // uses of a tool that are not over, also when nobody waits for them
 	standing     map[string][]byte // its requests to hear of changes, which stay open
 }
 
@@ -149,6 +151,8 @@ func (l *lines) next() {
 		case m.Method == "notifications/initialized":
 			l.ready = bytes.Clone(l.given)
 		case m.Method == "notifications/cancelled":
+			// There may be no answer to this one any more. What it still does is in working.
+			delete(l.asked, idKey(m.Params.RequestID))
 			delete(l.standing, idKey(m.Params.RequestID))
 		case m.Method == "" || id == "":
 		case m.Method == "subscriptions/listen":
@@ -213,7 +217,7 @@ func (l *lines) Close() error { return nil }
 
 // free needs l.mu. It is true when nothing is under way.
 func (l *lines) free() bool {
-	return l.ended == nil && len(l.asked) == 0 && len(l.given) == 0 && len(l.again) == 0
+	return l.ended == nil && len(l.asked) == 0 && l.working.Load() == 0 && len(l.given) == 0 && len(l.again) == 0
 }
 
 func (l *lines) isFree() bool {
@@ -259,6 +263,17 @@ func (l *lines) takeOver(from *saved) {
 		l.again = append(l.again, from.Ready)
 	}
 	l.again = append(l.again, from.Standing...)
+}
+
+// count keeps in mind which uses of a tool are not over. A message that is on its way out must get there.
+func (l *lines) count(next mcp.MethodHandler) mcp.MethodHandler {
+	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+		if method == "tools/call" {
+			l.working.Add(1)
+			defer l.working.Add(-1)
+		}
+		return next(ctx, method, req)
+	}
 }
 
 // announce tells the tool that there may be other things to use now.
@@ -330,6 +345,33 @@ type renewer struct {
 	pause      func() bool // stops what goes on by itself, such as showing notifications. false: not now
 	unpause    func()      // when it did not work out
 	unregister func()      // before another program takes this one's place, but not its id
+}
+
+// oneAtATime starts run, and stops it. Stopping is false when that takes long. A
+// next one then waits for it: two would both show the notification that is on its way out.
+func oneAtATime(ctx context.Context, run func(context.Context)) (start func() (stop func() bool)) {
+	last := make(chan struct{})
+	close(last)
+	return func() func() bool {
+		ctx, stop := context.WithCancel(ctx)
+		before, done := last, make(chan struct{})
+		last = done
+		go func() {
+			defer close(done)
+			if <-before; ctx.Err() == nil {
+				run(ctx)
+			}
+		}()
+		return func() bool {
+			stop()
+			select {
+			case <-done:
+				return true
+			case <-time.After(2 * time.Second):
+				return false
+			}
+		}
+	}
 }
 
 // installed is the program in Baton's folder, if that is what runs here.

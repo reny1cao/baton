@@ -178,13 +178,6 @@ func newMailbox(c *jmap.Client, address, path string, shared bool) *Mailbox {
 	return b
 }
 
-// at names the state of the mailbox that this computer knows.
-func (b *Mailbox) at() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.state
-}
-
 // link is where a mail program can send its reader for the whole story, and to answer.
 func (b *Mailbox) link(id string) string {
 	if b.pages == "" {
@@ -225,10 +218,16 @@ func (b *Mailbox) setup(ctx context.Context) error {
 
 // Sync asks the server what changed and returns every message.
 func (b *Mailbox) Sync(ctx context.Context) ([]*Msg, error) {
+	msgs, _, err := b.look(ctx)
+	return msgs, err
+}
+
+// look is Sync that also names the state of the mailbox at that moment.
+func (b *Mailbox) look(ctx context.Context) ([]*Msg, string, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if err := b.setup(ctx); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	before := b.state
 	for more := b.state != ""; more; {
@@ -243,7 +242,7 @@ func (b *Mailbox) Sync(ctx context.Context) ([]*Msg, error) {
 			break
 		}
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		for _, id := range c.Destroyed {
 			delete(b.msgs, id)
@@ -251,7 +250,7 @@ func (b *Mailbox) Sync(ctx context.Context) ([]*Msg, error) {
 		ids := slices.Concat(c.Created, c.Updated)
 		slices.Sort(ids)
 		if err := b.load(ctx, slices.Compact(ids)); err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		b.state, more = c.NewState, c.HasMoreChanges
 	}
@@ -260,18 +259,18 @@ func (b *Mailbox) Sync(ctx context.Context) ([]*Msg, error) {
 		// Taken before listing, so mail arriving meanwhile is picked up next time.
 		var now struct{ State string }
 		if err := b.Do(ctx, jmap.Call{Method: "Email/get", Args: map[string]any{"ids": []string{}}, Out: &now}); err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		for at := 0; ; {
 			var q struct{ IDs []string }
 			if err := b.Do(ctx, jmap.Call{Method: "Email/query", Args: map[string]any{"sort": []any{map[string]any{"property": "receivedAt", "isAscending": true}}, "position": at, "limit": 200}, Out: &q}); err != nil {
-				return nil, err
+				return nil, "", err
 			}
 			if len(q.IDs) == 0 {
 				break
 			}
 			if err := b.load(ctx, q.IDs); err != nil {
-				return nil, err
+				return nil, "", err
 			}
 			at += len(q.IDs)
 		}
@@ -280,7 +279,7 @@ func (b *Mailbox) Sync(ctx context.Context) ([]*Msg, error) {
 	if b.state != before {
 		b.save()
 	}
-	return b.list(), nil
+	return b.list(), b.state, nil
 }
 
 func (b *Mailbox) list() []*Msg {

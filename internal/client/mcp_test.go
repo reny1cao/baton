@@ -2,6 +2,8 @@ package client
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -125,4 +127,36 @@ func TestTellAndWithdraw(t *testing.T) {
 	if last := f.sent[len(f.sent)-1]; last.Body != "This is no longer needed." || !slices.Equal(last.To, []string{"alex"}) {
 		t.Error(last)
 	}
+}
+
+func TestANoKeepsWhatCameWithIt(t *testing.T) {
+	h := msg("alex", Handoff, Envelope{To: []string{"renyi"}, Packet: packet("Webhooks")})
+	f := &fakeServer{own: []map[string]any{stored(&h.Env, "i")}}
+	file := filepath.Join(t.TempDir(), "trace.txt")
+	_ = os.WriteFile(file, []byte("seven timeouts"), 0o600)
+	call := agent(t, renyi(t, f))
+	has(t, call("reply", args{"id": h.Env.ID, "body": "Not mine", "decline": true, "evidence": []args{{"claim": "Dana wrote this", "source": "git blame"}}, "files": []string{file}}), "will not take it")
+	same(t, f.sent[0].Closes, Declined)
+	has(t, f.sent[0].Render(), "Not mine", "Dana wrote this", "git blame")
+	same(t, f.uploads, 1)
+}
+
+func TestAProjectDoesNotSwallowHowAReviewIsJudged(t *testing.T) {
+	plan := func(owner, reviewer string) *Msg {
+		return msg("alex", Assign, Envelope{Project: "p", To: []string{"renyi", "dana", "kim"}, Tasks: []Task{{ID: api, Title: "API", Owner: owner, Reviewer: reviewer, Acceptance: "No request is lost"}}})
+	}
+	mine, others := plan("dana", "renyi"), plan("dana", "kim")
+	for m, waits := range map[*Msg]bool{mine: true, others: false} {
+		b := as("renyi", m)
+		_, read := team.project(b, b.Projects["p"], "renyi")
+		same(t, slices.Contains(read, b.Msgs[0]), !waits)
+	}
+}
+
+func TestReadSaysWhoItWasBetween(t *testing.T) {
+	q := msg("renyi", Question, Envelope{To: []string{"dana"}, Body: "Lunch?"})
+	s := msg("alex", Share, Envelope{Project: "p", To: []string{"renyi", "dana", "kim"}, Share: &ShareInfo{Type: "research"}, Packet: packet("Findings")})
+	call := agent(t, renyi(t, &fakeServer{own: []map[string]any{stored(&q.Env, "s"), stored(&s.Env, "i")}}))
+	has(t, call("read", args{"id": q.Env.ID}), "| from you to Dana |")
+	has(t, call("read", args{"id": s.Env.ID}), "| from Alex |")
 }

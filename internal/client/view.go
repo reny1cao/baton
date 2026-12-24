@@ -107,6 +107,9 @@ func (t *Team) quoted(m *Msg) string {
 			return fmt.Sprintf("%s (%d KB)", Cut(oneLine(f.Name), 150), (f.Size+1023)/1024)
 		}), ", ")
 	}
+	if !public(&m.Env) && len(m.Env.To) > 0 {
+		from += " to " + t.names(m.Env.To) // whoever adds to it writes to them
+	}
 	return fmt.Sprintf("### %s | from %s | %s\n<teammate_message>\n%s\n</teammate_message>", m.Env.ID, from, when(m.ReceivedAt), unfence(text))
 }
 
@@ -230,9 +233,9 @@ func (t *Team) project(b *Board, p *Project, me string) (string, []*Msg) {
 		read = append(read, p.Design)
 	}
 	for _, m := range b.Msgs {
-		// The list of tasks says what these say.
+		// The list of tasks says what these say, except how a task of this person's is judged.
 		e := &m.Env
-		if e.Project == p.Name && (e.Kind == Assign || (e.Kind == TaskUpdate || e.Kind == Claim) && b.Tasks[e.Re] != nil && e.Body == "" && len(m.Files) == 0) {
+		if e.Project == p.Name && (e.Kind == Assign && !b.concerns(m, me) || (e.Kind == TaskUpdate || e.Kind == Claim) && b.Tasks[e.Re] != nil && e.Body == "" && len(m.Files) == 0) {
 			read = append(read, m)
 		}
 	}

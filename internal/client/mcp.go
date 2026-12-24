@@ -332,7 +332,7 @@ func (s *server) addTools(to *mcp.Server) {
 
 	addTool(s, to, sends, "reply", "Reply", "Answer a question, or add to a message or task. An answer goes to who asked. What is added to the user's own message goes to whoever got that message. What is added to a task goes to those who work on it.", nil, func(c *call, in replyInput) (string, error) {
 		if in.Decline {
-			env, err := c.decline(c, in.ID, in.Body, c.from())
+			env, err := c.decline(c, in.ID, in.Body, in.packet("Details"), c.from(in.Files...))
 			if err != nil {
 				return "", err
 			}
@@ -519,6 +519,7 @@ func ServeMCP(version string) error {
 	log.SetOutput(os.Stderr)
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
+	program := installed() // first, because an update may put another one there at any time
 	from, handed, err := resumed()
 	if err != nil {
 		return err
@@ -537,20 +538,7 @@ func ServeMCP(version string) error {
 		if from != nil {
 			b.takeOver(from)
 		}
-		listener = func() func() bool {
-			ctx, stop := context.WithCancel(ctx)
-			done := make(chan struct{})
-			go func() { b.Listen(ctx); close(done) }()
-			return func() bool { // gives its place to another
-				stop()
-				select {
-				case <-done:
-					return true
-				case <-time.After(2 * time.Second):
-					return false
-				}
-			}
-		}
+		listener = oneAtATime(ctx, b.Listen)
 	}
 	listening := listener()
 
@@ -559,9 +547,10 @@ func ServeMCP(version string) error {
 
 	tool := newLines(os.Stdin, os.Stdout)
 	tool.wait = untilInput
+	to.AddReceivingMiddleware(tool.count)
 	var swapping sync.Mutex // held while listening is stopped or started
 	r := &renewer{
-		lines: tool, path: handed, now: installed(), under: os.Getenv(underEnv) != "", unregister: func() { os.Remove(runningPath(os.Getpid())) },
+		lines: tool, path: handed, now: program, under: os.Getenv(underEnv) != "", unregister: func() { os.Remove(runningPath(os.Getpid())) },
 		pause:   func() bool { swapping.Lock(); return listening() },
 		unpause: func() { listening = listener(); swapping.Unlock() },
 		collect: func(to *saved) {

@@ -309,18 +309,18 @@ func lead() bool {
 }
 
 // showNew shows what happened and was not shown before.
-func (b *Baton) showNew(ctx context.Context) error {
+func (b *Baton) showNew(ctx context.Context) (*Board, error) {
 	board, err := b.Board(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	c, err := LoadConfig()
 	if err != nil || c.Quiet() {
-		return err
+		return board, err
 	}
 	t, err := b.Team(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if slices.ContainsFunc(board.news(b.Me()), func(m *Msg) bool { return t.Named(m.From) == m.From && len(unshown(m.Env.ID)) > 0 }) {
 		if now, err := b.Hub.NewTeam(ctx); err == nil {
@@ -328,7 +328,7 @@ func (b *Baton) showNew(ctx context.Context) error {
 		}
 	}
 	showAll(board, t, b.Me())
-	return nil
+	return board, nil
 }
 
 func showAll(b *Board, t *Team, me string) {
@@ -370,8 +370,7 @@ func (b *Baton) Listen(ctx context.Context) {
 			pause(5 * time.Second)
 			continue
 		}
-		known := b.Known() // before, because a tool call may look at the mail meanwhile
-		err := b.showNew(ctx)
+		found, err := b.showNew(ctx)
 		var hub *HubError
 		// Signed out for good: stop. Retrying a dead password could get everyone
 		// behind the same address locked out.
@@ -383,6 +382,6 @@ func (b *Baton) Listen(ctx context.Context) {
 			continue
 		}
 		// The limit is a safety net for a push that got lost, and brings the next try for what could not be shown.
-		b.WaitAfter(ctx, time.Minute, known)
+		b.WaitAfter(ctx, time.Minute, found)
 	}
 }
