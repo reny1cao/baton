@@ -2,7 +2,8 @@
 # Everything that can be checked here. With Docker running it also tests a real team server.
 set -eu
 cd "$(dirname "$0")"
-test -z "$(gofmt -l .)"
+# The gofmt of the Go version in go.mod. Another one may put spaces elsewhere.
+test -z "$("$(go env GOROOT)/bin/gofmt" -l .)"
 go vet ./... && go vet -tags docker ./test
 go test ./internal/... &
 unit=$!
