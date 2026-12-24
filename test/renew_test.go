@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -183,18 +184,36 @@ func TestAnUpdateReachesWhatIsOpen(t *testing.T) {
 		}
 		want(t, out, "Baton "+version+" is ready.", "AI tools that are open change to it by themselves.")
 		wantNot(t, out, "Restart")
-		soon(t, version+" takes over", func() bool {
-			v := p.running()
-			return len(v) == 2 && v[0] == version && v[1] == version // two, so the old ones do not go on beside them
-		})
+		changed := func(copies int) {
+			t.Helper()
+			soon(t, version+" takes over", func() bool {
+				v := p.running() // always two, so the old ones do not go on beside them
+				return len(v) == 2 && len(slices.DeleteFunc(v, func(v string) bool { return v != version })) == copies
+			})
+		}
+		if windows {
+			// There a copy that nobody uses changes when its tool says something, and the new
+			// one answers that. Until then it looks for a new program every five seconds.
+			changed(1)
+			time.Sleep(8 * time.Second)
+		} else {
+			changed(2)
+		}
 		if i == 0 {
 			write(`","method":"tools/list"}` + "\n")
 			want(t, next()+next(), `"id":"half"`, `"withdraw"`, "notifications/tools/list_changed")
 		} else {
-			want(t, next(), "notifications/tools/list_changed")
+			told := ""
+			if !windows {
+				told = next() // without having asked for anything
+			}
 			write(`{"jsonrpc":"2.0","id":0,"method":"tools/call","params":{"name":"inbox","arguments":{}}}` + "\n")
-			want(t, next(), `"id":0`, "登录页改版")
+			if windows {
+				told = next()
+			}
+			want(t, told+next(), "notifications/tools/list_changed", `"id":0`, "登录页改版")
 		}
+		changed(2)
 		tool.goesOn()
 		soon(t, "the tool hears that there may be new tools", func() bool { return tool.told.Load() > int32(i) })
 	}
