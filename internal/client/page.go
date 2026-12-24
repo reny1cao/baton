@@ -26,12 +26,14 @@ type Visit struct {
 	// The login for the team's shared record, or empty.
 	Record string
 	Team   func() *Team
+	// Lets only one person take work, or take it back.
+	Claim func(id, holder string, back bool) error
 }
 
 func Visiting(v Visit) *Baton {
 	b := &Baton{
 		Config: &Config{URL: v.URL, User: v.User, Address: v.Address}, auth: jmap.Basic(v.Address, v.Password),
-		recent: map[string]sent{}, offered: map[string]bool{}, directory: v.Team,
+		recent: map[string]sent{}, offered: map[string]bool{}, directory: v.Team, claims: v.Claim,
 	}
 	box := func(auth string, shared bool) *Mailbox {
 		return newMailbox(&jmap.Client{Base: v.URL, Auth: auth, Using: jmap.MailUsing, HTTP: v.HTTP}, v.Address, "", shared)
@@ -54,7 +56,9 @@ func (b *Board) News(me string) []*Msg { return b.news(me) }
 func (b *Board) About(id string) []*Msg { return b.about(id) }
 
 func (b *Board) Search(words string) []*Msg               { return b.search(words, 50) }
-func (b *Board) Answered(id string) bool                  { return b.answered[id] }
+func (b *Board) Open(q *Msg) bool                         { return b.open(q) }
+func (b *Board) TakenBack(id string) *Msg                 { return b.withdrawn[id] }
+func (b *Board) Declined(id, user string) bool            { return slices.Contains(b.declined[id], user) }
 func (b *Board) WaitsFor(m *Msg) []string                 { return b.waitsFor(m) }
 func (b *Board) PickedUp(id string) *Msg                  { return b.taken[id] }
 func (b *Board) AllProjects() []*Project                  { return b.projects }
@@ -77,6 +81,18 @@ func (b *Baton) Write(ctx context.Context, id, text string) error {
 		return errors.New("Nothing was written.")
 	}
 	_, err := b.reply(ctx, id, text, nil, From{})
+	return err
+}
+
+// Decline says that this person will not take a handoff.
+func (b *Baton) Decline(ctx context.Context, id, text string) error {
+	_, err := b.decline(ctx, id, text, From{})
+	return err
+}
+
+// TakeBack takes back a question or handoff of theirs.
+func (b *Baton) TakeBack(ctx context.Context, id, text string) error {
+	_, err := b.withdraw(ctx, id, text, From{})
 	return err
 }
 

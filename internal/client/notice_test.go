@@ -174,7 +174,7 @@ func TestTheSenderHearsOnceThatNobodyReacted(t *testing.T) {
 
 	q, p := old(msg("renyi", Question, Envelope{To: []string{"alex"}, Body: "Which port?"}), 5), old(msg("renyi", Question, Envelope{To: []string{"dana"}, Body: "Lunch?"}), 4)
 	showAll(as("renyi", q, p), team, "renyi")
-	same(t, s.take(), []string{"Nobody has reacted to 2 things you sent | Alex Kim: Which port?\nDana: Lunch?"})
+	same(t, s.take(), []string{"2 things you sent are still waiting | Alex Kim: Which port?\nDana: Lunch?"})
 	a := old(msg("renyi", Question, Envelope{To: []string{"alex"}, Body: "And now?"}), 4)
 	showAll(as("renyi", a, msg("alex", Answer, Envelope{To: []string{"renyi"}, Re: a.Env.ID, Body: "Now"})), team, "renyi")
 	same(t, s.take(), []string{"Alex Kim answers you | Now\nAbout: And now?"}, "an answer is a reaction")

@@ -50,8 +50,9 @@ type Baton struct {
 	mailbox *Mailbox
 	auth    string
 	allow   []*regexp.Regexp
-	// Who is on the team, when the hub itself asks. Otherwise the hub is asked.
+	// Who is on the team, and who takes work first, when the hub itself asks. Otherwise the hub is asked.
 	directory func() *Team
+	claims    func(id, holder string, back bool) error
 
 	mu     sync.Mutex
 	record *Mailbox
@@ -293,7 +294,7 @@ func (b *Baton) send(ctx context.Context, env Envelope, f From) (*Envelope, erro
 	if err != nil {
 		return nil, err
 	}
-	data, _ := json.Marshal([]any{env.Kind, env.To, env.Re, env.Project, env.Body, env.Packet, env.Status, env.Verdict, env.Share, tasks, f.Files, env.Passed})
+	data, _ := json.Marshal([]any{env.Kind, env.To, env.Re, env.Project, env.Body, env.Packet, env.Status, env.Verdict, env.Share, tasks, f.Files, env.Passed, env.Closes})
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	old, again := b.recent[string(data)]
@@ -408,7 +409,7 @@ func (b *Baton) passOn(ctx context.Context, id string, to *Member) ([]Envelope, 
 		var from []*Msg
 		for _, m := range board.Msgs {
 			// "none" counts only from someone who has seen which ones there are. Agents say it without looking.
-			if m.Env.Kind == Handoff && !m.Mine && !m.Done && m.From != "" && m.From != to.User && age(m) < recent && !(id == "none" && b.offered[m.Env.ID]) {
+			if m.Env.Kind == Handoff && !m.Mine && !m.Done && board.withdrawn[m.Env.ID] == nil && !slices.Contains(board.declined[m.Env.ID], b.Me()) && m.From != "" && m.From != to.User && age(m) < recent && !(id == "none" && b.offered[m.Env.ID]) {
 				from = append(from, m)
 			}
 		}
@@ -430,6 +431,10 @@ func (b *Baton) passOn(ctx context.Context, id string, to *Member) ([]Envelope, 
 	for _, m := range f.about(id) {
 		if m.From == "" {
 			continue // no teammate wrote it
+		}
+		// What was between two people goes on with the work. What I asked someone else about it does not.
+		if private(id) && m.From != f.msg.From && !slices.Contains(m.Env.To, f.msg.From) {
+			continue
 		}
 		e := m.Env
 		e.V, e.From, e.Origin, e.Passed = 1, m.From, nil, nil
@@ -525,13 +530,15 @@ func (b *Baton) reply(ctx context.Context, id, body string, p *Packet, f From) (
 	if err != nil {
 		return nil, err
 	}
-	to := []string{about.msg.From}
-	if about.msg.Mine || about.task != nil {
-		// Replying to my own message means adding to the conversation, so it goes to the others in it.
-		to = b.others(about.Board, id)
-	}
-	if len(to) == 0 || to[0] == "" {
+	if about.task == nil && about.msg.From == "" {
 		return nil, errors.New("This came from outside the team. Answer it from your mail app.")
+	}
+	to, err := b.Hears(ctx, about.Board, id)
+	if err != nil {
+		return nil, err
+	}
+	if len(to) == 0 {
+		return nil, errors.New("Nobody else has to do with this yet. Say who should hear it: to one person or to everyone, use tell.")
 	}
 	kind := Note
 	if about.msg.Env.Kind == Question && !about.msg.Mine {
@@ -540,16 +547,137 @@ func (b *Baton) reply(ctx context.Context, id, body string, p *Packet, f From) (
 	return b.send(ctx, Envelope{Kind: kind, To: to, Re: id, Thread: about.msg.Env.Thread, Project: about.msg.Env.Project, Body: body, Packet: p}, f)
 }
 
-// others is everyone in a conversation but me.
-func (b *Baton) others(board *Board, id string) (out []string) {
-	for _, m := range board.thread(id) {
-		for _, u := range append([]string{m.From}, m.Env.To...) {
-			if u != "" && u != b.Me() && !slices.Contains(out, u) {
-				out = append(out, u)
-			}
+// Hears is who gets what I add to a message or a task.
+func (b *Baton) Hears(ctx context.Context, board *Board, id string) ([]string, error) {
+	m, t := board.ByID[id], board.Tasks[id]
+	switch {
+	case t != nil:
+		return b.notMe(t.involved()), nil
+	case m == nil:
+		return nil, nil
+	case !m.Mine:
+		return b.notMe([]string{m.From}), nil
+	case public(&m.Env):
+		return b.everyoneElse(ctx)
+	}
+	return b.between(board, id), nil
+}
+
+// between is everyone but me that a message is between: who wrote it, who got it
+// and who replied to it. Others in the same thread do not count. They may know
+// nothing of it: a private question about what someone shared is in the thread of
+// that, and so are the questions of everybody else.
+func (b *Baton) between(board *Board, id string) []string {
+	m := board.ByID[id]
+	return b.notMe(slices.Concat([]string{m.From}, m.Env.To, board.replied[id]))
+}
+
+func (b *Baton) notMe(users []string) (out []string) {
+	for _, u := range users {
+		if u != "" && u != b.Me() && !slices.Contains(out, u) {
+			out = append(out, u)
 		}
 	}
 	return
+}
+
+// everyone is what the user says for the whole team.
+const everyone = "everyone"
+
+// tell says something that needs no answer, so nobody is seen as owing one.
+func (b *Baton) tell(ctx context.Context, to []string, text, id string, f From) (*Envelope, error) {
+	if strings.TrimSpace(text) == "" {
+		return nil, errors.New("Say what they should hear.")
+	}
+	env := Envelope{Kind: Note, Body: text}
+	if id != "" {
+		about, err := b.find(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		env.Re, env.Thread, env.Project = id, about.msg.Env.Thread, about.msg.Env.Project
+	}
+	for _, who := range to {
+		if strings.EqualFold(strings.TrimSpace(who), everyone) {
+			all, err := b.everyoneElse(ctx)
+			if err != nil {
+				return nil, err
+			}
+			env.To = append(env.To, all...)
+			continue
+		}
+		m, err := b.Person(ctx, who)
+		if err != nil {
+			return nil, err
+		}
+		if m.User == b.Me() {
+			return nil, fmt.Errorf("%s is you. Nothing was sent.", m.Name)
+		}
+		env.To = append(env.To, m.User)
+	}
+	if env.To = b.notMe(env.To); len(env.To) == 0 {
+		return nil, errors.New("There is nobody to tell yet.")
+	}
+	return b.send(ctx, env, f)
+}
+
+// decline says that I will not take a handoff. It leaves my list, and its sender sees that it needs someone else.
+func (b *Baton) decline(ctx context.Context, id, why string, f From) (*Envelope, error) {
+	about, err := b.find(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	m := about.msg
+	switch {
+	case about.task != nil || m.Env.Kind != Handoff:
+		return nil, errors.New("Only a handoff can be declined. Nothing was sent.")
+	case !slices.Contains(about.waitsFor(m), b.Me()):
+		return nil, errors.New("This handoff does not wait for you any more. Nothing was sent.")
+	}
+	return b.send(ctx, Envelope{Kind: Note, Closes: Declined, To: []string{m.From}, Re: id, Thread: m.Env.Thread, Project: m.Env.Project, Body: first(strings.TrimSpace(why), "I cannot take this.")}, f)
+}
+
+// withdraw takes back a question or a handoff that nobody has dealt with yet.
+func (b *Baton) withdraw(ctx context.Context, id, why string, f From) (*Envelope, error) {
+	about, err := b.find(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	m := about.msg
+	switch by := about.taken[id]; {
+	case about.task != nil:
+		return nil, errors.New("A task is not taken back, but cancelled: update_task with status \"cancelled\".")
+	case !m.Mine:
+		return nil, errors.New("Only who sent this can take it back.")
+	case m.Env.Kind != Question && m.Env.Kind != Handoff:
+		return nil, errors.New("Only a question or a handoff can be taken back. Write to them instead.")
+	case about.withdrawn[id] != nil:
+		return nil, errors.New("You already took this back.")
+	case about.answered[id]:
+		return nil, errors.New("This was answered already, so nobody is waiting for anything.")
+	case by != nil && by.From != b.Me():
+		return nil, fmt.Errorf("%s already picked this up on %s. Write to them instead.", by.From, when(by.ReceivedAt))
+	}
+	if m.Env.Kind == Handoff {
+		// Someone may be picking it up at this moment. The hub lets one of the two through.
+		if err := b.settle(ctx, id, b.Me(), true); err != nil {
+			return nil, err
+		}
+	}
+	return b.send(ctx, Envelope{Kind: Note, Closes: Withdrawn, To: m.Env.To, Re: id, Thread: m.Env.Thread, Project: m.Env.Project, Body: first(strings.TrimSpace(why), "This is no longer needed.")}, f)
+}
+
+// settle asks the hub to let only one person through: whoever takes the work, or whoever takes it back.
+func (b *Baton) settle(ctx context.Context, id, holder string, back bool) error {
+	if b.claims != nil {
+		return b.claims(id, holder, back)
+	}
+	var refused *HubError
+	err := b.Hub.Call(ctx, "POST", "/api/claims", map[string]any{"id": id, "holder": holder, "back": back}, nil)
+	if errors.As(err, &refused) && refused.Status == 404 {
+		return nil // a server from before this existed
+	}
+	return err
 }
 
 func (b *Baton) share(ctx context.Context, project string, s ShareInfo, p Packet, f From) (*Envelope, error) {
@@ -700,11 +828,12 @@ func (b *Baton) review(ctx context.Context, id, verdict, body string, f From) (*
 	if t == nil && about.msg.Mine && verdict != "comment" {
 		return nil, errors.New("That is your own work. A teammate has to review it.")
 	}
-	to := b.others(about.Board, id)
-	if t != nil || !private(id, about.msg.Env.Thread) {
-		if to, err = b.everyoneElse(ctx); err != nil {
-			return nil, err
-		}
+	to, err := b.everyoneElse(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if t == nil && private(id, about.msg.Env.Thread) {
+		to = b.between(about.Board, id)
 	}
 	env, err := b.send(ctx, Envelope{Kind: Review, To: to, Re: id, Thread: about.msg.Env.Thread, Project: about.msg.Env.Project, Verdict: verdict, Body: body}, f)
 	if err != nil {
@@ -734,18 +863,19 @@ func (b *Baton) claim(ctx context.Context, id, plan string, f From) (*Board, []s
 		return nil, nil, fmt.Errorf("%s already picked this up on %s. Ask them before you start on it too.", by.From, when(by.ReceivedAt))
 	case m.Mine:
 		return nil, nil, errors.New("That is your own message. Carry on with it, there is nothing to pick up.")
+	case about.withdrawn[id] != nil:
+		return nil, nil, fmt.Errorf("%s took this back on %s, so there is nothing to pick up.", m.From, when(about.withdrawn[id].ReceivedAt))
 	}
-	// Two people may do this at the same moment. The hub lets one of them through.
-	var refused *HubError
-	err = b.Hub.Call(ctx, "POST", "/api/claims", map[string]string{"id": id, "holder": holder}, nil)
-	if errors.As(err, &refused) && refused.Status != 404 || err != nil && refused == nil {
-		return nil, nil, err // 404: a server from before this existed
+	// Two people may do this at the same moment.
+	if err := b.settle(ctx, id, holder, false); err != nil {
+		return nil, nil, err
 	}
-	to := b.others(about.Board, id)
-	if t != nil || !private(id, m.Env.Thread) {
-		if to, err = b.everyoneElse(ctx); err != nil {
-			return nil, nil, err
-		}
+	to, err := b.everyoneElse(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	if t == nil && private(id, m.Env.Thread) {
+		to = b.between(about.Board, id)
 	}
 	env, err := b.send(ctx, Envelope{Kind: Claim, To: to, Re: id, Thread: m.Env.Thread, Project: m.Env.Project, Body: plan}, f)
 	if err != nil {

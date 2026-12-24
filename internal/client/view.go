@@ -3,6 +3,7 @@ package client
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -79,7 +80,7 @@ func (t *Team) task(b *Board, x *TaskNow) string {
 		return s
 	}
 	for _, m := range x.History {
-		if m.Env.Kind == Question && m.From == x.Owner && !b.answered[m.Env.ID] {
+		if m.Env.Kind == Question && m.From == x.Owner && b.open(m) {
 			s += " | needs an answer from " + t.names(m.Env.To) + " (" + m.Env.ID + ")"
 		}
 	}
@@ -125,13 +126,17 @@ func list(title string, lines []string) string {
 
 func (t *Team) waiting(b *Board, w Waiting) string {
 	task := func(x *TaskNow) string { return t.task(b, x) }
+	news, title := w.Updates, "Other news:"
+	if n := len(news); n > 20 {
+		news, title = news[n-20:], fmt.Sprintf("Other news, the last 20 of %d (inbox with query finds the others):", n)
+	}
 	s := Join("\n\n",
 		list("Questions for you:", each(w.Questions, t.line)),
 		list("Handed to you, and not picked up yet:", each(w.Handoffs, t.line)),
 		list("Answers to your questions:", each(w.Answers, t.line)),
 		list("Waiting for your review:", each(w.Reviews, task)),
 		list("Your tasks:", each(w.Tasks, task)),
-		list("Other news:", each(w.Updates[max(0, len(w.Updates)-20):], t.line)),
+		list(title, each(news, t.line)),
 		list("Your tasks that are with a reviewer:", each(w.Given, task)),
 		list("Sent by you, and still waiting for them:", each(w.Sent, func(m *Msg) string {
 			who := b.waitsFor(m)
@@ -160,7 +165,9 @@ func (t *Team) thread(b *Board, id string) string {
 
 const fullSize = 60_000
 
-func (t *Team) project(b *Board, p *Project, me string) string {
+// project is the text of one project, and the messages that this text holds in
+// full. The others are only named or counted in it, so nobody has read them yet.
+func (t *Team) project(b *Board, p *Project, me string) (string, []*Msg) {
 	var research, reviews, open []*Msg
 	gave, held, size := map[string]bool{}, 0, 0
 	for _, m := range p.Shares {
@@ -196,7 +203,7 @@ func (t *Team) project(b *Board, p *Project, me string) string {
 		design = fmt.Sprintf("version %d, %s (%s)", p.DesignVersion, map[bool]string{true: "final", false: "proposed"}[p.Design.Env.Share.Final], p.Design.Env.ID)
 	}
 	for _, m := range b.Msgs {
-		if m.Env.Kind == Question && m.Env.Project == p.Name && !b.answered[m.Env.ID] {
+		if b.open(m) && m.Env.Project == p.Name {
 			open = append(open, m)
 		}
 	}
@@ -218,7 +225,20 @@ func (t *Team) project(b *Board, p *Project, me string) string {
 		return strings.Join(names, ", ")
 	}
 	sep, show, large := "\n\n", t.quoted, ""
-	if size > fullSize {
+	read := slices.Clone(reviews)
+	if p.Design != nil {
+		read = append(read, p.Design)
+	}
+	for _, m := range b.Msgs {
+		// The list of tasks says what these say.
+		e := &m.Env
+		if e.Project == p.Name && (e.Kind == Assign || (e.Kind == TaskUpdate || e.Kind == Claim) && b.Tasks[e.Re] != nil && e.Body == "" && len(m.Files) == 0) {
+			read = append(read, m)
+		}
+	}
+	if size <= fullSize {
+		read = append(read, research...)
+	} else {
 		sep, show, large = "\n", t.line, "This project is large, so shares are listed by title. Read each one with read(id)."
 	}
 	part := func(title, sep string, items []string) string {
@@ -246,7 +266,7 @@ func (t *Team) project(b *Board, p *Project, me string) string {
 		part("Reviews of the design", "\n\n", each(reviews, t.quoted)), heldNote,
 		part("Tasks", "\n", each(p.Tasks, func(x *TaskNow) string { return t.task(b, x) })),
 		part("Questions without an answer", "\n", each(open, t.line)),
-	)
+	), read
 }
 
 func (b *Board) projectList() string {

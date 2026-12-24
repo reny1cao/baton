@@ -1,0 +1,195 @@
+package server
+
+import (
+	"context"
+	"encoding/base64"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/reny1cao/baton/internal/wire"
+)
+
+// What people do on the pages, with mail going around.
+
+func holds(t *testing.T, page string, all ...string) {
+	t.Helper()
+	for _, s := range all {
+		if !strings.Contains(page, s) {
+			t.Errorf("not on the page: %s", s)
+		}
+	}
+}
+func holdsNot(t *testing.T, page string, any ...string) {
+	t.Helper()
+	for _, s := range any {
+		if strings.Contains(page, s) {
+			t.Errorf("on the page: %s", s)
+		}
+	}
+}
+
+func TestAPageThatChangesByItselfHasNotBeenRead(t *testing.T) {
+	mail, _, hub := harbor(t)
+	me := signedIn(t, hub, "renyi")
+	mail.deliver(wire.Envelope{ID: "q-aaaaaaaa", Kind: wire.Question, From: "renyi", To: []string{"alex"}, Body: "Which bank?"})
+	page := hub.URL + "/m/q-aaaaaaaa"
+	surf(t, "GET", page, me, "")
+	mail.deliver(wire.Envelope{ID: "a-aaaaaaaa", Kind: wire.Answer, From: "alex", To: []string{"renyi"}, Re: "q-aaaaaaaa", Thread: "q-aaaaaaaa", Body: "The one in Lisbon"})
+	_, text, _ := surf(t, "GET", page, me, "", "Baton-Refresh", "1")
+	holds(t, text, "The one in Lisbon", `data-unread="a-aaaaaaaa"`)
+	if _, read := mail.has("renyi", "a-aaaaaaaa"); read {
+		t.Error("nobody was there, and it counts as read")
+	}
+	_, home, _ := surf(t, "GET", hub.URL+"/", me, "")
+	holds(t, home, "Alex Kim answers you")
+	// Now somebody moves the mouse. One more came at that moment, which the page does not show yet.
+	mail.deliver(wire.Envelope{ID: "n-aaaaaaaa", Kind: wire.Note, From: "alex", To: []string{"renyi"}, Re: "q-aaaaaaaa", Thread: "q-aaaaaaaa", Body: "Or Porto"})
+	if code, text, _ := submit(t, page+"/seen", me, "ids=a-aaaaaaaa"); code != 204 {
+		t.Error(code, text)
+	}
+	_, one := mail.has("renyi", "a-aaaaaaaa")
+	_, two := mail.has("renyi", "n-aaaaaaaa")
+	if !one || two {
+		t.Error("what was seen is read, and nothing else:", one, two)
+	}
+	// Whoever opens the page has seen it all.
+	_, text, _ = surf(t, "GET", page, me, "")
+	holdsNot(t, text, "data-unread")
+	if _, read := mail.has("renyi", "n-aaaaaaaa"); !read {
+		t.Error("opened, and still new")
+	}
+}
+
+func TestSayingNoAndTakingBackOnThePage(t *testing.T) {
+	mail, h, hub := harbor(t)
+	renyi, alex := signedIn(t, hub, "renyi"), signedIn(t, hub, "alex")
+	open := func(cookie, path string) string {
+		t.Helper()
+		_, text, _ := surf(t, "GET", hub.URL+path, cookie, "")
+		return text
+	}
+	mail.deliver(wire.Envelope{ID: "h-aaaaaaaa", Kind: wire.Handoff, From: "alex", To: []string{"renyi"}, Packet: &wire.Packet{Title: "Retry logic"}})
+	// "Later" is not a no.
+	submit(t, hub.URL+"/m/h-aaaaaaaa/reply", renyi, "text="+url.QueryEscape("I will look at it tomorrow."))
+	holds(t, open(renyi, "/"), "Alex Kim hands you work", "Retry logic")
+	holds(t, open(alex, "/"), "Renyi has not picked it up yet")
+	_, _, head := submit(t, hub.URL+"/m/h-aaaaaaaa/reply", renyi, "no=1&text="+url.QueryEscape("I am away."))
+	home := open(renyi, head.Get("Location"))
+	holds(t, home, "is off your list, and Alex was told.")
+	holdsNot(t, home, "Alex Kim hands you work")
+	if e := mail.last("alex"); e.Closes != wire.Declined || e.Body != "I cannot take this. I am away." {
+		t.Errorf("%+v", e)
+	}
+	home = open(alex, "/")
+	holds(t, home, "Renyi cannot take this")
+	holdsNot(t, home, "has not picked it up yet")
+
+	// Alex asks something and no longer needs it.
+	mail.deliver(wire.Envelope{ID: "q-aaaaaaaa", Kind: wire.Question, From: "alex", To: []string{"renyi"}, Body: "Which bank?"})
+	holds(t, open(renyi, "/"), "Which bank?")
+	holds(t, open(alex, "/m/q-aaaaaaaa"), "Take this back. Renyi is told", "This goes to Renyi.")
+	holdsNot(t, open(renyi, "/m/q-aaaaaaaa"), "Take this back.", "This goes to")
+	if code, _, _ := submit(t, hub.URL+"/m/q-aaaaaaaa/back", renyi, ""); code != 400 {
+		t.Error("someone else took it back:", code)
+	}
+	submit(t, hub.URL+"/m/q-aaaaaaaa/back", alex, "")
+	if e := mail.last("renyi"); e.Closes != wire.Withdrawn || e.Re != "q-aaaaaaaa" {
+		t.Errorf("%+v", e)
+	}
+	text := open(renyi, "/m/q-aaaaaaaa")
+	holds(t, text, "took this back, so there is nothing left to do.")
+	holdsNot(t, text, "Send the answer")
+	holdsNot(t, open(alex, "/m/q-aaaaaaaa"), "is told that it is no longer needed")
+	holds(t, open(renyi, "/"), "All clear.")
+
+	// Taking it and taking it back at the same moment: one of the two.
+	if err := h.claim("alex", "h-bbbbbbbb", "alex", true); err != nil {
+		t.Error(err)
+	}
+	if err := h.claim("renyi", "h-bbbbbbbb", "alex", false); err == nil || !strings.Contains(err.Error(), "took this back a moment ago") {
+		t.Error("picked up after it was taken back:", err)
+	}
+	if err := h.claim("renyi", "h-cccccccc", "alex", false); err != nil {
+		t.Error(err)
+	}
+	if err := h.claim("alex", "h-cccccccc", "alex", true); err == nil || !strings.Contains(err.Error(), "picked this up a moment ago") {
+		t.Error("taken back after it was picked up:", err)
+	}
+}
+
+func TestThePhoneWaitsForAComputerThatIsJustReadingTheMail(t *testing.T) {
+	mail, h, hub := harbor(t)
+	cookie := signedIn(t, hub, "renyi")
+	pushed := make(chan bool, 9)
+	service := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { pushed <- true; w.WriteHeader(201) }))
+	t.Cleanup(service.Close)
+	h.push.http, h.push.hosts = service.Client(), []string{strings.TrimPrefix(service.URL, "https://")}
+	h.push.key()
+	_, sub := newPhone(service.URL + "/x")
+	secret, _, _ := strings.Cut(strings.TrimPrefix(cookie, cookieName+"="), ".")
+	h.push.saved.Subs = []subscriber{{Subscription: sub, User: "renyi", Lang: "en", Device: "p", Auth: "Basic " + secret}}
+	listen := func(ctx context.Context, password string) {
+		req, _ := http.NewRequestWithContext(ctx, "GET", hub.URL+"/jmap/eventsource/", nil)
+		req.Header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte("renyi@t.i:"+password)))
+		if res, err := http.DefaultClient.Do(req); err == nil {
+			_, _ = io.Copy(io.Discard, res.Body)
+			res.Body.Close()
+		}
+	}
+	listen(t.Context(), "wrong")
+	if h.listening("renyi") {
+		t.Error("a stranger counts as their computer")
+	}
+	write := func(id string, soon bool) {
+		t.Helper()
+		mail.deliver(wire.Envelope{ID: id, Kind: wire.Question, From: "alex", To: []string{"renyi"}, Body: "Which bank?"})
+		select {
+		case <-pushed:
+			if !soon {
+				t.Error("the phone did not wait for the computer")
+			}
+		case <-time.After(1500 * time.Millisecond):
+			if soon {
+				t.Error("no computer is on, and the phone stays silent")
+			}
+		}
+	}
+	h.push.start(t.Context())
+	write("q-aaaaaaaa", true)
+	// A computer hears of new mail, and is away for the moment that it takes to get it.
+	ctx, off := context.WithCancel(t.Context())
+	defer off()
+	go func() {
+		for ctx.Err() == nil {
+			listen(ctx, rightPassword)
+			time.Sleep(300 * time.Millisecond)
+		}
+	}()
+	for end := time.Now().Add(5 * time.Second); !h.listening("renyi") && time.Now().Before(end); {
+		time.Sleep(10 * time.Millisecond)
+	}
+	write("q-bbbbbbbb", false)
+}
+
+func TestInvitesGoWithWhoeverMadeThem(t *testing.T) {
+	_, h, hub := harbor(t)
+	h.mu.Lock()
+	h.member("alex").Admin = true
+	h.mu.Unlock()
+	bob := invitation(t, hub.URL, "alex", `{"user":"bob","name":"Bob","admin":true}`)
+	kim := invitation(t, hub.URL, "renyi", `{"user":"kim","name":"Kim"}`)
+	if code, text := ask(t, "DELETE", hub.URL+"/api/members/alex", "renyi@t.i", ""); code != 200 {
+		t.Fatal(code, text)
+	}
+	if code, text := ask(t, "POST", hub.URL+"/api/join", "", `{"token":"`+bob+`","device":"x"}`); code == 200 || h.member("bob") != nil {
+		t.Error("an invite outlived the admin who made it:", code, text)
+	}
+	if code, text := ask(t, "POST", hub.URL+"/api/join", "", `{"token":"`+kim+`","device":"x"}`); code != 200 {
+		t.Error("somebody else's invite is gone too:", code, text)
+	}
+}

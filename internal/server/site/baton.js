@@ -185,7 +185,7 @@ if (document.body.classList.contains('in')) {
 if (document.body.classList.contains('in')) {
   const busy = () => all('textarea,input:not([type=hidden])', $('main')).some((x) => x.value !== x.defaultValue || x === document.activeElement)
   const refresh = async () => {
-    const r = await fetch(location.href, { headers: { Accept: 'text/html' } })
+    const r = await fetch(location.href, { headers: { Accept: 'text/html', 'Baton-Refresh': '1' } })
     if (!r.ok) return
     const next = new DOMParser().parseFromString(await r.text(), 'text/html')
     // A connected computer changes what the whole page does.
@@ -195,6 +195,16 @@ if (document.body.classList.contains('in')) {
     if (alerts) $('#alerts', next)?.replaceWith(alerts) // it knows things about this device
     const at = scrollY; $('main').replaceChildren(...$('main', next).childNodes); document.title = next.title; scrollTo(0, at)
   }
+  // What came while the page was open is read once somebody does something here. Until then it stays new.
+  const read = () => {
+    const page = $('[data-unread]'); if (!page || document.visibilityState !== 'visible') return
+    const ids = page.dataset.unread; page.removeAttribute('data-unread')
+    const again = () => page.setAttribute('data-unread', ids)
+    fetch(location.pathname + '/seen', { method: 'POST', body: new URLSearchParams({ ids }) }).then((r) => { if (!r.ok) again() }, again)
+  }
+  for (const e of ['pointerdown', 'keydown', 'wheel', 'touchstart', 'focus']) addEventListener(e, read, { passive: true })
+  addEventListener('pointermove', (e) => { if (e.movementX || e.movementY) read() }, { passive: true })
+  document.addEventListener('visibilitychange', read)
   const news = async () => {
     const mine = $('[data-invite]')
     if (mine) {

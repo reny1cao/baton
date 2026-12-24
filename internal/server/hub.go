@@ -94,6 +94,8 @@ type cachedLogin struct {
 type claim struct {
 	by string
 	at time.Time
+	// It was not taken, but taken back by who sent it.
+	back bool
 }
 
 type Hub struct {
@@ -113,7 +115,8 @@ type Hub struct {
 	logins map[string]cachedLogin
 	claims map[string]claim
 	open   map[*context.CancelFunc]string
-	listen map[string]int // open streams for news, by user: their AI tools
+	listen map[string]int       // open streams for news, by user: their AI tools
+	heard  map[string]time.Time // when the last of these ended
 	visits map[string]*visit
 	// How many devices joined since the start, and a channel that closes at the next one.
 	arrivals int
@@ -130,7 +133,7 @@ type Hub struct {
 func NewHub(o Options) (*Hub, error) {
 	h := &Hub{
 		o: o, mail: newStalwart(o.StalwartURL, adminUser, o.AdminPassword), http: &http.Client{Timeout: 10 * time.Second},
-		logins: map[string]cachedLogin{}, claims: map[string]claim{}, open: map[*context.CancelFunc]string{}, listen: map[string]int{}, visits: map[string]*visit{}, sameSite: http.NewCrossOriginProtection(), arrived: make(chan struct{}),
+		logins: map[string]cachedLogin{}, claims: map[string]claim{}, open: map[*context.CancelFunc]string{}, listen: map[string]int{}, heard: map[string]time.Time{}, visits: map[string]*visit{}, sameSite: http.NewCrossOriginProtection(), arrived: make(chan struct{}),
 		state: state{Team: o.Team, Members: []client.Member{}, Invites: []invite{}},
 	}
 	data, err := os.ReadFile(h.statePath())
@@ -158,6 +161,13 @@ func NewHub(o Options) (*Hub, error) {
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.Out.URL.Scheme, r.Out.URL.Host, r.Out.Host = target.Scheme, target.Host, target.Host
 			r.Out.Header.Set("X-Forwarded-For", h.clientIP(r.In))
+		},
+		ModifyResponse: func(r *http.Response) error {
+			// Only now is it certain that whoever listens may.
+			if opened, ok := r.Request.Context().Value(streamKey{}).(func()); ok && r.StatusCode == 200 {
+				opened()
+			}
+			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			if r.Context().Err() == nil {
@@ -536,7 +546,7 @@ func (h *Hub) who(r *http.Request) (*client.Member, error) {
 // for as long as the news may need to arrive.
 const claimMemory = 10 * time.Minute
 
-func (h *Hub) claim(me *client.Member, id, holder string) error {
+func (h *Hub) claim(user, id, holder string, back bool) error {
 	if id == "" || len(id) > 100 {
 		return refuse(400, "Say what to claim.")
 	}
@@ -547,14 +557,20 @@ func (h *Hub) claim(me *client.Member, id, holder string) error {
 			delete(h.claims, k)
 		}
 	}
-	if c, ok := h.claims[id]; ok && c.by != me.User && c.by != holder {
+	if c, ok := h.claims[id]; ok && c.by != user && (back || c.back || c.by != holder) {
 		name := c.by
 		if m := h.member(c.by); m != nil {
 			name = m.Name
 		}
+		switch {
+		case c.back:
+			return refuse(409, "%s took this back a moment ago, so there is nothing to pick up.", name)
+		case back:
+			return refuse(409, "%s picked this up a moment ago. Write to them instead.", name)
+		}
 		return refuse(409, "%s took this a moment ago. Ask them before you start on it too.", name)
 	}
-	h.claims[id] = claim{me.User, time.Now()}
+	h.claims[id] = claim{user, time.Now(), back}
 	return nil
 }
 
@@ -669,11 +685,14 @@ func (h *Hub) api(w http.ResponseWriter, r *http.Request) (any, error) {
 		}
 		return map[string]any{"invites": list}, nil
 	case "POST /api/claims":
-		var b struct{ ID, Holder string }
+		var b struct {
+			ID, Holder string
+			Back       bool
+		}
 		if err := readBody(&b); err != nil {
 			return nil, err
 		}
-		return map[string]bool{"yours": true}, h.claim(me, b.ID, b.Holder)
+		return map[string]bool{"yours": true}, h.claim(me.User, b.ID, b.Holder, b.Back)
 	}
 	if user, ok := strings.CutPrefix(route, "DELETE /api/invites/"); ok {
 		if !me.Admin {
@@ -785,7 +804,8 @@ func (h *Hub) signOut(ctx context.Context, user, device string) (any, error) {
 	if device == "" {
 		// The mailbox stays, so the team keeps the history and an admin can restore access.
 		h.state.Members = slices.DeleteFunc(h.state.Members, func(m client.Member) bool { return m.User == user })
-		h.state.Invites = slices.DeleteFunc(h.state.Invites, func(i invite) bool { return i.User == user })
+		// The invites they made go with them. Whoever should still come gets one from someone who is here.
+		h.state.Invites = slices.DeleteFunc(h.state.Invites, func(i invite) bool { return i.User == user || i.By == user })
 	}
 	return map[string]int{"revoked": len(ids)}, h.save()
 }
@@ -797,21 +817,27 @@ func (h *Hub) pass(w http.ResponseWriter, r *http.Request, user string) error {
 	h.mu.Lock()
 	h.open[&cancel] = user
 	known := h.member(user) != nil
-	stream := strings.Contains(r.URL.Path, "eventsource")
-	if stream {
-		h.listen[user]++
-	}
 	h.mu.Unlock()
+	stream := false
 	defer func() {
 		h.mu.Lock()
 		delete(h.open, &cancel)
 		if stream {
+			h.heard[user] = time.Now()
 			if h.listen[user]--; h.listen[user] <= 0 {
 				delete(h.listen, user)
 			}
 		}
 		h.mu.Unlock()
 	}()
+	if strings.Contains(r.URL.Path, "eventsource") {
+		ctx = context.WithValue(ctx, streamKey{}, func() {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			stream = true
+			h.listen[user]++
+		})
+	}
 	if !known {
 		return refuse(401, "Not signed in.")
 	}
@@ -819,11 +845,17 @@ func (h *Hub) pass(w http.ResponseWriter, r *http.Request, user string) error {
 	return nil
 }
 
+type streamKey struct{}
+
+// away is how long a computer may be gone before it counts as off. When mail
+// comes, its stream ends. It gets the mail, shows it, and only then listens again.
+const away = 30 * time.Second
+
 // listening is true while one of this person's AI tools waits for news.
 func (h *Hub) listening(user string) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.listen[user] > 0
+	return h.listen[user] > 0 || time.Since(h.heard[user]) < away
 }
 
 func isMail(path string) bool {

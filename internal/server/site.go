@@ -447,6 +447,7 @@ func (h *Hub) visit(user, auth, ip string) (*client.Baton, error) {
 	c := client.Visit{
 		URL: h.o.StalwartURL, Pages: h.o.PublicURL, HTTP: &http.Client{Transport: asking{ip, http.DefaultTransport}, CheckRedirect: jmap.NoRedirects},
 		User: user, Address: address, Password: password, Team: h.team,
+		Claim: func(id, holder string, back bool) error { return h.claim(user, id, holder, back) },
 	}
 	if h.state.Record != "" {
 		c.Record = h.recordAuth()
@@ -917,14 +918,19 @@ func (h *Hub) members(w http.ResponseWriter, r *http.Request, route string, v *v
 		text := field(r, "text")
 		switch path[2] {
 		case "reply":
-			no := field(r, "no") != "" && m != nil
-			if no {
-				text = strings.TrimSpace(v.say("I cannot take this.") + " " + text)
+			if field(r, "no") == "" {
+				err = b.Write(ctx, id, text)
+			} else if err = b.Decline(ctx, id, strings.TrimSpace(v.say("I cannot take this.")+" "+text)); err == nil {
+				return back("/?no=" + id)
 			}
-			if err = b.Write(ctx, id, text); err == nil && no {
-				if err = b.Handled(ctx, m); err == nil {
-					return back("/?off=" + id)
-				}
+		case "back":
+			err = b.TakeBack(ctx, id, v.say("This is no longer needed."))
+		case "seen":
+			// The page changed by itself, and only now is somebody there to see it.
+			ids := strings.Fields(field(r, "ids"))
+			if err = b.Read(ctx, slices.DeleteFunc(board.About(id), func(m *wire.Msg) bool { return !slices.Contains(ids, m.Env.ID) })); err == nil {
+				w.WriteHeader(http.StatusNoContent)
+				return nil
 			}
 		case "review":
 			if text == "" && field(r, "verdict") == "approve" {
@@ -959,13 +965,14 @@ func (h *Hub) members(w http.ResponseWriter, r *http.Request, route string, v *v
 
 type home struct {
 	Rows, Mine, Sent, News []row
+	Older                  int // news that is not shown
 	Count                  int
 	Computer, Alone        bool
 	Fresh, Projects        bool     // nobody has sent them anything yet; there is something to look at
 	Try                    []string // things to say to one's AI
 	On                     string   // the computer that this AI is on, when there is one
 	Joined                 []face
-	Off                    *row         // what was just taken off the list
+	Off, No                *row         // what was just taken off the list, or declined
 	Devices                []deviceView // that can read this person\'s mail since yesterday
 }
 
@@ -1003,6 +1010,7 @@ func (h *Hub) home(w http.ResponseWriter, r *http.Request, v *view, b *client.Bo
 	}
 	slices.Reverse(x.Updates)
 	d.News = each(x.Updates[:min(20, len(x.Updates))], func(m *wire.Msg) row { return v.row(m, b, team) })
+	d.Older = len(x.Updates) - len(d.News)
 	for _, m := range x.Sent {
 		to := m.Env.To
 		if m.Env.Kind == wire.Handoff {
@@ -1022,6 +1030,10 @@ func (h *Hub) home(w http.ResponseWriter, r *http.Request, v *view, b *client.Bo
 	if m := b.ByID[r.URL.Query().Get("off")]; m != nil && m.Done {
 		off := v.row(m, b, team)
 		d.Off = &off
+	}
+	if m := b.ByID[r.URL.Query().Get("no")]; m != nil && b.Declined(m.Env.ID, v.Me.User) {
+		no := v.row(m, b, team)
+		d.No = &no
 	}
 	this := thisDevice(r)
 	if v.Me != nil && settled(v.Me) {
@@ -1092,7 +1104,7 @@ func (v *view) projectView(p *client.Project, b *client.Board, team *client.Team
 				}
 			}
 		}
-		if m.Env.Kind == wire.Question && !b.Answered(m.Env.ID) {
+		if b.Open(m) {
 			d.Questions = append(d.Questions, v.row(m, b, team))
 		}
 		if to := b.WaitsFor(m); len(to) > 0 {
@@ -1168,6 +1180,10 @@ type talk struct {
 	Tell               string // what to say to one's AI
 	Waiting            []face
 	Sent               bool
+	Goes               string // who gets what is added
+	Undo               string // who is told when this person takes it back
+	Gone               string // that it was taken back
+	Unread             string // what nobody has seen yet, because the page changed by itself
 }
 
 func (v *view) said(m *wire.Msg, b *client.Board, team *client.Team) said {
@@ -1199,6 +1215,7 @@ func (h *Hub) message(w http.ResponseWriter, r *http.Request, v *view, b *client
 		m = t.History[0]
 	}
 	all := board.About(id)
+	shown := slices.Clone(all) // what follows takes things out of all
 	d := talk{ID: id, Task: t, Project: m.Env.Project, CanReply: m.From != "", Sent: r.URL.Query().Has("sent")}
 	if t != nil {
 		d.Title, d.Lane = t.Title, v.lane(t)
@@ -1224,7 +1241,7 @@ func (h *Hub) message(w http.ResponseWriter, r *http.Request, v *view, b *client
 		d.First = &first
 		all = slices.DeleteFunc(all, func(x *wire.Msg) bool { return x == m })
 		mine := slices.Contains(m.Env.To, v.Me.User)
-		d.CanAnswer = m.Env.Kind == wire.Question && mine && !board.Answered(id)
+		d.CanAnswer = mine && board.Open(m)
 		if m.Env.Kind == wire.Handoff {
 			mine = slices.Contains(board.WaitsFor(m), v.Me.User)
 			d.CanTake = mine && !m.Done
@@ -1235,7 +1252,29 @@ func (h *Hub) message(w http.ResponseWriter, r *http.Request, v *view, b *client
 				d.Waiting = each(board.WaitsFor(m), v.face)
 			}
 		}
-		d.IsOff = m.Done && mine && !board.Answered(id)
+		d.IsOff = m.Done && mine && (m.Env.Kind != wire.Question || board.Open(m))
+		if m.Mine && (board.Open(m) || len(d.Waiting) > 0) {
+			d.Undo = strings.Join(each(m.Env.To, v.name), v.say(", "))
+		}
+		if board.TakenBack(id) != nil {
+			d.Gone = v.say("%s took this back, so there is nothing left to do.", v.name(m.From))
+			if m.Mine {
+				d.Gone = v.say("You took this back. Nobody has to do anything about it.")
+			}
+		}
+	}
+	if t != nil || m.Mine {
+		// To add something to a message of one's own, one has to know who reads it.
+		to, err := b.Hears(r.Context(), board, id)
+		if err != nil {
+			return err
+		}
+		to = slices.DeleteFunc(to, func(u string) bool { return u == v.Me.User }) // alone on the team
+		d.CanReply = len(to) > 0
+		d.Goes = v.say("This goes to %s.", strings.Join(each(to, v.name), v.say(", ")))
+		if len(to) > 1 && len(to) >= len(v.people)-1 {
+			d.Goes = v.say("This goes to the whole team.")
+		}
 	}
 	if d.CanReview {
 		// The work comes first, then the question whether it is good.
@@ -1254,9 +1293,19 @@ func (h *Hub) message(w http.ResponseWriter, r *http.Request, v *view, b *client
 			x.Shown = h.shown(r.Context(), b, x.Msg, &open)
 		}
 	}
-	// A browser that only guesses this page may be next has not read it.
-	if !strings.Contains(r.Header.Get("Sec-Purpose"), "prefetch") {
-		if err := b.Read(r.Context(), board.About(id)); err != nil {
+	// A browser that only guesses this page may be next has not read it. Neither has
+	// a page that changed by itself, perhaps in a tab that nobody looks at: it says
+	// what is new on it, and the browser tells when somebody is there.
+	switch {
+	case strings.Contains(r.Header.Get("Sec-Purpose"), "prefetch"):
+	case r.Header.Get("Baton-Refresh") != "":
+		for _, x := range shown {
+			if !x.Seen && !x.Mine {
+				d.Unread = strings.TrimSpace(d.Unread + " " + x.Env.ID)
+			}
+		}
+	default:
+		if err := b.Read(r.Context(), shown); err != nil {
 			return err
 		}
 	}

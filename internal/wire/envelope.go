@@ -50,6 +50,12 @@ var (
 	Verdicts     = []string{"approve", "request_changes", "comment"}
 )
 
+// What a note can close. It stays a note, so versions that do not know these still show what it says.
+const (
+	Declined  = "declined"  // whoever was handed the work will not take it
+	Withdrawn = "withdrawn" // its sender no longer needs the question or handoff
+)
+
 type Evidence struct {
 	Claim  string `json:"claim" jsonschema:"What this shows. Say so if it was not checked."`
 	Source string `json:"source,omitempty" jsonschema:"Where to check it: file:line, URL, command and its output, commit."`
@@ -133,6 +139,7 @@ type Envelope struct {
 	Tasks   []Task     `json:"tasks,omitempty"`
 	Status  string     `json:"status,omitempty"`
 	Verdict string     `json:"verdict,omitempty"`
+	Closes  string     `json:"closes,omitempty"` // note: Declined or Withdrawn, about Re
 	Repo    *Repo      `json:"repo,omitempty"`
 	// The messages this work came with, oldest first and word for word. Agents that
 	// retell work leave things out, and what must not be done goes first.
@@ -382,6 +389,10 @@ func (e *Envelope) Subject() string {
 		Assign: fmt.Sprintf("%d task(s) assigned", len(e.Tasks)), TaskUpdate: "Task " + Words(e.Status), Review: "Review: " + Words(e.Verdict),
 	}[e.Kind]
 	switch {
+	case e.Kind == Note && e.Closes == Declined:
+		label = "Will not take it"
+	case e.Kind == Note && e.Closes == Withdrawn:
+		label = "Taken back"
 	case e.Kind == Question && e.Wants == "handoff":
 		label = "Handoff requested"
 	case e.Kind == Share && e.Share == nil:

@@ -161,27 +161,50 @@ func TestAHandoffWaitsUntilSomeoneTakesIt(t *testing.T) {
 	done := read
 	done.Done = true
 	same(t, len(as("dana", &done).waiting("dana").Handoffs), 0, "put away")
-	for _, m := range []*Msg{msg("dana", Claim, Envelope{Re: h.Env.ID}), msg("dana", Note, Envelope{Re: h.Env.ID, Body: "No time, sorry", Origin: &Origin{Client: "Codex"}})} {
-		same(t, len(as("dana", &read, m).waiting("dana").Handoffs), 0, string(m.Env.Kind))
-		same(t, len(as("alex", h, m).waiting("alex").Sent), 0, string(m.Env.Kind))
+	put := *h
+	put.Done = true
+	same(t, len(as("dana", &put).waiting("dana").Handoffs), 0, "put away without opening it")
+	for _, unread := range []*Msg{h, &read} {
+		for _, m := range []*Msg{msg("dana", Claim, Envelope{Re: h.Env.ID}), msg("dana", Note, Envelope{Re: h.Env.ID, Body: "No time, sorry", Closes: Declined})} {
+			same(t, len(as("dana", unread, m).waiting("dana").Handoffs), 0, string(m.Env.Kind))
+			same(t, len(as("dana", unread, m).news("dana")), 0, string(m.Env.Kind))
+			same(t, len(as("alex", h, m).waiting("alex").Sent), 0, string(m.Env.Kind))
+		}
 	}
 	same(t, len(as("alex", h, msg("alex", Note, Envelope{Re: h.Env.ID, Body: "PS"})).waiting("alex").Sent), 1, "the sender's own PS settles nothing")
+	same(t, len(as("alex", h, msg("renyi", Note, Envelope{Re: h.Env.ID, Closes: Declined})).waiting("alex").Sent), 1, "nobody can say no for someone else")
 	old := read
 	old.ReceivedAt = time.Now().Add(-40 * 24 * time.Hour).UTC().Format(time.RFC3339)
 	same(t, len(as("dana", &old).waiting("dana").Handoffs), 0, "nothing stays in the way forever")
 }
 
-func TestALineFromAPhoneDoesNotTakeTheWork(t *testing.T) {
+func TestAReplyDoesNotTakeTheWork(t *testing.T) {
 	h := msg("alex", Handoff, Envelope{To: []string{"renyi"}, Packet: packet("Retry logic")})
 	h.Seen = true
-	typed := msg("renyi", Note, Envelope{To: []string{"alex"}, Re: h.Env.ID, Body: "I will take this tonight."})
-	if b := as("renyi", h, typed); len(b.waiting("renyi").Handoffs) != 1 {
-		t.Error("the work left the list before anyone began it")
+	// From a phone, and through an AI.
+	for _, from := range []*Origin{nil, {Client: "Codex"}} {
+		later := msg("renyi", Note, Envelope{To: []string{"alex"}, Re: h.Env.ID, Body: "I will look at it tomorrow.", Origin: from})
+		same(t, len(as("renyi", h, later).waiting("renyi").Handoffs), 1, "it left the list before anyone began it")
+		same(t, len(as("alex", h, later).waiting("alex").Sent), 1, "and its sender thinks that it is dealt with")
 	}
-	agent := msg("renyi", Note, Envelope{To: []string{"alex"}, Re: h.Env.ID, Body: "Done.", Origin: &Origin{Client: "Codex"}})
-	if b := as("renyi", h, typed, agent); len(b.waiting("renyi").Handoffs) != 0 {
-		t.Error("an agent dealt with it")
+}
+
+func TestWhatWasTakenBackWaitsForNobody(t *testing.T) {
+	q := msg("alex", Question, Envelope{To: []string{"dana"}, Body: "Which port?"})
+	h := msg("alex", Handoff, Envelope{To: []string{"dana"}, Packet: packet("Retry logic")})
+	for _, m := range []*Msg{q, h} {
+		back := msg("alex", Note, Envelope{To: []string{"dana"}, Re: m.Env.ID, Body: "Found it.", Closes: Withdrawn})
+		w := as("dana", m, back).waiting("dana")
+		same(t, len(w.Questions)+len(w.Handoffs), 0)
+		same(t, len(as("alex", m, back).waiting("alex").Sent), 0)
+		same(t, as("dana", m, back).news("dana")[0].Env.ID, back.Env.ID, "only this is news")
+		forged := msg("renyi", Note, Envelope{To: []string{"dana"}, Re: m.Env.ID, Closes: Withdrawn})
+		same(t, len(as("alex", m, forged).waiting("alex").Sent), 1, "only its sender can")
 	}
+	what, about := Happened(msg("alex", Note, Envelope{Re: q.Env.ID, Closes: Withdrawn}), team, as("dana", q), "dana", English)
+	same(t, []string{what, about}, []string{"Alex Kim took this back", "Which port?"})
+	what, _ = Happened(msg("dana", Note, Envelope{Re: h.Env.ID, Closes: Declined}), team, as("alex", h), "alex", English)
+	same(t, what, "Dana cannot take this")
 }
 
 func TestUnfinishedWork(t *testing.T) {
@@ -207,13 +230,17 @@ func TestReviewsOfAProposalAreHeldBackUntilYouHaveReviewed(t *testing.T) {
 	d := msg("renyi", Share, Envelope{Project: "p", Share: &ShareInfo{Type: "design"}, Packet: packet("One page")})
 	theirs := msg("alex", Review, Envelope{Re: d.Env.ID, Project: "p", Verdict: "approve", Body: "Matches my trace"})
 	b := as("dana", d, theirs)
-	seen := team.project(b, b.Projects["p"], "dana")
+	seen, read := team.project(b, b.Projects["p"], "dana")
 	hasNot(t, seen, "Matches my trace")
 	has(t, seen, "1 in already")
+	same(t, slices.Contains(read, b.ByID[theirs.Env.ID]), false, "what is held back was not read")
 	b = as("renyi", d, theirs)
-	has(t, team.project(b, b.Projects["p"], "renyi"), "Matches my trace")
+	seen, read = team.project(b, b.Projects["p"], "renyi")
+	has(t, seen, "Matches my trace")
+	same(t, slices.Contains(read, b.ByID[theirs.Env.ID]), true)
 	b = as("dana", d, theirs, msg("dana", Review, Envelope{Re: d.Env.ID, Project: "p", Verdict: "comment", Body: "Too long"}))
-	has(t, team.project(b, b.Projects["p"], "dana"), "Matches my trace")
+	seen, _ = team.project(b, b.Projects["p"], "dana")
+	has(t, seen, "Matches my trace")
 }
 
 var team = &Team{Name: "T", Domain: "t.i", Members: []Member{{User: "renyi", Name: "Renyi"}, {User: "alex", Name: "Alex Kim"}, {User: "dana", Name: "Dana"}}}

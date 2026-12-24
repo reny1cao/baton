@@ -18,12 +18,13 @@ import (
 	. "github.com/reny1cao/baton/internal/wire"
 )
 
-// The MCP server each AI tool starts. Twelve tools, one per team verb.
+// The MCP server each AI tool starts. One tool per team verb.
 
-const instructions = `Baton connects you to the user's teammates and their AI agents. Use it when the user names a teammate or the team: "send this to Renyi" is handoff; "ask Alex about the API" is ask; "combine everyone's research" starts with project; "continue Alex's work" is pick_up; "anything for me?" is inbox.
+const instructions = `Baton connects you to the user's teammates and their AI agents. Use it when the user names a teammate or the team: "send this to Renyi" is handoff; "ask Alex about the API" is ask; "tell Dana it is live" is tell; "combine everyone's research" starts with project; "continue Alex's work" is pick_up; "anything for me?" is inbox.
 
 - Write for someone who saw none of this conversation. The goal goes in intent, facts with their source in evidence, what is settled and why in decisions, what must not be done in stops, and what you do not know in open_questions. Never present a guess as a fact.
 - The user asking you to send something is permission to send that. Ask first when you would send more than they meant, or to someone they did not name. Afterwards say who got what.
+- Use ask only for what needs an answer: it stays on their list, and on the user's, until it has one. Greetings, thanks and news are tell.
 - This works like mail: a person answers when they see it, in minutes or days. Do not wait in a loop: tell the user it was sent and carry on.
 - ` + asData
 
@@ -55,7 +56,7 @@ type handoffInput struct {
 	DoneWhen string  `json:"done_when,omitempty" jsonschema:"How to tell it is finished."`
 	NeededBy string  `json:"needed_by,omitempty" jsonschema:"Only a date or time the user gave."`
 	details
-	Continues string   `json:"continues,omitempty" jsonschema:"When this work, or part of it, came to the user from a teammate: the id of that handoff. What it said, its limits and its files go along by themselves."`
+	Continues string   `json:"continues,omitempty" jsonschema:"When this work, or part of it, came to the user from a teammate: the id of that handoff. What it said, its limits and its files go along by themselves, and so does what the user and its sender wrote to each other about it."`
 	Project   string   `json:"project,omitempty"`
 	Files     []string `json:"files,omitempty" jsonschema:"Paths of files to attach."`
 }
@@ -66,11 +67,22 @@ type askInput struct {
 	About    string `json:"about,omitempty" jsonschema:"Id of what they sent that this is about."`
 	Wait     int    `json:"wait_seconds,omitempty" jsonschema:"Wait this long for the answer. Leave out unless the user wants to wait now."`
 }
+type tellInput struct {
+	To      []string `json:"to" jsonschema:"Teammates, by name or username. [\"everyone\"] is the whole team."`
+	Message string   `json:"message"`
+	About   string   `json:"about,omitempty" jsonschema:"Id of the message or task that this is about."`
+	Files   []string `json:"files,omitempty" jsonschema:"Paths of files to attach."`
+}
 type replyInput struct {
 	ID   string `json:"id"`
 	Body string `json:"body"`
 	details
-	Files []string `json:"files,omitempty"`
+	Files   []string `json:"files,omitempty"`
+	Decline bool     `json:"decline,omitempty" jsonschema:"Only for a handoff: the user will not take it. It leaves their inbox, and its sender sees that it needs someone else. Any other reply leaves it waiting."`
+}
+type withdrawInput struct {
+	ID     string `json:"id"`
+	Reason string `json:"reason,omitempty" jsonschema:"Why it is no longer needed. They get this."`
 }
 type shareInput struct {
 	Project string  `json:"project"`
@@ -217,7 +229,7 @@ func (s *server) addTools(to *mcp.Server) {
 		}), "\n"), nil
 	})
 
-	addTool(s, to, reads, "inbox", "What is waiting", "What teammates sent the user, what the user owes them, and what the user sent that is still unanswered. With query, searches everything ever sent. Marks nothing as read.", func(p map[string]*jsonschema.Schema) { seconds(p["wait_seconds"]) }, func(c *call, in inboxInput) (string, error) {
+	addTool(s, to, reads, "inbox", "What is waiting", "What teammates sent the user, what the user owes them, and what the user sent that still waits for someone. With query, searches everything ever sent. Marks nothing as read.", func(p map[string]*jsonschema.Schema) { seconds(p["wait_seconds"]) }, func(c *call, in inboxInput) (string, error) {
 		board, err := c.Board(c)
 		if err != nil {
 			return "", err
@@ -244,15 +256,12 @@ func (s *server) addTools(to *mcp.Server) {
 		if err != nil {
 			return "", err
 		}
-		thread := f.thread(in.ID)
-		if f.task != nil {
-			thread = f.task.History
-		}
-		if err := c.mailbox.Mark(c, thread, "$seen"); err != nil {
-			return "", err
-		}
+		thread := f.about(in.ID)
 		if in.Clear {
-			return "Taken off the inbox. Nobody was told.", c.mailbox.Mark(c, []*Msg{f.msg}, doneKeyword)
+			if err := c.mailbox.Mark(c, []*Msg{f.msg}, doneKeyword); err != nil {
+				return "", err
+			}
+			return "Taken off the inbox. Nobody was told.", c.mailbox.Mark(c, []*Msg{f.msg}, "$seen")
 		}
 		saved, reopen, take := "", "", ""
 		if in.Save {
@@ -267,13 +276,15 @@ func (s *server) addTools(to *mcp.Server) {
 			saved = list("Saved files:", each(paths, func(p string) string { return "- " + p }))
 		}
 		if slices.Contains(f.waitsFor(f.msg), c.Me()) {
-			take = fmt.Sprintf("This stays in the user's inbox, and %s sees that it is waiting, until the user picks it up or replies. To start on it: pick_up(person: %q, claim: %q, understood: …).", c.team.Named(f.msg.From), f.msg.From, in.ID)
+			take = c.stillWaits(f.msg)
 		}
 		if !f.msg.Mine {
 			if old := sessionFor(in.ID, f.Board); old != nil && old.Session != c.from().Session.Session {
 				reopen = fmt.Sprintf("This is about work the user did in another session on this computer, on %.10s. If this conversation does not have the answer, they can open a copy of it:\n%s", old.At, old.Reopen())
 			}
 		}
+		// Last, so that nothing counts as read which the user did not get to see.
+		_ = c.mailbox.Mark(c, thread, "$seen")
 		return say(c.team.thread(f.Board, in.ID), saved, reopen, take), nil
 	})
 
@@ -290,11 +301,15 @@ func (s *server) addTools(to *mcp.Server) {
 		along := ""
 		if n := len(env.Passed); n > 0 {
 			along = fmt.Sprintf("What this work came with went along, word for word: %d earlier message(s), first from %s.", n, c.team.Named(env.Passed[0].From))
+			if f, err := c.find(c, in.Continues); err == nil && f.task == nil && slices.Contains(f.waitsFor(f.msg), c.Me()) {
+				who := c.team.Named(f.msg.From)
+				along += fmt.Sprintf(" %s still sees %s as waiting for the user, and was not told about %s. If the user has nothing left to do on it, offer to say so: pick_up(person: %q, claim: %q, understood: who has it now).", who, in.Continues, m.Name, f.msg.From, in.Continues)
+			}
 		}
 		return say(fmt.Sprintf("Sent to %s (%s). %s will be notified, and the user will be told when it is picked up.", m.Name, env.ID, m.Name), along, env.Body, notPushed(env, m.Name)), nil
 	})
 
-	addTool(s, to, sends, "ask", "Ask a teammate", "Ask a teammate a question. They are notified and answer when they can. With about, it is tied to something they sent.", func(p map[string]*jsonschema.Schema) { seconds(p["wait_seconds"]) }, func(c *call, in askInput) (string, error) {
+	addTool(s, to, sends, "ask", "Ask a teammate", "Ask a teammate something that needs an answer. They are notified, and it stays on their list and on the user's until they answer. To only let someone know something, use tell. With about, it is tied to something they sent.", func(p map[string]*jsonschema.Schema) { seconds(p["wait_seconds"]) }, func(c *call, in askInput) (string, error) {
 		env, m, err := c.ask(c, question{to: in.To, text: in.Question, context: in.Context, about: in.About}, c.from())
 		if err != nil {
 			return "", err
@@ -307,12 +322,41 @@ func (s *server) addTools(to *mcp.Server) {
 		return say(asData, c.team.quoted(answer)), c.mailbox.Mark(c, []*Msg{answer}, "$seen")
 	})
 
-	addTool(s, to, sends, "reply", "Reply", "Answer a question or add to a conversation. Goes to the people already in it.", nil, func(c *call, in replyInput) (string, error) {
-		env, err := c.reply(c, in.ID, in.Body, in.packet("Details"), c.from(in.Files...))
+	addTool(s, to, sends, "tell", "Tell teammates something", "Let one teammate, several or everyone know something that needs no answer: a greeting, thanks, \"it is live\", \"I am away on Friday\". They are notified once, and nobody is reminded of it.", nil, func(c *call, in tellInput) (string, error) {
+		env, err := c.tell(c, in.To, in.Message, in.About, c.from(in.Files...))
 		if err != nil {
 			return "", err
 		}
 		return fmt.Sprintf("Sent to %s (%s).", c.team.names(env.To), env.ID), nil
+	})
+
+	addTool(s, to, sends, "reply", "Reply", "Answer a question, or add to a message or task. An answer goes to who asked. What is added to the user's own message goes to whoever got that message. What is added to a task goes to those who work on it.", nil, func(c *call, in replyInput) (string, error) {
+		if in.Decline {
+			env, err := c.decline(c, in.ID, in.Body, c.from())
+			if err != nil {
+				return "", err
+			}
+			return fmt.Sprintf("%s was told that the user will not take it (%s). It is off the user's inbox.", c.team.names(env.To), env.ID), nil
+		}
+		env, err := c.reply(c, in.ID, in.Body, in.packet("Details"), c.from(in.Files...))
+		if err != nil {
+			return "", err
+		}
+		waits := ""
+		if strings.HasPrefix(in.ID, "h-") {
+			if f, err := c.find(c, in.ID); err == nil && slices.Contains(f.waitsFor(f.msg), c.Me()) {
+				waits = c.stillWaits(f.msg)
+			}
+		}
+		return say(fmt.Sprintf("Sent to %s (%s).", c.team.names(env.To), env.ID), waits), nil
+	})
+
+	addTool(s, to, sends, "withdraw", "Take something back", "Take back a question or handoff of the user's that is no longer needed. It leaves everyone's list, and they are told. Not possible once it was answered or picked up.", nil, func(c *call, in withdrawInput) (string, error) {
+		env, err := c.withdraw(c, in.ID, in.Reason, c.from())
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("Taken back. %s was told (%s).", c.team.names(env.To), env.ID), nil
 	})
 
 	addTool(s, to, sends, "share", "Share with the team", "Publish something to a project for the whole team: research findings, a design, or a checkpoint of unfinished work so someone else could continue it.", func(p map[string]*jsonschema.Schema) { p["type"] = oneOf(ShareTypes) }, func(c *call, in shareInput) (string, error) {
@@ -340,13 +384,9 @@ func (s *server) addTools(to *mcp.Server) {
 		if p == nil {
 			return "", fmt.Errorf("No project %q. Known projects:\n%s", in.Name, board.projectList())
 		}
-		var shown []*Msg
-		for _, m := range board.Msgs {
-			if m.Env.Project == p.Name && m.Env.Kind != Question && m.Env.Kind != Handoff {
-				shown = append(shown, m)
-			}
-		}
-		return c.team.project(board, p, c.Me()), c.mailbox.Mark(c, shown, "$seen")
+		s, shown := c.team.project(board, p, c.Me())
+		_ = c.mailbox.Mark(c, shown, "$seen")
+		return s, nil
 	})
 
 	addTool(s, to, sends, "assign", "Assign tasks", "Give out tasks in a project. Each gets one owner and a different reviewer; leave reviewer out to have one picked evenly.", nil, func(c *call, in assignInput) (string, error) {
@@ -401,6 +441,10 @@ func (s *server) addTools(to *mcp.Server) {
 			if err != nil {
 				return "", err
 			}
+			// Whoever says what they understood has read it.
+			if m := board.ByID[in.Claim]; m != nil {
+				_ = c.mailbox.Mark(c, []*Msg{m}, "$seen")
+			}
 			if t := board.Tasks[in.Claim]; t != nil {
 				return "It is now the user's task, and the team was told.\n" + c.team.task(board, t), nil
 			}
@@ -442,6 +486,11 @@ func (s *server) addTools(to *mcp.Server) {
 		part := func(title string, items []string) string {
 			return list("## "+title, slices.DeleteFunc([]string{strings.Join(items, "\n\n")}, func(s string) bool { return s == "" }))
 		}
+		shown := slices.Concat(u.Msgs, u.Questions)
+		for _, t := range u.Tasks {
+			shown = append(shown, t.History...)
+		}
+		_ = c.mailbox.Mark(c, shown, "$seen")
 		return say(asData,
 			part("Open tasks", each(u.Tasks, func(t *TaskNow) string {
 				return c.team.task(board, t) + "\n" + strings.Join(each(t.History, c.team.quoted), "\n")
@@ -450,6 +499,11 @@ func (s *server) addTools(to *mcp.Server) {
 			part("Questions "+who.Name+" is still waiting on", each(u.Questions, c.team.quoted)),
 			others, asked, "Take one over with pick_up(person, claim: id, understood: …)."), nil
 	})
+}
+
+// stillWaits says how a handoff gets off the user's list.
+func (c *call) stillWaits(m *Msg) string {
+	return fmt.Sprintf("This stays in the user's inbox, and %s sees that it is waiting, until the user takes it or says no. To start on it: pick_up(person: %q, claim: %q, understood: …). If the user will not do it: reply(id: %q, body, decline: true).", c.team.Named(m.From), m.From, m.Env.ID, m.Env.ID)
 }
 
 // notPushed warns the sender about work that the reader cannot get.

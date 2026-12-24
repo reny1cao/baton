@@ -228,6 +228,107 @@ func TestWhatIsBetweenTwoPeopleStaysThere(t *testing.T) {
 		t.Fatal(err)
 	}
 	same(t, f.to, [][]string{{"alex"}, {"alex"}})
+	// A question to someone else about it does not let them in on the rest.
+	h2 := msg("alex", Handoff, Envelope{To: []string{"renyi"}, Packet: packet("Another")})
+	f = &fakeServer{own: []map[string]any{stored(&h2.Env, "i")}}
+	b = renyi(t, f)
+	if _, _, err := b.ask(t.Context(), question{to: "dana", about: h2.Env.ID, text: "Do you know this code?"}, From{}); err != nil {
+		t.Fatal(err)
+	}
+	must[*Board](t)(b.review(t.Context(), h2.Env.ID, "comment", "For Alex only", From{}))
+	if _, _, err := b.claim(t.Context(), h2.Env.ID, "I take it", From{}); err != nil {
+		t.Fatal(err)
+	}
+	same(t, f.to, [][]string{{"dana"}, {"alex"}, {"alex"}})
+	// And what the two of them said does not go along when the work is passed on.
+	e, _, err := b.handoff(t.Context(), "kim", rest, "", h2.Env.ID, From{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	has(t, e.Render(), "For Alex only")
+	hasNot(t, e.Render(), "Do you know this code?")
+}
+
+func TestWhatIsAddedGoesOnlyToWhoItWasBetween(t *testing.T) {
+	shared := msg("alex", Share, Envelope{Project: "p", To: []string{"renyi", "dana", "kim"}, Share: &ShareInfo{Type: "research"}, Packet: packet("Findings")})
+	plan := msg("dana", Assign, Envelope{Project: "p", To: []string{"renyi", "alex", "kim"}, Tasks: []Task{{ID: api, Title: "API", Owner: "alex", Reviewer: "kim"}}})
+	mine := msg("renyi", Share, Envelope{Project: "p", To: []string{"alex", "dana", "kim"}, Share: &ShareInfo{Type: "research"}, Packet: packet("My findings")})
+	// Alex asked something about Renyi's work, and Renyi answered.
+	asked := msg("alex", Question, Envelope{To: []string{"renyi"}, Project: "p", Re: mine.Env.ID, Thread: mine.Env.ID, Body: "Is this certain?"})
+	answered := msg("renyi", Answer, Envelope{To: []string{"alex"}, Project: "p", Re: asked.Env.ID, Thread: mine.Env.ID, Body: "Between us: no."})
+	all := []map[string]any{stored(&shared.Env, "i"), stored(&plan.Env, "i"), stored(&mine.Env, "s"), stored(&asked.Env, "i"), stored(&answered.Env, "s")}
+	b := renyi(t, &fakeServer{record: all[:3:3], own: all})
+	to := func(id string) []string {
+		return must[*Envelope](t)(b.reply(t.Context(), id, "One more thing about "+id, nil, From{})).To
+	}
+	for _, about := range []string{shared.Env.ID, api} {
+		q, _, err := b.ask(t.Context(), question{to: "dana", about: about, text: "Just between us: is Alex up to this?"}, From{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		same(t, to(q.ID), []string{"dana"}, "added to a question about "+about)
+	}
+	same(t, to(answered.Env.ID), []string{"alex"}, "added to an answer")
+	same(t, to(mine.Env.ID), []string{"alex", "dana", "kim"}, "what I shared with everyone")
+	same(t, to(api), []string{"kim", "dana", "alex"}, "a task: its reviewer, who gave it out, and its owner")
+}
+
+func TestANoAndAnythingTakenBackIsTold(t *testing.T) {
+	h := msg("alex", Handoff, Envelope{To: []string{"renyi"}, Packet: packet("Webhooks")})
+	q := msg("dana", Question, Envelope{To: []string{"renyi"}, Body: "Lunch?"})
+	f := &fakeServer{own: []map[string]any{stored(&h.Env, "i"), stored(&q.Env, "i")}}
+	b := renyi(t, f)
+	fails := func(e *Envelope, err error) string {
+		if t.Helper(); err == nil {
+			t.Error("it went out:", e)
+		}
+		return fmt.Sprint(err)
+	}
+	has(t, fails(b.decline(t.Context(), q.Env.ID, "", From{})), "Only a handoff")
+	has(t, fails(b.withdraw(t.Context(), h.Env.ID, "", From{})), "Only who sent this")
+	no := must[*Envelope](t)(b.decline(t.Context(), h.Env.ID, " ", From{}))
+	same(t, []any{no.Kind, no.Closes, no.Body, no.To[0]}, []any{Note, Declined, "I cannot take this.", "alex"})
+	has(t, fails(b.decline(t.Context(), h.Env.ID, "Again", From{})), "does not wait for you")
+
+	mine, _, err := b.handoff(t.Context(), "dana", rest, "", "none", From{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	back := must[*Envelope](t)(b.withdraw(t.Context(), mine.ID, "Kim did it already.", From{}))
+	same(t, []any{back.Kind, back.Closes, back.Body, back.To[0]}, []any{Note, Withdrawn, "Kim did it already.", "dana"})
+	has(t, fails(b.withdraw(t.Context(), mine.ID, "", From{})), "already took this back")
+	same(t, len(must[*Board](t)(b.Board(t.Context())).waiting("renyi").Sent), 0)
+
+	// Too late: Dana has it, and Alex answered.
+	mine2, _, _ := b.handoff(t.Context(), "dana", Packet{Title: "Second", Intent: "i", Context: "c"}, "", "none", From{})
+	ask, _, _ := b.ask(t.Context(), question{to: "alex", text: "Which port?"}, From{})
+	took, said := msg("dana", Claim, Envelope{To: []string{"renyi"}, Re: mine2.ID}), msg("alex", Answer, Envelope{To: []string{"renyi"}, Re: ask.ID, Body: "7460"})
+	f.mu.Lock()
+	f.own = append(f.own, stored(&took.Env, "i"), stored(&said.Env, "i"))
+	f.mu.Unlock()
+	has(t, fails(b.withdraw(t.Context(), mine2.ID, "", From{})), "dana already picked this up")
+	has(t, fails(b.withdraw(t.Context(), ask.ID, "", From{})), "answered already")
+}
+
+func TestTellingSomeoneLeavesNothingWaiting(t *testing.T) {
+	h := msg("alex", Handoff, Envelope{To: []string{"renyi"}, Packet: packet("Webhooks")})
+	f := &fakeServer{own: []map[string]any{stored(&h.Env, "i")}}
+	b := renyi(t, f)
+	e := must[*Envelope](t)(b.tell(t.Context(), []string{"Dana", "Kim", "dana"}, "It is live.", h.Env.ID, From{}))
+	same(t, []any{e.Kind, e.To, e.Re}, []any{Note, []string{"dana", "kim"}, h.Env.ID})
+	same(t, must[*Envelope](t)(b.tell(t.Context(), []string{"Everyone"}, "Hello!", "", From{})).To, []string{"alex", "dana", "kim"})
+	board := must[*Board](t)(b.Board(t.Context()))
+	same(t, []int{len(board.waiting("renyi").Sent), len(board.waiting("renyi").Handoffs)}, []int{0, 1})
+	for _, who := range [][]string{{"renyi"}, {}, {"nobody"}} {
+		if _, err := b.tell(t.Context(), who, "Hello!", "", From{}); err == nil {
+			t.Error("it went to", who)
+		}
+	}
+	// They hear of it once, it is news until they read it, and it never becomes late.
+	n := msg("renyi", Note, Envelope{To: []string{"dana"}, Body: "Good morning"})
+	n.ReceivedAt = time.Now().Add(-5 * 24 * time.Hour).UTC().Format(time.RFC3339)
+	w := as("dana", n).waiting("dana")
+	same(t, []int{len(as("dana", n).news("dana")), len(w.Updates), len(w.Questions), len(as("renyi", n).late("renyi"))}, []int{1, 1, 0, 0})
 }
 
 func TestAddingToYourOwnQuestionDoesNotAnswerIt(t *testing.T) {

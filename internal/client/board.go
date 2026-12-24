@@ -51,6 +51,11 @@ func (t *TaskNow) Waits() (out []*TaskNow) {
 }
 func (t *TaskNow) last() *Msg { return t.History[len(t.History)-1] }
 
+// involved is everyone who has something to do with a task.
+func (t *TaskNow) involved() []string {
+	return append([]string{t.Reviewer, t.AssignedBy}, t.owners...)
+}
+
 type Project struct {
 	Name   string
 	Shares []*Msg
@@ -70,7 +75,11 @@ type Board struct {
 	answered map[string]bool
 	// Who took over a message (a handoff or a checkpoint), and with which one of theirs.
 	taken map[string]*Msg
-	// Who replied to a message.
+	// Who said that they will not take a handoff.
+	declined map[string][]string
+	// The questions and handoffs that their sender took back, and with which message.
+	withdrawn map[string]*Msg
+	// Who said something about a message, so they have seen it.
 	replied map[string][]string
 	// Tasks that a message made ready to start.
 	unblocked map[string][]*TaskNow
@@ -94,7 +103,7 @@ func pickReviewer(owner string, people []string, load map[string]int) string {
 }
 
 func newBoard(input []*Msg) *Board {
-	b := &Board{ByID: map[string]*Msg{}, Tasks: map[string]*TaskNow{}, Projects: map[string]*Project{}, answered: map[string]bool{}, taken: map[string]*Msg{}, replied: map[string][]string{}, unblocked: map[string][]*TaskNow{}, early: map[string][]*Msg{}}
+	b := &Board{ByID: map[string]*Msg{}, Tasks: map[string]*TaskNow{}, Projects: map[string]*Project{}, answered: map[string]bool{}, taken: map[string]*Msg{}, declined: map[string][]string{}, withdrawn: map[string]*Msg{}, replied: map[string][]string{}, unblocked: map[string][]*TaskNow{}, early: map[string][]*Msg{}}
 	// The first message to use an id keeps it, so nobody can replace or replay another's.
 	for _, m := range slices.SortedFunc(slices.Values(input), byTime(func(m *Msg) string { return m.ReceivedAt })) {
 		if b.ByID[m.Env.ID] == nil {
@@ -144,21 +153,28 @@ func (b *Board) apply(m *Msg) {
 		b.early[env.Re] = append(b.early[env.Re], m)
 		return
 	}
+	if env.Re != "" {
+		b.replied[env.Re] = append(b.replied[env.Re], from)
+	}
 	switch env.Kind {
-	case Answer, Note, Review:
-		// A line typed on a phone ("I will take this tonight") is not the work itself. Only agents have an origin.
-		if env.Re != "" && (env.Kind != Note || env.Origin != nil) {
-			b.replied[env.Re] = append(b.replied[env.Re], from)
-		}
+	case Answer:
 		// Adding to one's own question does not answer it.
-		if q := b.ByID[env.Re]; env.Kind == Answer && (q == nil || q.From != from) {
+		if q := b.ByID[env.Re]; q == nil || q.From != from {
 			b.answered[env.Re] = true
+		}
+	case Note:
+		switch o := b.ByID[env.Re]; {
+		case o == nil:
+		case env.Closes == Declined && o.Env.Kind == Handoff && slices.Contains(o.Env.To, from):
+			b.declined[env.Re] = append(b.declined[env.Re], from)
+		case env.Closes == Withdrawn && o.From == from && (o.Env.Kind == Question || o.Env.Kind == Handoff):
+			b.withdrawn[env.Re] = m
 		}
 	case Handoff:
 		// Somebody may have asked for this. While it is not clear which request it answers, all of them stay.
 		var asked []string
 		for _, q := range b.Msgs[:slices.Index(b.Msgs, m)] {
-			if e := &q.Env; e.Wants == "handoff" && !b.answered[e.ID] && slices.Contains(e.To, from) && slices.Contains(env.To, q.From) && (e.Project == env.Project || e.Project == "" || env.Project == "") {
+			if e := &q.Env; e.Wants == "handoff" && b.open(q) && slices.Contains(e.To, from) && slices.Contains(env.To, q.From) && (e.Project == env.Project || e.Project == "" || env.Project == "") {
 				asked = append(asked, e.ID)
 			}
 		}
@@ -324,7 +340,7 @@ func (b *Board) concerns(m *Msg, me string) bool {
 		return slices.ContainsFunc(env.Tasks, func(t Task) bool { return t.Owner == me || t.Reviewer == me })
 	case TaskUpdate, Review, Claim:
 		if t := b.Tasks[env.Re]; t != nil {
-			return t.Reviewer == me || t.AssignedBy == me || slices.Contains(t.owners, me)
+			return slices.Contains(t.involved(), me)
 		}
 		about := b.ByID[env.Re]
 		return about != nil && about.Mine
@@ -343,17 +359,25 @@ func age(m *Msg) time.Duration {
 	return time.Since(at)
 }
 
-// waitsFor lists who has not taken or answered a handoff yet. Reading it is not taking it.
+// waitsFor lists who has neither taken nor declined a handoff yet. Reading it is
+// not taking it, and neither is a reply: "I will look at it tomorrow" must not
+// make the work disappear for both of them.
 func (b *Board) waitsFor(m *Msg) (out []string) {
-	if t := b.taken[m.Env.ID]; m.Env.Kind != Handoff || (t != nil && t.From != m.From) {
+	id := m.Env.ID
+	if t := b.taken[id]; m.Env.Kind != Handoff || b.withdrawn[id] != nil || (t != nil && t.From != m.From) {
 		return nil
 	}
 	for _, u := range m.Env.To {
-		if !slices.Contains(b.replied[m.Env.ID], u) {
+		if !slices.Contains(b.declined[id], u) {
 			out = append(out, u)
 		}
 	}
 	return
+}
+
+// open is true for a question that still wants an answer.
+func (b *Board) open(q *Msg) bool {
+	return q.Env.Kind == Question && !b.answered[q.Env.ID] && b.withdrawn[q.Env.ID] == nil
 }
 
 // silent is who has not reacted to a question or handoff yet, and what they have not done.
@@ -378,15 +402,15 @@ type Waiting struct {
 func (b *Board) waiting(me string) (w Waiting) {
 	for _, m := range b.Msgs {
 		switch k := m.Env.Kind; {
-		case m.Mine && k == Question && !b.answered[m.Env.ID] && age(m) < recent, m.Mine && len(b.waitsFor(m)) > 0 && age(m) < recent:
+		case m.Mine && b.open(m) && age(m) < recent, m.Mine && len(b.waitsFor(m)) > 0 && age(m) < recent:
 			w.Sent = append(w.Sent, m)
 		case m.Mine:
 		case k == Question:
-			if slices.Contains(m.Env.To, me) && !b.answered[m.Env.ID] && !m.Done {
+			if slices.Contains(m.Env.To, me) && b.open(m) && !m.Done {
 				w.Questions = append(w.Questions, m)
 			}
 		case k == Handoff:
-			if !m.Seen || (slices.Contains(b.waitsFor(m), me) && !m.Done && age(m) < recent) {
+			if slices.Contains(b.waitsFor(m), me) && !m.Done && (!m.Seen || age(m) < recent) {
 				w.Handoffs = append(w.Handoffs, m)
 			}
 		case m.Seen:
@@ -462,10 +486,10 @@ func (b *Board) unfinished(who, me, topic string) (u Unfinished) {
 		if m.From != who || !about(text(m)) {
 			continue
 		}
-		if m.Env.Kind == Question && !b.answered[m.Env.ID] {
+		if b.open(m) {
 			u.Questions = append(u.Questions, m)
 		}
-		if m.Env.Kind == Handoff || (m.Env.Kind == Share && m.Env.Share.Type == "checkpoint") {
+		if m.Env.Kind == Handoff && b.withdrawn[m.Env.ID] == nil || (m.Env.Kind == Share && m.Env.Share.Type == "checkpoint") {
 			if t := b.taken[m.Env.ID]; t != nil && t.From != me {
 				u.ContinuedByOther = append(u.ContinuedByOther, m)
 			} else {

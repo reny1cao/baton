@@ -24,12 +24,13 @@
 
 {{template "top" .}}
 {{$d := .Data}}
-<article class="narrow">
+<article class="narrow"{{with $d.Unread}} data-unread="{{.}}"{{end}}>
 <p class="crumb"><a href="/">← {{t "Waiting"}}</a>{{with $d.Project}}<a href="/p/{{.}}">{{.}}</a>{{end}}</p>
 {{with $d.First}}{{template "by" .}}{{end}}
 <h1>{{$d.Title}}</h1>
 {{with $d.Lane}}<div class="big">{{template "face" .From}}<span class="name">{{.From.Name}}<small>{{t "does it"}}</small></span>{{template "lane" .}}{{if .To.User}}{{template "face" .To}}<span class="name">{{.To.Name}}<small>{{t "checks it"}}</small></span>{{end}}</div>{{end}}
 {{if $d.Sent}}<p class="ok" role="status">{{t "Sent."}}</p>{{end}}
+{{with $d.Gone}}<p class="fine">{{.}}</p>{{end}}
 {{if $d.Waiting}}<p class="fine">{{t "Not picked up yet by"}}{{sp}}{{range $i, $f := $d.Waiting}}{{if $i}}{{t ", "}}{{end}}{{$f.Name}}{{end}}</p>{{end}}
 {{if not $d.CanReview}}{{template "tell" .}}{{end}}
 {{if $d.CanAnswer}}{{template "answer" $d}}{{end}}
@@ -44,9 +45,10 @@
 <div id="last"></div>
 {{if and $d.CanReply (not $d.CanAnswer) (not $d.CanReview)}}{{template "answer" $d}}{{end}}
 {{if $d.IsOff}}<form method="post" action="/m/{{$d.ID}}/done?back" class="acts"><p>{{t "This is off your list."}}</p><button class="btn small two">{{t "Put it back"}}</button></form>{{else if or $d.CanTake $d.CanAnswer}}<form method="post" action="/m/{{$d.ID}}/done" class="acts"><button class="plain">{{t "Hide this from my list. %s is not told." $d.First.Who.First}}</button></form>{{end}}
+{{with $d.Undo}}<form method="post" action="/m/{{$d.ID}}/back" class="acts"><button class="plain">{{t "Take this back. %s is told that it is no longer needed." .}}</button></form>{{end}}
 </article>
 {{template "end" .}}
 
 {{define "tell"}}{{with .Data.Tell}}<div class="tell"><p>{{if $.Data.CanReview}}{{if $.Phone}}{{t "Or let your AI look first. It has this too, on your computer. Say there:"}}{{else}}{{t "Or let your AI look first. Say:"}}{{end}}{{else if $.Phone}}{{t "Your AI has this too. To go on, say this to it on your computer:"}}{{else}}{{t "To go on, say this to your AI:"}}{{end}}</p><div class="copy"><q>{{.}}</q>{{if not $.Phone}}<button class="btn small" data-copy="{{.}}">{{t "Copy"}}</button>{{end}}</div></div>{{end}}{{end}}
 
-{{define "answer"}}<form method="post" action="/m/{{.ID}}/reply" class="write"><label for="text">{{if .CanAnswer}}{{t "Your answer"}}{{else if .First}}{{if .First.Msg.Mine}}{{t "Add something"}}{{else}}{{t "Reply to %s" .First.Who.First}}{{end}}{{else}}{{t "Write about this task"}}{{end}}</label><textarea id="text" name="text" rows="3" required{{if .CanTake}} placeholder="{{t "For example: I’ll take this tonight."}}"{{end}}></textarea><p class="acts"><button class="btn">{{if .CanAnswer}}{{t "Send the answer"}}{{else if .CanTake}}{{t "Send the reply"}}{{else}}{{t "Send"}}{{end}}</button>{{if .CanTake}}<button class="btn two" name="no" value="1" formnovalidate>{{t "I can’t take this"}}</button>{{end}}</p>{{if .CanTake}}<p class="fine">{{t "A reply does not start the work: it stays on your list until your AI goes on with it. If you cannot take it, it leaves your list. %s is told either way." .First.Who.First}}</p>{{end}}</form>{{end}}
+{{define "answer"}}<form method="post" action="/m/{{.ID}}/reply" class="write"><label for="text">{{if .CanAnswer}}{{t "Your answer"}}{{else if .First}}{{if .First.Msg.Mine}}{{t "Add something"}}{{else}}{{t "Reply to %s" .First.Who.First}}{{end}}{{else}}{{t "Write about this task"}}{{end}}</label><textarea id="text" name="text" rows="3" required{{if .CanTake}} placeholder="{{t "For example: I’ll take this tonight."}}"{{end}}></textarea><p class="acts"><button class="btn">{{if .CanAnswer}}{{t "Send the answer"}}{{else if .CanTake}}{{t "Send the reply"}}{{else}}{{t "Send"}}{{end}}</button>{{if .CanTake}}<button class="btn two" name="no" value="1" formnovalidate>{{t "I can’t take this"}}</button>{{end}}</p>{{if .CanTake}}<p class="fine">{{t "A reply does not start the work: it stays on your list until your AI goes on with it. If you cannot take it, it leaves your list. %s is told either way." .First.Who.First}}</p>{{end}}{{with .Goes}}<p class="fine">{{.}}</p>{{end}}</form>{{end}}

@@ -554,12 +554,15 @@ func (b *Baton) show(ctx context.Context, what, arg string) (string, error) {
 		if old := sessionFor(arg, board); old != nil {
 			s += "\n\nThis is about work you did in another session. Open a copy of it:\n" + old.Reopen()
 		}
+		// When this fails, it only comes up once more. What was asked for is here.
+		_ = b.mailbox.Mark(ctx, board.about(arg), "$seen")
 		return s, nil
 	case what == "project" && arg == "":
 		return board.projectList(), nil
 	case what == "project":
 		if p := board.Projects[Slug(arg)]; p != nil {
-			return t.project(board, p, b.Me()), nil
+			s, _ := t.project(board, p, b.Me())
+			return s, nil
 		}
 		return "", fmt.Errorf("No project %q.\n%s", arg, board.projectList())
 	}

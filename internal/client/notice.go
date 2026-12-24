@@ -24,7 +24,7 @@ import (
 // news is what a teammate sent that this person should hear about, and has neither read nor replied to.
 func (b *Board) news(me string) (out []*Msg) {
 	for _, m := range b.Msgs {
-		if !m.Seen && !slices.Contains(b.replied[m.Env.ID], me) && b.concerns(m, me) {
+		if !m.Seen && !slices.Contains(b.replied[m.Env.ID], me) && b.withdrawn[m.Env.ID] == nil && b.concerns(m, me) {
 			out = append(out, m)
 		}
 	}
@@ -162,6 +162,13 @@ func Happened(m *Msg, t *Team, b *Board, me string, say Say) (what, about string
 			return say("%s saved where work stands", who), p.Title
 		}
 		return say("%s shared with the team", who), p.Title
+	case Note:
+		switch e.Closes {
+		case Declined:
+			return say("%s cannot take this", who), about
+		case Withdrawn:
+			return say("%s took this back", who), about
+		}
 	}
 	return say("%s writes", who), first(about, p.Title)
 }
@@ -261,7 +268,7 @@ func lateText(msgs []*Msg, t *Team, b *Board, me string) (title, body string) {
 		who, what := b.silent(msgs[0])
 		return Cut(t.names(who)+" "+what, 100), Join("\n", Cut(about(msgs[0]), 200), "You sent this "+ago(age(msgs[0]))+".")
 	}
-	return fmt.Sprintf("Nobody has reacted to %d things you sent", len(msgs)), strings.Join(each(msgs[max(0, len(msgs)-3):], func(m *Msg) string {
+	return fmt.Sprintf("%d things you sent are still waiting", len(msgs)), strings.Join(each(msgs[max(0, len(msgs)-3):], func(m *Msg) string {
 		who, _ := b.silent(m)
 		return Join(": ", t.names(who), Cut(about(m), 100))
 	}), "\n")
