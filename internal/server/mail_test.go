@@ -35,6 +35,7 @@ type postbox struct {
 type device struct{ id, name, user, secret, at string }
 
 type mailServer struct {
+	early func() // called when someone is about to listen for changes, and does not yet
 	*httptest.Server
 	mu      sync.Mutex
 	boxes   map[string]*postbox
@@ -174,6 +175,9 @@ func (s *mailServer) stream(w http.ResponseWriter, r *http.Request, user string)
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		return s.boxes[user].state, s.changed
+	}
+	if s.early != nil {
+		s.early()
 	}
 	before, changed := now()
 	w.Header().Set("Content-Type", "text/event-stream")

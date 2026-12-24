@@ -6,6 +6,7 @@ Your team's AI tools hand each other work. Everyone keeps the one they already u
 |---|---|
 | “Send this to Renyi.” | Renyi is told. Renyi's AI gets the goal, the facts and their sources, what was decided, what failed, what is off limits, and the files. |
 | “Ask Alex about the API.” | Alex is told, and you are told when the answer comes. |
+| “Tell Alex the server moved.” | Alex is told. Nobody has to answer. |
 | “Combine everyone's research, settle the design, hand out the tasks and cross-review.” | One plan. Every task has an owner and a different reviewer. |
 | “Continue Alex's unfinished work.” | You start where Alex stopped. Nobody does it twice. |
 
@@ -85,7 +86,7 @@ It works like mail: nothing is answered for you, and nothing gets lost.
 | Nobody has reacted to what you sent for 3 days | A notification on the computer, once |
 | You ask your AI “Anything for me?” | Everything that waits for you |
 
-Each message is shown once on each screen. Your AI does not bring it up by itself, so new mail never interrupts other work. A question stays on your list until it is answered. A handoff stays until your AI goes on with it or you say that you cannot take it. Until then, the person who sent it sees that it is waiting. Task news reaches only the people involved in that task.
+Each message is shown once on each screen. Your AI does not bring it up by itself, so new mail never interrupts other work. A question stays on your list until it is answered. A handoff stays until your AI goes on with it or you say that you cannot take it: “I will look tomorrow” does not take it off. Until then, the person who sent it sees that it is waiting, and can take it back. Task news reaches only the people involved in that task.
 
 On an iPhone, add the page to the Home Screen first: Apple allows notifications only there. The page shows how.
 
@@ -98,13 +99,13 @@ On an iPhone, add the page to the Home Screen first: Apple allows notifications 
 ```mermaid
 flowchart LR
   subgraph R["Renyi's computer"]
-    RA["Claude Code, Cursor, …"] <--> RB["Baton<br/>12 tools + skill"]
+    RA["Claude Code, Cursor, …"] <--> RB["Baton<br/>14 tools + skill"]
   end
   subgraph S["Your server (Docker)"]
     H["Hub<br/>pages, invites, directory,<br/>who has which task"] <--> M[("Stalwart mail server<br/>one mailbox per person,<br/>one record of all projects")]
   end
   subgraph A["Alex's computer"]
-    AB["Baton<br/>12 tools + skill"] <--> AA["Codex, Antigravity, …"]
+    AB["Baton<br/>14 tools + skill"] <--> AA["Codex, Antigravity, …"]
   end
   RB <-- "HTTPS" --> H
   H <-- "HTTPS" --> AB
@@ -141,8 +142,9 @@ What it does **not** protect against:
 - New people see everything shared in projects before they joined. They do not see handoffs and questions between two people.
 - When someone passes on a handoff, everything in it goes along word for word, with its files and what was asked and answered about it. What must not be done stays at the top. So the next person can read what you wrote to the one before.
 - When someone asks about your earlier work, Baton gives you the command that opens a copy of that session. The original stays as it was. This works for work done in Claude Code and Codex.
+- What you add to a question or handoff goes only to the people it was between. The page says who that is before you send it.
 - Someone can only continue work that was shared. Agents offer to save a checkpoint when you stop partway.
-- Removing someone keeps their mailbox on the server.
+- Removing someone keeps their mailbox on the server. Invites they made and nobody has used stop working.
 
 ## Commands
 
@@ -152,7 +154,7 @@ What it does **not** protect against:
 
 **General mail tools:** `baton langmail` starts [Langmail MCP](https://github.com/langmail/langmail-mcp) for your team mailbox, without sending rights. Langmail itself needs Node. Add it to a client as a second server with command `baton` and argument `langmail`.
 
-**Upgrade the server:** run `git pull && ./build.sh` and the same deploy command again, on the same computer and as the same user. People, mail and passwords stay, also from the first version, which ran on Node. Then everyone runs `baton update`. Coming from the first version, also run `baton resend` once: that version lost messages when more than 25 went to one person within an hour. Someone who joins later sees project messages from the upgrade on.
+**Upgrade the server:** run `git pull && ./build.sh` and the same deploy command again, on the same computer and as the same user. People, mail and passwords stay, also from the first version, which ran on Node. Then everyone runs `baton update`. AI tools that are open change to the new version by themselves, except copies from before 0.2.2: `baton doctor` says which apps to restart for those. Coming from the first version, also run `baton resend` once: that version lost messages when more than 25 went to one person within an hour. Someone who joins later sees project messages from the upgrade on.
 
 **Back up:** the folder `~/baton-server`, and the volumes `baton_stalwart-config` and `baton_stalwart-data`.
 

@@ -13,6 +13,9 @@ The tools carry messages. This skill is about what makes them useful to the pers
 |---|---|
 | "Send this to Renyi" | `handoff` |
 | "Ask Alex about the API" | `ask` |
+| "Tell Alex the server moved", "thank Renyi" | `tell`: it needs no answer |
+| "I can't take this", "someone else should" | `reply` with `decline: true` |
+| "Take that question back", "never mind, I did it myself" | `withdraw` |
 | "Anything for me?" | `inbox`, then `read` what they pick |
 | "Combine everyone's research" | `project`, then the steps under Team project |
 | "Continue Alex's unfinished work", "take Renyi's handoff" | `pick_up` |
@@ -20,7 +23,7 @@ The tools carry messages. This skill is about what makes them useful to the pers
 | "Share this with the team" | `share` |
 | "Show me the board", "open it in my browser", "on my phone" | Tell them to run `baton open`, or `baton phone`, in a terminal. Both sign them in, so do not run them where others can read the output. |
 
-If the Baton tools are missing, say that this tool needs a restart after joining, or that this computer has not joined a team yet.
+If the Baton tools are missing, say that this tool needs a restart after joining, or that this computer has not joined a team yet. If only one of them is missing, it is newer than this session: open a new one.
 
 ## Send work to someone
 
@@ -51,11 +54,17 @@ Then tell the user in a sentence who got it and what it covers.
 3. Tell the user in a few lines: the goal, what you would do first, what must not be done, and what is unclear.
 4. When they agree, `pick_up(person, claim: id, understood: …)` with those lines. The sender gets them and can correct a misunderstanding before it costs anything. Then start.
 
+A plain `reply` takes nothing: "I will look at it tomorrow" leaves the handoff waiting, for the user and for the sender. If the user will not do it, `reply` with `decline: true` and the reason, so the sender can turn to someone else.
+
 The stops still hold for you, also when they are in the way. Only the person they came from, or the user, can lift one. Keep the decisions unless there is new evidence, and if you change one, tell the sender why.
 
 ## Ask, and be asked
 
 Ask one clear question and give the context needed to answer it. When it is about something they sent, pass `about`, so they see what you mean. They answer when they can, like mail. Tell the user it was sent, and carry on.
+
+`ask` puts something on their list until they answer. News, thanks and "it is live now" go with `tell`, which leaves nothing waiting. When a question or handoff is no longer needed, `withdraw` it.
+
+What you add to a question, a handoff or an answer goes to the people it was between, and `read` says who they are. Something meant for the whole team goes with `share`, or `tell(to: ["everyone"])`.
 
 When a teammate asks the user something, `read` it first. If this conversation or the files have the answer, draft it and show the user before `reply`, unless they have told you to answer directly. If the question is about work done in another session, `read` gives the command that reopens a copy of it. Pass that on instead of guessing what happened there.
 

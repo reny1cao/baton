@@ -246,7 +246,8 @@ func (c *Client) Download(ctx context.Context, blob, contentType string) ([]byte
 }
 
 // WaitForChange returns true when mail changes, and false after d. Without push it pauses a little instead.
-func (c *Client) WaitForChange(ctx context.Context, d time.Duration) bool {
+// Nothing tells of what came before the server listens, so missed can look for that then.
+func (c *Client) WaitForChange(ctx context.Context, d time.Duration, missed func() bool) bool {
 	start := time.Now()
 	ctx, cancel := context.WithTimeout(ctx, d)
 	defer cancel()
@@ -257,6 +258,10 @@ func (c *Client) WaitForChange(ctx context.Context, d time.Duration) bool {
 			req.Header.Set("Accept", "text/event-stream")
 			if res, err := c.HTTP.Do(req); err == nil {
 				if res.StatusCode == 200 {
+					if missed != nil && missed() {
+						res.Body.Close()
+						return true
+					}
 					for lines := bufio.NewScanner(res.Body); lines.Scan(); {
 						if strings.TrimSpace(strings.TrimPrefix(lines.Text(), "event:")) == "state" {
 							res.Body.Close()

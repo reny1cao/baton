@@ -22,7 +22,7 @@ import (
 )
 
 // version is set when a release is built.
-var version = "0.2.1"
+var version = "0.2.2"
 
 const help = `Baton %s. Your team's AI tools hand each other work.
 
@@ -258,6 +258,9 @@ func run(ctx context.Context, cmd string, args []string, o options) error {
 	switch cmd {
 	case "mcp":
 		return client.ServeMCP(version)
+	case "resumes": // a running copy asks this before a new program takes over from it
+		fmt.Println(client.Resumes)
+		return nil
 	case "hub":
 		return server.Run(version)
 	case "healthy":
@@ -300,7 +303,7 @@ func run(ctx context.Context, cmd string, args []string, o options) error {
 		say("\n%s\n\nOpen this link to be its first member. Then invite the others from the page.\n\n%s\n\nIt works once, for 48 hours. No browser at hand? Paste this into a terminal instead:\n%s%s", client.Headline(i.Team+" is running."), i.Link, i.Unix, here(i.URL))
 		return nil
 	case "doctor":
-		bad, err := client.Doctor(ctx, say)
+		bad, err := client.Doctor(ctx, version, say)
 		if err == nil && bad > 0 {
 			os.Exit(1)
 		}

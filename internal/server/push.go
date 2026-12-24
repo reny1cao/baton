@@ -177,7 +177,7 @@ func (p *pusher) listen(ctx context.Context, user string) {
 			pause(10 * time.Second)
 			continue
 		}
-		wait := time.Minute
+		known, wait := b.Known(), time.Minute
 		if fresh := p.untold(user, board.News(user)); len(fresh) > 0 {
 			hold := time.Duration(0)
 			if p.h.listening(user) {
@@ -196,7 +196,7 @@ func (p *pusher) listen(ctx context.Context, user string) {
 				wait = hold
 			}
 		}
-		b.Wait(ctx, wait)
+		b.WaitAfter(ctx, wait, known)
 	}
 }
 

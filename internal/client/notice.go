@@ -298,6 +298,10 @@ func lead() bool {
 	// An old timestamp means the id now belongs to some other program, after a restart.
 	pid, _ := strconv.Atoi(string(data))
 	if pid <= 0 && time.Since(info.ModTime()) < time.Second || time.Since(info.ModTime()) < 3*time.Minute && pid > 0 && alive(pid) {
+		// A copy that an update did not reach would go on showing notifications the old way. It sees this and stops.
+		if mine := versionOf(os.Getpid()); pid > 0 && mine != "" && older(versionOf(pid), mine) {
+			_ = writePrivate(path, []byte(me))
+		}
 		return false
 	}
 	os.Remove(path)
@@ -366,6 +370,7 @@ func (b *Baton) Listen(ctx context.Context) {
 			pause(5 * time.Second)
 			continue
 		}
+		known := b.Known() // before, because a tool call may look at the mail meanwhile
 		err := b.showNew(ctx)
 		var hub *HubError
 		// Signed out for good: stop. Retrying a dead password could get everyone
@@ -378,6 +383,6 @@ func (b *Baton) Listen(ctx context.Context) {
 			continue
 		}
 		// The limit is a safety net for a push that got lost, and brings the next try for what could not be shown.
-		b.Wait(ctx, time.Minute)
+		b.WaitAfter(ctx, time.Minute, known)
 	}
 }

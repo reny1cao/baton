@@ -519,27 +519,74 @@ func ServeMCP(version string) error {
 	log.SetOutput(os.Stderr)
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
+	from, handed, err := resumed()
+	if err != nil {
+		return err
+	}
+	defer register(version)()
+
 	s := &server{}
 	say := instructions
-	listening := make(chan struct{})
+	listener := func() (stop func() bool) { return func() bool { return true } }
 	if b, err := s.get(); err == nil {
 		soon, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
 		if t, err := b.Team(soon); err == nil && newer(t.Version, version) {
 			say += "\n\nThe team server has a newer Baton. When it suits the user, offer to run: " + CommandName() + " update"
 		}
 		cancel()
-		go func() { b.Listen(ctx); close(listening) }()
-	} else {
-		close(listening)
+		if from != nil {
+			b.takeOver(from)
+		}
+		listener = func() func() bool {
+			ctx, stop := context.WithCancel(ctx)
+			done := make(chan struct{})
+			go func() { b.Listen(ctx); close(done) }()
+			return func() bool { // gives its place to another
+				stop()
+				select {
+				case <-done:
+					return true
+				case <-time.After(2 * time.Second):
+					return false
+				}
+			}
+		}
 	}
+	listening := listener()
+
 	to := mcp.NewServer(&mcp.Implementation{Name: "baton", Title: "Baton", Version: version}, &mcp.ServerOptions{Instructions: say, Capabilities: &mcp.ServerCapabilities{}})
 	s.addTools(to)
-	err := to.Run(ctx, &mcp.StdioTransport{})
-	stop()
-	select { // let the listener give its place to another
-	case <-listening:
-	case <-time.After(time.Second):
+
+	tool := newLines(os.Stdin, os.Stdout)
+	tool.wait = untilInput
+	var swapping sync.Mutex // held while listening is stopped or started
+	r := &renewer{
+		lines: tool, path: handed, now: installed(), under: os.Getenv(underEnv) != "", unregister: func() { os.Remove(runningPath(os.Getpid())) },
+		pause:   func() bool { swapping.Lock(); return listening() },
+		unpause: func() { listening = listener(); swapping.Unlock() },
+		collect: func(to *saved) {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if s.baton != nil {
+				s.baton.handOver(to)
+			}
+		},
 	}
+	tool.arrived = r.arrived
+	if from != nil {
+		tool.takeOver(from)
+	}
+	session, err := to.Connect(ctx, &mcp.IOTransport{Reader: tool, Writer: tool}, nil)
+	if err != nil {
+		return err
+	}
+	if from != nil {
+		go tool.announce(ctx, session, from)
+	}
+	go r.watch(ctx, renewEvery)
+	err = session.Wait()
+	swapping.Lock()
+	listening()
 	if errors.Is(err, io.EOF) || errors.Is(err, context.Canceled) {
 		return nil
 	}

@@ -102,7 +102,19 @@ func (b *Baton) Team(ctx context.Context) (*Team, error) {
 	return b.Hub.Team(ctx)
 }
 func (b *Baton) Wait(ctx context.Context, d time.Duration) bool {
-	return b.mailbox.WaitForChange(ctx, d)
+	return b.mailbox.WaitForChange(ctx, d, nil)
+}
+
+// Known names the state of the mail that was looked at last, for WaitAfter.
+func (b *Baton) Known() string { return b.mailbox.at() }
+
+// WaitAfter is Wait for whoever did something with what they found: more can
+// come while a notification is on its way out, and nothing would tell of it.
+func (b *Baton) WaitAfter(ctx context.Context, d time.Duration, known string) bool {
+	return b.mailbox.WaitForChange(ctx, d, func() bool {
+		_, err := b.mailbox.Sync(ctx)
+		return err == nil && b.mailbox.at() != known
+	})
 }
 
 // shared is the team's record of project messages, or nil on a server that has none yet.

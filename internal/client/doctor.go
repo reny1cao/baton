@@ -13,7 +13,7 @@ import (
 )
 
 // Doctor checks everything a person depends on, and returns how much is wrong.
-func Doctor(ctx context.Context, say Printer) (bad int, err error) {
+func Doctor(ctx context.Context, version string, say Printer) (bad int, err error) {
 	b, err := Load()
 	if err != nil {
 		return 1, err
@@ -60,20 +60,54 @@ func Doctor(ctx context.Context, say Printer) (bad int, err error) {
 		if !exists(program()) {
 			return "", errors.New("missing. Run the line from a new invite again")
 		}
-		return program(), nil
+		if t, err := b.Team(ctx); err == nil && newer(t.Version, version) {
+			return "", fmt.Errorf("this is version %s, and your team server has %s. Get it with: %s update", version, t.Version, CommandName())
+		}
+		return version + " in " + program(), nil
 	})
-	check("AI tools", func() (string, error) {
-		var on []string
-		for _, t := range Tools {
-			if t.found() {
-				on = append(on, t.Name)
+	check("Open AI tools", func() (string, error) {
+		// Right after an update they need a moment.
+		for end := time.Now().Add(2 * renewEvery); time.Now().Before(end); time.Sleep(time.Second) {
+			if late, _ := oldCopies(func(v string) bool { return newer(version, v) }); len(late) == 0 {
+				break
 			}
 		}
-		if len(on) == 0 {
-			return "", errors.New("none found on this computer")
+		apps, certain := oldCopies(func(v string) bool { return older(v, version) })
+		if len(apps) > 0 {
+			return "", fmt.Errorf("an older Baton still runs in %s. A restart changes that", andList(apps))
 		}
-		return strings.Join(on, ", "), nil
+		if !certain {
+			return "restart any that is open since before version 0.2.2", nil
+		}
+		return "none runs an older Baton", nil
 	})
+	var without []string
+	check("AI tools", func() (string, error) {
+		var on, other []string
+		for _, t := range Tools {
+			switch at := t.starts(); {
+			case at == "" && t.found():
+				without = append(without, t.Name)
+			case at == "":
+			case samePath(at, program()):
+				on = append(on, t.Name)
+			default:
+				other = append(other, t.Name)
+			}
+		}
+		switch {
+		case len(other) > 0:
+			return "", fmt.Errorf("%s would start another Baton than this one. Set it up again with: %s clients", andList(other), CommandName())
+		case len(on) > 0:
+			return "set up in " + andList(on), nil
+		case len(without) > 0:
+			return "", fmt.Errorf("Baton is not set up in any. Do it with: %s clients", CommandName())
+		}
+		return "", errors.New("none found on this computer")
+	})
+	if len(without) > 0 {
+		say("  Not set up in %s. To add Baton there: %s clients", andList(without), CommandName())
+	}
 	if b.quiet() {
 		say("  Notifications are off. Turn them on with: %s notify on", CommandName())
 	} else {

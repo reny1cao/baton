@@ -743,6 +743,29 @@ func (t *Tool) set(path string, l *Launch) error {
 	})
 }
 
+// starts is the program that this tool runs as Baton. Empty: Baton is not set up in it, or is turned off.
+func (t *Tool) starts() string {
+	text := readText(t.settings()[0])
+	entry := jsonEntry(text, t)
+	if t.at == "" {
+		_, entry, _ = codexParts(text)
+	}
+	if entry["enabled"] == false || entry["disabled"] == true {
+		return ""
+	}
+	if all, _ := entry["command"].([]any); len(all) > 0 {
+		entry["command"] = all[0]
+	}
+	s, _ := entry["command"].(string)
+	return s
+}
+
+func samePath(a, b string) bool {
+	x, err := os.Stat(a)
+	y, err2 := os.Stat(b)
+	return err == nil && err2 == nil && os.SameFile(x, y)
+}
+
 func (t *Tool) removeHook() error {
 	if t.hook == nil || !exists(t.hook.settings()) {
 		return nil

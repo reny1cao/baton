@@ -41,7 +41,7 @@ func ThisLaunch() *Launch {
 }
 
 // installSelf copies the running program into Baton's folder, unless it is
-// there already. AI tools may be running the old one: they keep it until they restart.
+// there already. AI tools may be running the old one, see renew.go.
 func installSelf() error {
 	self, err := os.Executable()
 	if err != nil {
@@ -272,12 +272,26 @@ func SetUp(version string, say Printer) error {
 		say("%s\n\nJoin a team:   open the link in your invite\nStart a team:  %s deploy --help", Headline("Baton "+version+" is here."), CommandName())
 		return nil
 	}
-	tools, err := setUp(nil, say)
-	if err != nil {
+	before := each(Tools, (*Tool).starts)
+	if _, err := setUp(nil, say); err != nil {
 		return err
 	}
 	say("\n%s", Headline("Baton "+version+" is ready."))
-	say("\n%s They keep the old version until then.", bold("Restart "+tools+"."))
+	// Since 0.2.2 a running copy changes to the new program by itself, see renew.go.
+	apps, certain := oldCopies(func(v string) bool { return v == "" })
+	for i, t := range Tools {
+		if before[i] == "" && t.starts() != "" { // one that has never heard of Baton
+			apps = append(apps, t.Name)
+		}
+	}
+	switch {
+	case len(apps) > 0:
+		say("\n%s Others that are open change to it by themselves.", bold("Restart "+andList(apps)+"."))
+	case certain:
+		say("\nAI tools that are open change to it by themselves.")
+	default:
+		say("\nAI tools that are open change to it by themselves. Only what is open since before version 0.2.2 needs a restart.")
+	}
 	return nil
 }
 

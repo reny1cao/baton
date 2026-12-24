@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -122,17 +123,41 @@ func TestSayingNoAndTakingBackOnThePage(t *testing.T) {
 	}
 }
 
-func TestThePhoneWaitsForAComputerThatIsJustReadingTheMail(t *testing.T) {
-	mail, h, hub := harbor(t)
-	cookie := signedIn(t, hub, "renyi")
-	pushed := make(chan bool, 9)
-	service := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { pushed <- true; w.WriteHeader(201) }))
+// phoneOf makes the hub send its pushes for renyi to a stand-in, and starts it.
+func phoneOf(t *testing.T, h *Hub, cookie string, pushed http.HandlerFunc) {
+	t.Helper()
+	service := httptest.NewTLSServer(pushed)
 	t.Cleanup(service.Close)
 	h.push.http, h.push.hosts = service.Client(), []string{strings.TrimPrefix(service.URL, "https://")}
 	h.push.key()
 	_, sub := newPhone(service.URL + "/x")
 	secret, _, _ := strings.Cut(strings.TrimPrefix(cookie, cookieName+"="), ".")
 	h.push.saved.Subs = []subscriber{{Subscription: sub, User: "renyi", Lang: "en", Device: "p", Auth: "Basic " + secret}}
+	h.push.start(t.Context())
+}
+
+func TestWhatComesJustBeforeTheHubListensIsNotLate(t *testing.T) {
+	mail, h, hub := harbor(t)
+	cookie := signedIn(t, hub, "renyi")
+	pushed := make(chan bool, 9)
+	var once sync.Once
+	mail.early = func() {
+		once.Do(func() {
+			mail.deliver(wire.Envelope{ID: "q-aaaaaaaa", Kind: wire.Question, From: "alex", To: []string{"renyi"}, Body: "Which bank?"})
+		})
+	}
+	phoneOf(t, h, cookie, func(w http.ResponseWriter, r *http.Request) { pushed <- true; w.WriteHeader(201) })
+	select {
+	case <-pushed:
+	case <-time.After(10 * time.Second):
+		t.Error("it waits for the next look at the mail, a minute later")
+	}
+}
+
+func TestThePhoneWaitsForAComputerThatIsJustReadingTheMail(t *testing.T) {
+	mail, h, hub := harbor(t)
+	cookie := signedIn(t, hub, "renyi")
+	pushed := make(chan bool, 9)
 	listen := func(ctx context.Context, password string) {
 		req, _ := http.NewRequestWithContext(ctx, "GET", hub.URL+"/jmap/eventsource/", nil)
 		req.Header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte("renyi@t.i:"+password)))
@@ -159,7 +184,7 @@ func TestThePhoneWaitsForAComputerThatIsJustReadingTheMail(t *testing.T) {
 			}
 		}
 	}
-	h.push.start(t.Context())
+	phoneOf(t, h, cookie, func(w http.ResponseWriter, r *http.Request) { pushed <- true; w.WriteHeader(201) })
 	write("q-aaaaaaaa", true)
 	// A computer hears of new mail, and is away for the moment that it takes to get it.
 	ctx, off := context.WithCancel(t.Context())

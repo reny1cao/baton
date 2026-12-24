@@ -178,6 +178,13 @@ func newMailbox(c *jmap.Client, address, path string, shared bool) *Mailbox {
 	return b
 }
 
+// at names the state of the mailbox that this computer knows.
+func (b *Mailbox) at() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.state
+}
+
 // link is where a mail program can send its reader for the whole story, and to answer.
 func (b *Mailbox) link(id string) string {
 	if b.pages == "" {

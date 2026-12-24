@@ -38,7 +38,7 @@
 
 | In the original | Why it held things back | Now |
 |---|---|---|
-| Langmail MCP is the core | About 65 general mail, calendar and file tools, none of which knows what a handoff, task or review is. Structure would depend on the model remembering to format an email. | 12 tools that *are* the team verbs. Langmail optional. |
+| Langmail MCP is the core | About 65 general mail, calendar and file tools, none of which knows what a handoff, task or review is. Structure would depend on the model remembering to format an email. | 14 tools that *are* the team verbs. Langmail optional. |
 | Follow-ups go to "the originating agent" | That agent stopped when its owner did. Waking it needs a background program, reads an old private conversation and spends someone else's money. | It works like mail. The person is told, and can reopen the session with one command. |
 | Nothing about being told | Asynchronous work fails if nobody notices the message. | Being notified is a guarantee with its own test. |
 | Behaviour lives in a Skill | A prompt can ask for rules to be kept. It cannot guarantee them. | Rules are in code. The skill only teaches judgment. |

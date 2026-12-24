@@ -335,6 +335,81 @@ func TestTeam(t *testing.T) {
 		alex.ok(t, "handoff", in{"to": "Dana", "title": "Other", "intent": "i", "context": "c"}) // nobody asks when nothing came in from others
 	})
 
+	t.Run("what is between two people stays there, and waits until it is really done", func(t *testing.T) {
+		var last []string
+		defer func() {
+			if t.Failed() {
+				t.Log("the notifications there were:\n" + strings.Join(last, "\n"))
+			}
+		}()
+		popup := func(p *person, start string) {
+			t.Helper()
+			eventually(t, start, 10*time.Second, func() bool {
+				if slices.ContainsFunc(p.popups(), func(s string) bool { return strings.HasPrefix(s, start) }) {
+					return true
+				}
+				last = p.popups()
+				return false
+			})
+		}
+		// lists says whether something is in one part of an inbox.
+		lists := func(f tools, part, id string) bool {
+			t.Helper()
+			_, rest, _ := strings.Cut(f.ok(t, "inbox", nil), part)
+			rest, _, _ = strings.Cut(rest, "\n\n")
+			return strings.Contains(rest, "- "+id)
+		}
+		const theirs, mine = "Handed to you, and not picked up yet:", "Sent by you, and still waiting for them:"
+		// Dana's research is asked about. It is not for Dana, and nor is what is added.
+		s := id(t, dana.ok(t, "share", in{"project": "fees", "type": "research", "title": "Bank fees", "context": "Findings"}), "s")
+		q := id(t, renyi.ok(t, "ask", in{"to": "alex", "about": s, "question": "Which bank?"}), "q")
+		added := renyi.ok(t, "reply", in{"id": q, "body": "Dana seems overworked"})
+		want(t, added, "Alex Kim")
+		wantNot(t, added, "Dana")
+		want(t, alex.ok(t, "read", in{"id": q}), "Dana seems overworked")
+		alex.ok(t, "reply", in{"id": q, "body": "The green one"})
+		wantNot(t, dana.ok(t, "inbox", nil)+dana.ok(t, "inbox", in{"query": "overworked"})+dana.ok(t, "project", in{"name": "fees"}), id(t, added, "n"), "The green one")
+
+		// Looking at a project does not use up an answer that it did not show.
+		popup(r, "Alex Kim answers you | The green one")
+		if !strings.Contains(renyi.ok(t, "project", in{"name": "fees"}), "The green one") {
+			want(t, renyi.ok(t, "inbox", nil), "The green one")
+		}
+
+		// "Tomorrow" takes nothing. A no does, and then the sender knows.
+		h := id(t, alex.ok(t, "handoff", in{"to": "Renyi", "title": "Cron cleanup", "intent": "Fewer jobs", "context": "See crontab"}), "h")
+		want(t, renyi.ok(t, "reply", in{"id": h, "body": "I will look tomorrow"}), "stays in the user's inbox")
+		if !lists(renyi, theirs, h) || !lists(alex, mine, h) {
+			t.Error("a plain reply took it off a list")
+		}
+		popup(a, "Renyi writes | I will look tomorrow")
+		renyi.ok(t, "reply", in{"id": h, "body": "No time this week", "decline": true})
+		popup(a, "Renyi cannot take this | No time this week/About: Cron cleanup")
+		if lists(renyi, theirs, h) || lists(alex, mine, h) {
+			t.Error("declined, and it still waits")
+		}
+
+		// What is no longer needed is taken back, unless somebody has begun.
+		h = id(t, alex.ok(t, "handoff", in{"to": "Renyi", "title": "Log rotation", "intent": "Less disk", "context": "See logs"}), "h")
+		popup(r, "Alex Kim hands you work | Log rotation")
+		renyi.refused(t, "withdraw", in{"id": h}, "")
+		alex.ok(t, "withdraw", in{"id": h, "reason": "Did it myself"})
+		popup(r, "Alex Kim took this back | Did it myself/About: Log rotation")
+		if lists(renyi, theirs, h) || lists(alex, mine, h) {
+			t.Error("taken back, and it still waits")
+		}
+		renyi.refused(t, "pick_up", in{"person": "Alex", "claim": h, "understood": "The goal and the first step"}, "took this back")
+		h = id(t, alex.ok(t, "handoff", in{"to": "Renyi", "title": "Cache size", "intent": "Less memory", "context": "See cache"}), "h")
+		renyi.ok(t, "pick_up", in{"person": "Alex", "claim": h, "understood": "The goal and the first step"})
+		alex.refused(t, "withdraw", in{"id": h}, "picked")
+
+		// Something that needs no answer waits for nobody.
+		n := id(t, alex.ok(t, "tell", in{"to": []string{"Renyi"}, "message": "Staging is live again"}), "n")
+		popup(r, "Alex Kim writes | Staging is live again")
+		wantNot(t, alex.ok(t, "inbox", nil), n)
+		wantNot(t, dana.ok(t, "inbox", in{"query": "staging live"}), n)
+	})
+
 	t.Run("a busy hour loses nothing", func(t *testing.T) {
 		// Mail servers limit how much strangers may send. A team is not strangers.
 		p := teammate(t, root, "busy")
