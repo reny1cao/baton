@@ -123,7 +123,7 @@ type reviewInput struct {
 	Comments string `json:"comments" jsonschema:"What you checked, what you found, and what must change."`
 }
 type pickUpInput struct {
-	Person     string `json:"person"`
+	Person     string `json:"person" jsonschema:"Whose work it is now."`
 	Topic      string `json:"topic,omitempty"`
 	Claim      string `json:"claim,omitempty" jsonschema:"Id of the task, checkpoint or handoff to take over."`
 	Understood string `json:"understood,omitempty" jsonschema:"With claim: the goal, the first step, what must not be done and what is unclear, in the user's words or approved by them. The sender gets it and can correct it."`
@@ -437,7 +437,7 @@ func (s *server) addTools(to *mcp.Server) {
 			if strings.TrimSpace(in.Understood) == "" {
 				return "", fmt.Errorf("Nothing was claimed. First read %s and tell the user what you understood: the goal, the first step, what must not be done and what is unclear. Then call this again with that in understood, so %s can correct a misunderstanding before work starts.", in.Claim, who.Name)
 			}
-			board, _, err := c.claim(c, in.Claim, in.Understood, c.from())
+			board, _, err := c.claim(c, in.Claim, who.User, in.Understood, c.from())
 			if err != nil {
 				return "", err
 			}

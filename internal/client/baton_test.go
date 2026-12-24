@@ -254,7 +254,7 @@ func TestNobodyHearsOfAClaimThatWasRefused(t *testing.T) {
 	b := renyi(t, &fakeServer{own: []map[string]any{stored(&theirs.Env, "i"), stored(&mine.Env, "s")}})
 	b.claims = func(id, _ string, _ bool) error { t.Error("the hub was told of", id); return nil }
 	secret := "with ghp_" + strings.Repeat("a1B2", 9)
-	if _, _, err := b.claim(t.Context(), theirs.Env.ID, secret, From{}); err == nil {
+	if _, _, err := b.claim(t.Context(), theirs.Env.ID, "alex", secret, From{}); err == nil {
 		t.Error("it went out")
 	}
 	if _, err := b.withdraw(t.Context(), mine.Env.ID, secret, From{}); err == nil {
@@ -295,7 +295,7 @@ func TestWhatIsBetweenTwoPeopleStaysThere(t *testing.T) {
 	f := &fakeServer{own: []map[string]any{stored(&h.Env, "i")}}
 	b := renyi(t, f)
 	must[*Board](t)(b.review(t.Context(), h.Env.ID, "comment", "For Alex only", From{}))
-	if _, _, err := b.claim(t.Context(), h.Env.ID, "I take it", From{}); err != nil {
+	if _, _, err := b.claim(t.Context(), h.Env.ID, "alex", "I take it", From{}); err != nil {
 		t.Fatal(err)
 	}
 	same(t, f.to, [][]string{{"alex"}, {"alex"}})
@@ -307,7 +307,7 @@ func TestWhatIsBetweenTwoPeopleStaysThere(t *testing.T) {
 		t.Fatal(err)
 	}
 	must[*Board](t)(b.review(t.Context(), h2.Env.ID, "comment", "For Alex only", From{}))
-	if _, _, err := b.claim(t.Context(), h2.Env.ID, "I take it", From{}); err != nil {
+	if _, _, err := b.claim(t.Context(), h2.Env.ID, "alex", "I take it", From{}); err != nil {
 		t.Fatal(err)
 	}
 	same(t, f.to, [][]string{{"dana"}, {"alex"}, {"alex"}})

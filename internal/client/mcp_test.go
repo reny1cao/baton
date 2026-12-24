@@ -160,3 +160,21 @@ func TestReadSaysWhoItWasBetween(t *testing.T) {
 	has(t, call("read", args{"id": q.Env.ID}), "| from you to Dana |")
 	has(t, call("read", args{"id": s.Env.ID}), "| from Alex |")
 }
+
+// Dana was a moment faster than the user, who still thinks that it is Alex's.
+func TestWorkIsTakenOnlyFromWhoTheUserNamed(t *testing.T) {
+	plan := msg("alex", Assign, Envelope{Project: "p", To: []string{"renyi", "dana", "kim"}, Tasks: []Task{{ID: api, Title: "API", Owner: "alex", Reviewer: "kim"}}})
+	dana := msg("dana", Claim, Envelope{Project: "p", To: []string{"renyi", "alex", "kim"}, Re: api, Body: "All of it"})
+	f := &fakeServer{own: []map[string]any{stored(&plan.Env, "i"), stored(&dana.Env, "i")}}
+	b := renyi(t, f)
+	told := 0
+	b.claims = func(string, string, bool) error { told++; return nil }
+	call := agent(t, b)
+	take := func(person string) string {
+		return call("pick_up", args{"person": person, "claim": api, "understood": "All of it"})
+	}
+	has(t, take("alex"), "refused: ", "API is with dana now, not with alex", "Nothing was claimed")
+	same(t, []int{told, len(f.sent)}, []int{0, 0}, "nobody hears of it")
+	has(t, take("dana"), "It is now the user's task")
+	same(t, []int{told, len(f.sent)}, []int{1, 1}, "on purpose it works")
+}

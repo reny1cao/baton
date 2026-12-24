@@ -870,8 +870,8 @@ func (b *Baton) review(ctx context.Context, id, verdict, body string, f From) (*
 	return b.after(ctx, env)
 }
 
-// claim takes over a task, a checkpoint or a handoff.
-func (b *Baton) claim(ctx context.Context, id, plan string, f From) (*Board, []string, error) {
+// claim takes over a task, a checkpoint or a handoff. A task only from whoever the user thinks has it.
+func (b *Baton) claim(ctx context.Context, id, from, plan string, f From) (*Board, []string, error) {
 	about, err := b.find(ctx, id)
 	if err != nil {
 		return nil, nil, err
@@ -883,6 +883,9 @@ func (b *Baton) claim(ctx context.Context, id, plan string, f From) (*Board, []s
 		return nil, nil, fmt.Errorf("%s is already %s.", t.Title, t.State)
 	case t != nil && t.Owner == b.Me():
 		return nil, nil, fmt.Errorf("%s is already yours.", t.Title)
+	case t != nil && t.Owner != from:
+		// Someone may have been a moment faster. Taking it from them would tell both that it is theirs.
+		return nil, nil, fmt.Errorf("%s is with %s now, not with %s. Nothing was claimed. Ask them before you start on it too. If the user wants to take it over from %s, name %s as the person.", t.Title, t.Owner, from, t.Owner, t.Owner)
 	case t != nil:
 		holder = t.Owner
 	case by != nil && by.From == b.Me():
