@@ -1,7 +1,6 @@
 package client
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,36 +16,39 @@ import (
 	. "github.com/reny1cao/baton/internal/wire"
 )
 
-// Tells the person that a teammate sent something. Two ways, because either one
-// alone can be missed: a desktop notification as it arrives, and a line from
-// their own AI tool the next time they use it.
+// Tells the person that a teammate sent something, with a desktop notification.
+// Their AI does not bring it up by itself: they would hear it in whatever
+// conversation comes next, which is mostly about something else. It looks in the
+// inbox when it is asked. So a notification counts only once it is out.
 
-// news is what a teammate sent that this person should hear about, and has not read.
+// news is what a teammate sent that this person should hear about, and has neither read nor replied to.
 func (b *Board) news(me string) (out []*Msg) {
 	for _, m := range b.Msgs {
-		if !m.Seen && b.concerns(m, me) {
+		if !m.Seen && !slices.Contains(b.replied[m.Env.ID], me) && b.concerns(m, me) {
 			out = append(out, m)
 		}
 	}
 	return
 }
 
-// once keeps those not mentioned before this way ("shown" on screen or "told" in chat), and marks them as mentioned.
-func once(way string, ids []string) []string {
-	path := Home(way + ".json")
+// unshown keeps those that no notification was about yet.
+func unshown(keys ...string) []string {
 	var before []string
-	_ = readJSON(path, &before)
-	fresh := slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return slices.Contains(before, id) })
-	if len(fresh) > 0 {
-		all := append(before, fresh...)
-		data, _ := json.Marshal(all[max(0, len(all)-1000):])
-		_ = writePrivate(path, data)
-	}
-	return fresh
+	_ = readJSON(Home("shown.json"), &before)
+	return slices.DeleteFunc(keys, func(k string) bool { return slices.Contains(before, k) })
 }
-func onceMsgs(way string, msgs []*Msg) []*Msg {
-	fresh := once(way, each(msgs, func(m *Msg) string { return m.Env.ID }))
-	return slices.DeleteFunc(slices.Clone(msgs), func(m *Msg) bool { return !slices.Contains(fresh, m.Env.ID) })
+
+// show is one notification about all of these. When this computer could not show
+// it, they stay unshown, and the next round tries again.
+func show(title, body string, keys []string) {
+	if len(keys) == 0 || !Popup(title, body) {
+		return
+	}
+	var before []string
+	_ = readJSON(Home("shown.json"), &before)
+	all := append(before, keys...)
+	data, _ := json.Marshal(all[max(0, len(all)-1000):])
+	_ = writePrivate(Home("shown.json"), data)
 }
 
 // ---- On screen --------------------------------------------------------------
@@ -241,101 +243,28 @@ func popupText(msgs []*Msg, t *Team, b *Board, me string, say Say) (title, body 
 	}), "\n")
 }
 
-// ---- In the chat ------------------------------------------------------------
-
-// summary holds counts and usernames only: a teammate's own words never go where an agent reads instructions.
-func summary(msgs []*Msg) string {
-	noun := map[Kind]string{Handoff: "handoff", Question: "question", Answer: "answer", Assign: "new task", Review: "review"}
-	var kinds, people []string
-	n := map[string]int{}
-	for _, m := range msgs {
-		k := noun[m.Env.Kind]
-		if k == "" {
-			k = "update"
-		}
-		if n[k]++; n[k] == 1 {
-			kinds = append(kinds, k)
-		}
-		if !slices.Contains(people, m.From) {
-			people = append(people, m.From)
-		}
-	}
-	return strings.Join(each(kinds, func(k string) string {
-		if n[k] == 1 {
-			return "1 " + k
-		}
-		return fmt.Sprintf("%d %ss", n[k], k)
-	}), ", ") + " from " + strings.Join(people, ", ")
-}
-
-// scripted is true in a run such as `claude -p`, where nobody is reading and extra text would spoil the output.
-func scripted() bool { return strings.HasPrefix(os.Getenv("CLAUDE_CODE_ENTRYPOINT"), "sdk") }
-
 // overdue is how long a question or handoff waits before its sender hears that nobody has reacted. They hear it once.
 const overdue = 3 * 24 * time.Hour
 
-// chatNotice is what to tell the person now, once per message, or "".
-func chatNotice(b *Board, me string) string {
-	var say []string
-	if fresh := onceMsgs("told", b.news(me)); len(fresh) > 0 {
-		say = append(say, "New in Baton for the user: "+summary(fresh)+".")
-	}
-	var late []string
-	people := []string{}
-	for _, m := range b.waiting(me).Sent {
-		if age(m) > overdue && len(once("told", []string{"late:" + m.Env.ID})) > 0 {
-			late = append(late, m.Env.ID)
-			people = append(people, m.Env.To...)
-		}
-	}
-	if len(late) > 0 {
-		slices.Sort(people)
-		say = append(say, fmt.Sprintf("No reaction yet, after more than 3 days, to what the user sent to %s (%s).", strings.Join(slices.Compact(people), ", "), strings.Join(late, ", ")))
-	}
-	if len(say) == 0 {
-		return ""
-	}
-	return strings.Join(say, " ") + " Start your reply by telling them in one line, then do what they asked. The inbox tool has the details."
+// late is what this person sent that nobody has reacted to for that long.
+func (b *Board) late(me string) []*Msg {
+	return slices.DeleteFunc(b.waiting(me).Sent, func(m *Msg) bool { return age(m) <= overdue })
 }
 
-// HookNotice runs each time the user sends a message in an AI tool that has
-// hooks. It reads what is already on this computer, so it takes no network.
-func HookNotice(tool string, input []byte) string {
-	c, err := LoadConfig()
-	if err != nil || c.Quiet() || scripted() || scriptedHook(tool, input) {
-		return ""
+// lateText is one notification about what is late, however much it is.
+func lateText(msgs []*Msg, t *Team, b *Board, me string) (title, body string) {
+	about := func(m *Msg) string {
+		_, s := Happened(m, t, b, me, English)
+		return flat(s)
 	}
-	b := newBoard(merge(cached(mailPath(), c.Address).Msgs, cached(recordPath(), c.Address).Msgs))
-	text := chatNotice(b, c.User)
-	if text != "" && tool == "gemini" {
-		data, _ := json.Marshal(map[string]any{"hookSpecificOutput": map[string]string{"hookEventName": "BeforeAgent", "additionalContext": text}})
-		return string(data)
+	if len(msgs) == 1 {
+		who, what := b.silent(msgs[0])
+		return Cut(t.names(who)+" "+what, 100), Join("\n", Cut(about(msgs[0]), 200), "You sent this "+ago(age(msgs[0]))+".")
 	}
-	return text
-}
-
-// scriptedHook finds runs without a person from what the tool tells its hooks.
-func scriptedHook(tool string, input []byte) bool {
-	var in struct {
-		Transcript string `json:"transcript_path"`
-		Agent      string `json:"agent_id"`
-	}
-	_ = json.Unmarshal(input, &in)
-	if in.Agent != "" {
-		return true // a helper that the person's own agent started
-	}
-	if tool == "codex" {
-		// The first line of a Codex session says what started it.
-		if f, err := os.Open(in.Transcript); err == nil {
-			defer f.Close()
-			first, _ := bufio.NewReaderSize(f, 1<<16).ReadString('\n')
-			return strings.Contains(first, `"source":"exec"`) || strings.Contains(first, `"originator":"codex_exec"`)
-		}
-	}
-	if tool == "gemini" {
-		return slices.ContainsFunc(parentArgs(), func(a string) bool { return a == "-p" || a == "--prompt" || strings.HasPrefix(a, "--prompt=") })
-	}
-	return false
+	return fmt.Sprintf("Nobody has reacted to %d things you sent", len(msgs)), strings.Join(each(msgs[max(0, len(msgs)-3):], func(m *Msg) string {
+		who, _ := b.silent(m)
+		return Join(": ", t.names(who), Cut(about(m), 100))
+	}), "\n")
 }
 
 // ---- Listening --------------------------------------------------------------
@@ -368,42 +297,48 @@ func lead() bool {
 	return false
 }
 
-// showNew shows what arrived and was not shown before.
-func (b *Baton) showNew(ctx context.Context) ([]*Msg, error) {
+// showNew shows what happened and was not shown before.
+func (b *Baton) showNew(ctx context.Context) error {
 	board, err := b.Board(ctx)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	c, err := LoadConfig()
 	if err != nil || c.Quiet() {
-		return nil, err
+		return err
 	}
 	t, err := b.Team(ctx)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	// Whoever invited someone wants to know that they came.
-	for _, m := range t.Members {
-		at, err := time.Parse(time.RFC3339, m.JoinedAt)
-		if err == nil && m.By == b.Me() && m.User != b.Me() && time.Since(at) < 24*time.Hour && len(once("shown", []string{"joined:" + m.User + m.JoinedAt})) > 0 {
-			Popup(fmt.Sprintf("%s joined %s", m.Name, t.Name), fmt.Sprintf("Say to your AI: “Send this to %s.”", m.Name))
-		}
-	}
-	fresh := board.news(b.Me())
-	if len(fresh) == 0 {
-		return nil, nil
-	}
-	show := onceMsgs("shown", fresh)
-	if slices.ContainsFunc(show, func(m *Msg) bool { return t.Named(m.From) == m.From }) {
+	if slices.ContainsFunc(board.news(b.Me()), func(m *Msg) bool { return t.Named(m.From) == m.From && len(unshown(m.Env.ID)) > 0 }) {
 		if now, err := b.Hub.NewTeam(ctx); err == nil {
 			t = now // they joined just now
 		}
 	}
-	if len(show) > 0 {
-		title, body := popupText(show, t, board, b.Me(), English)
-		Popup(title, body)
+	showAll(board, t, b.Me())
+	return nil
+}
+
+func showAll(b *Board, t *Team, me string) {
+	// Whoever invited someone wants to know that they came.
+	for _, m := range t.Members {
+		if at, err := time.Parse(time.RFC3339, m.JoinedAt); err == nil && m.By == me && m.User != me && time.Since(at) < 24*time.Hour {
+			show(fmt.Sprintf("%s joined %s", m.Name, t.Name), fmt.Sprintf("Say to your AI: “Send this to %s.”", m.Name), unshown("joined:"+m.User+m.JoinedAt))
+		}
 	}
-	return show, nil
+	pick := func(from []*Msg, key func(*Msg) string) (msgs []*Msg, keys []string) {
+		keys = unshown(each(from, key)...)
+		return slices.DeleteFunc(slices.Clone(from), func(m *Msg) bool { return !slices.Contains(keys, key(m)) }), keys
+	}
+	if msgs, keys := pick(b.news(me), func(m *Msg) string { return m.Env.ID }); len(msgs) > 0 {
+		title, body := popupText(msgs, t, b, me, English)
+		show(title, body, keys)
+	}
+	if msgs, keys := pick(b.late(me), func(m *Msg) string { return "late:" + m.Env.ID }); len(msgs) > 0 {
+		title, body := lateText(msgs, t, b, me)
+		show(title, body, keys)
+	}
 }
 
 // Listen shows notifications until it is stopped. It runs inside the MCP server, so it works whenever an AI tool is open.
@@ -424,7 +359,7 @@ func (b *Baton) Listen(ctx context.Context) {
 			pause(5 * time.Second)
 			continue
 		}
-		_, err := b.showNew(ctx)
+		err := b.showNew(ctx)
 		var hub *HubError
 		// Signed out for good: stop. Retrying a dead password could get everyone
 		// behind the same address locked out.
@@ -435,7 +370,7 @@ func (b *Baton) Listen(ctx context.Context) {
 			pause(10 * time.Second)
 			continue
 		}
-		// The limit is a safety net for a push that got lost.
+		// The limit is a safety net for a push that got lost, and brings the next try for what could not be shown.
 		b.Wait(ctx, time.Minute)
 	}
 }

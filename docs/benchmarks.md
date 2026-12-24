@@ -26,7 +26,6 @@ Handing work over directly, once, with a larger model, showed no difference: bot
 
 | | Old | New |
 |---|---|---|
-| Check for new mail when you send your AI a message | 130 ms | 5 ms |
 | Start, until the AI tool has its first answer | 183 ms | 18 ms |
 | Memory with 5 AI sessions open | 244 MB | 46 MB |
 | Needed on each person's computer | Node 20.11 or later | nothing |

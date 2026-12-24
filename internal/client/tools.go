@@ -25,9 +25,8 @@ import (
 	"github.com/reny1cao/baton/skill"
 )
 
-// Finds the AI tools on this computer and adds Baton to each: one MCP entry,
-// one skill and, where the tool has hooks, one that mentions new mail. Touches
-// nothing else, keeps a backup, and can undo itself.
+// Finds the AI tools on this computer and adds Baton to each: one MCP entry and
+// one skill. Touches nothing else, keeps a backup, and can undo itself.
 
 const entryName = "baton"
 
@@ -67,11 +66,11 @@ type Tool struct {
 	hook     *hook
 }
 
-// hook is where a tool runs a program each time the user sends a message.
+// hook is where versions before 0.2.1 had a tool run Baton each time the user
+// sent a message, to mention new mail in the chat. It is only taken away now.
 type hook struct {
 	settings func() string
 	event    string
-	timeout  int // 5 seconds, in the tool's unit
 }
 
 func appData(parts ...string) string {
@@ -112,12 +111,12 @@ var Tools = []*Tool{
 			return userHome(".claude.json")
 		}),
 		at: "mcpServers", entry: (*Launch).typed, skills: func() string { return filepath.Join(claudeHome(), "skills") },
-		hook: &hook{func() string { return filepath.Join(claudeHome(), "settings.json") }, "UserPromptSubmit", 5},
+		hook: &hook{func() string { return filepath.Join(claudeHome(), "settings.json") }, "UserPromptSubmit"},
 	},
 	{
 		ID: "codex", Name: "Codex", found: func() bool { return onPath("codex") || exists(codexHome()) },
 		settings: one(func() string { return filepath.Join(codexHome(), "config.toml") }), skills: in(".agents", "skills"),
-		hook: &hook{func() string { return filepath.Join(codexHome(), "hooks.json") }, "UserPromptSubmit", 5},
+		hook: &hook{func() string { return filepath.Join(codexHome(), "hooks.json") }, "UserPromptSubmit"},
 	},
 	{
 		ID: "cursor", Name: "Cursor", found: func() bool { return exists(userHome(".cursor")) || onPath("cursor-agent") },
@@ -137,7 +136,7 @@ var Tools = []*Tool{
 	{
 		ID: "gemini", Name: "Gemini CLI", found: func() bool { return onPath("gemini") || exists(userHome(".gemini", "settings.json")) },
 		settings: one(in(".gemini", "settings.json")), at: "mcpServers", entry: (*Launch).plain, skills: in(".gemini", "skills"),
-		hook: &hook{in(".gemini", "settings.json"), "BeforeAgent", 5000},
+		hook: &hook{in(".gemini", "settings.json"), "BeforeAgent"},
 	},
 	{
 		ID: "vscode", Name: "VS Code", found: func() bool { return exists(appData("Code", "User")) },
@@ -601,49 +600,28 @@ func rewriteCodex(text string, l *Launch, want map[string]any) (string, error) {
 // Our entry, however old: the first version ran baton.mjs with Node.
 var ourHook = regexp.MustCompile(`(?i)baton(?:\.mjs|\.exe)?\W+notice`)
 
-type hookCommand struct {
-	Type    string   `json:"type"`
-	Command string   `json:"command"`
-	Args    []string `json:"args,omitempty"`
-	Timeout int      `json:"timeout"`
-}
-
-func hookEntry(l *Launch, t *Tool, system string) any {
-	h := hookCommand{Type: "command", Timeout: t.hook.timeout}
-	env := ""
-	for k, v := range l.Env {
-		env += k + "=" + shellQuote(v) + " "
+// withoutHook takes our hook away. Other hooks stay as they are.
+func withoutHook(text, event string) (string, error) {
+	if !strings.Contains(text, "notice") {
+		return text, nil
 	}
-	switch {
-	case system == "windows" && t.ID == "claude-code":
-		// It runs hooks in Git Bash, or in PowerShell where that is missing, and no line suits both. With args there is no shell.
-		h.Command, h.Args = l.Command, []string{"notice", t.ID}
-	default:
-		h.Command = env + shellQuote(l.Command) + " notice " + t.ID
-	}
-	return map[string][]hookCommand{"hooks": {h}}
-}
-
-// editHook adds or removes our hook. Other hooks stay as they are.
-func editHook(text string, l *Launch, t *Tool, system string) (string, error) {
 	var doc struct{ Hooks map[string]json.RawMessage }
-	if strings.TrimSpace(text) != "" {
-		if err := readLoose(text, &doc); err != nil {
-			return "", errors.New("its settings are not valid JSON, so they were left alone")
-		}
+	if err := readLoose(text, &doc); err != nil {
+		return "", errors.New("its settings are not valid JSON, so they were left alone")
 	}
 	var all []json.RawMessage
-	_ = json.Unmarshal(doc.Hooks[t.hook.event], &all)
-	var want any
-	if l != nil && !(system == "windows" && t.ID != "claude-code") {
-		want = hookEntry(l, t, system)
-	}
+	_ = json.Unmarshal(doc.Hooks[event], &all)
 	// A group can hold hooks of the person's own beside ours.
 	type place struct{ group, hook int }
 	var ours []place
-	left, alone := len(all), -1 // groups that stay, and one that is ours alone
+	left := len(all) // groups that stay
 	for i, raw := range all {
-		var group struct{ Hooks []hookCommand }
+		var group struct {
+			Hooks []struct {
+				Command string
+				Args    []string
+			}
+		}
 		_ = readLoose(string(raw), &group)
 		before := len(ours)
 		for j, h := range group.Hooks {
@@ -653,45 +631,31 @@ func editHook(text string, l *Launch, t *Tool, system string) (string, error) {
 		}
 		if n := len(ours) - before; n > 0 && n == len(group.Hooks) {
 			ours = append(ours[:before], place{i, -1})
-			left, alone = left-1, i
-		}
-	}
-	if want != nil && len(ours) == 1 && alone >= 0 {
-		if have, err := hujson.Parse(all[alone]); err == nil && equal(&have, want) {
-			return text, nil
+			left--
 		}
 	}
 	var err error
 	for _, at := range slices.Backward(ours) {
+		if at.hook < 0 {
+			text, err = editJSON(text, nil, "hooks", event, at.group)
+		} else {
+			text, err = editJSON(text, nil, "hooks", event, at.group, "hooks", at.hook)
+		}
 		if err != nil {
 			return "", err
 		}
-		if at.hook < 0 {
-			text, err = editJSON(text, nil, "hooks", t.hook.event, at.group)
-		} else {
-			text, err = editJSON(text, nil, "hooks", t.hook.event, at.group, "hooks", at.hook)
-		}
 	}
-	if err != nil {
-		return "", err
-	}
-	if want == nil {
-		if len(ours) > 0 && left == 0 {
-			// Leave no empty shells behind, unless somebody left a comment in there.
-			if now, err := hujson.Parse([]byte(strings.TrimPrefix(text, "\ufeff"))); err != nil || !now.Find(pointer("hooks")).IsStandard() {
-				return text, err
-			}
-			if len(doc.Hooks) == 1 {
-				return editJSON(text, nil, "hooks")
-			}
-			return editJSON(text, nil, "hooks", t.hook.event)
-		}
+	if len(ours) == 0 || left > 0 {
 		return text, nil
 	}
-	if all == nil {
-		return editJSON(text, []any{want}, "hooks", t.hook.event)
+	// Leave no empty shells behind, unless somebody left a comment in there.
+	if now, err := hujson.Parse([]byte(strings.TrimPrefix(text, "\ufeff"))); err != nil || !now.Find(pointer("hooks")).IsStandard() {
+		return text, err
 	}
-	return editJSON(text, want, "hooks", t.hook.event, left)
+	if len(doc.Hooks) == 1 {
+		return editJSON(text, nil, "hooks")
+	}
+	return editJSON(text, nil, "hooks", event)
 }
 
 // ---- Putting it in, and taking it out ---------------------------------------
@@ -779,15 +743,11 @@ func (t *Tool) set(path string, l *Launch) error {
 	})
 }
 
-func (t *Tool) setHook(l *Launch) error {
-	if t.hook == nil {
+func (t *Tool) removeHook() error {
+	if t.hook == nil || !exists(t.hook.settings()) {
 		return nil
 	}
-	path := t.hook.settings()
-	if l == nil && !exists(path) {
-		return nil
-	}
-	return edit(path, func(text string) (string, error) { return editHook(text, l, t, runtime.GOOS) })
+	return edit(t.hook.settings(), func(text string) (string, error) { return withoutHook(text, t.hook.event) })
 }
 
 func (t *Tool) skillDir() string {
@@ -819,7 +779,7 @@ func (t *Tool) install(l *Launch) error {
 			}
 		}
 	}
-	if err := t.setHook(l); err != nil {
+	if err := t.removeHook(); err != nil {
 		return err
 	}
 	dir := t.skillDir()
@@ -855,7 +815,7 @@ func Uninstall() (out []Result) {
 		for _, p := range t.settings() {
 			errs = append(errs, t.set(p, nil))
 		}
-		errs = append(errs, t.setHook(nil))
+		errs = append(errs, t.removeHook())
 		if d := t.skillDir(); ourSkill(d) {
 			errs = append(errs, os.RemoveAll(d))
 		}

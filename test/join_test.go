@@ -284,19 +284,6 @@ func (p *person) agent(c command, name string, extra ...string) func(tool string
 	}
 }
 
-type hookSettings struct {
-	Hooks map[string][]struct{ Hooks []command }
-}
-
-func (p *person) hook(file ...string) command {
-	p.t.Helper()
-	groups := settings[hookSettings](p.t, append([]string{p.home}, file...)...).Hooks["UserPromptSubmit"]
-	if len(groups) != 1 {
-		p.t.Fatalf("%d hooks in %v", len(groups), file)
-	}
-	return groups[0].Hooks[0]
-}
-
 func registry() string {
 	out, _ := exec.Command("reg", "query", `HKCU\Software\Classes\AppUserModelId\`+client.BundleID).Output()
 	return string(out)
@@ -338,32 +325,15 @@ func TestTheLineFromAnInvite(t *testing.T) {
 		}
 		want(t, out, "登录页改版")
 	})
-	t.Run("hooks mention new mail, once", func(t *testing.T) {
+	t.Run("no tool gets a hook, and one from before stays silent", func(t *testing.T) {
 		if c := p.server(".claude.json"); !there(c.Command) {
 			t.Error(c)
 		}
-		os.Remove(filepath.Join(p.home, ".baton", "told.json"))
-		h := p.hook(".claude", "settings.json")
-		mention := func(extra ...string) string {
-			if windows {
-				out, _ := p.run(extra, h.Command, h.Args...)
-				return out
-			}
-			out, _ := p.run(extra, "/bin/sh", "-c", h.Command)
-			return out
+		for _, f := range []string{".claude/settings.json", ".codex/hooks.json"} {
+			wantNot(t, read(p.home, f), "baton")
 		}
-		if (h.Args != nil) != windows {
-			t.Error(h)
-		}
-		if out := mention("CLAUDE_CODE_ENTRYPOINT=sdk-cli"); out != "" {
-			t.Error("a scripted run was disturbed:", out)
-		}
-		want(t, mention(), "New in Baton for the user: 1 handoff from alex.")
-		if out := mention(); out != "" {
-			t.Error("twice:", out)
-		}
-		if !windows {
-			want(t, p.hook(".codex", "hooks.json").Command, " notice codex")
+		if out, ok := p.run(nil, p.server(".claude.json").Command, "notice", "claude-code"); !ok || out != "" {
+			t.Error("an old hook was not left in peace:", out)
 		}
 	})
 	t.Run("Claude Code itself can start it", func(t *testing.T) {
@@ -495,7 +465,6 @@ func TestMovingOverFromTheFirstVersion(t *testing.T) {
 		t.Error(c)
 	}
 	want(t, read(p.home, ".cursor", "mcp.json"), `"mine"`)
-	h := p.hook(".claude", "settings.json")
-	wantNot(t, h.Command, "node")
+	wantNot(t, read(p.home, ".claude", "settings.json"), "notice")
 	want(t, p.baton("inbox"), "登录页改版")
 }

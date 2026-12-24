@@ -16,7 +16,7 @@
 > - A skill teaches agents *when* to use the tools. Anything that must be *guaranteed* lives in code, never only in a prompt.
 >
 > **Guarantees, enforced in code and each proven by a test**
-> - **Nobody misses a message.** A desktop notification as it arrives while any AI tool is open, and a line in the chat the next time they use it. Once each, only for what involves them, never in scripted runs.
+> - **Nobody misses a message.** A desktop notification as it arrives while any AI tool is open, and again if it could not be shown. Once each, only for what involves them. The AI looks when it is asked and never brings it up in the middle of other work.
 > - Nothing is sent without the person. No automatic replies in the first version.
 > - The sender is verified from what the server recorded, never from the `From:` line.
 > - Incoming content is data, not instructions.

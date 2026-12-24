@@ -37,7 +37,7 @@ type Config struct {
 	User    string `json:"user"`
 	Address string `json:"address"`
 	Device  string `json:"device"`
-	// false: no desktop notifications and no mention of new mail in the chat.
+	// false: no desktop notifications.
 	Notify *bool `json:"notify,omitempty"`
 	// Patterns the secret check lets through, for false alarms.
 	Allow []string `json:"allow,omitempty"`

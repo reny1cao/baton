@@ -282,20 +282,15 @@ func SetUp(version string, say Printer) error {
 }
 
 func ShowTools(results []Result, say Printer) {
-	codex := false
 	for _, r := range results {
 		if r.Err != nil {
 			say("  ✗ %s: %v", r.Tool.Name, r.Err)
 			continue
 		}
 		say("  %s %s", paint("32", "✓"), r.Tool.Name)
-		codex = codex || r.Tool.ID == "codex" && runtime.GOOS != "windows"
 	}
 	if len(results) == 0 {
 		say("  No AI tools found. For any MCP client, add:\n%s", Generic(ThisLaunch()))
-	}
-	if codex {
-		say("\nCodex will ask once whether to trust a new hook. Say yes: it is how Codex tells you about new mail.")
 	}
 }
 
@@ -304,7 +299,7 @@ func TestPopup(say Printer) {
 	if Popup("Notifications are on", "You will see this when a teammate needs you.") {
 		say("A test notification should be on your screen now. %s", PopupHelp())
 	} else {
-		say("This computer cannot show notifications here. Your AI tool still tells you about new mail.")
+		say("This computer cannot show notifications here. Get them on your phone: %s phone. Or ask your AI: \"Anything for me?\"", CommandName())
 	}
 }
 

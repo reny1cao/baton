@@ -356,6 +356,14 @@ func (b *Board) waitsFor(m *Msg) (out []string) {
 	return
 }
 
+// silent is who has not reacted to a question or handoff yet, and what they have not done.
+func (b *Board) silent(m *Msg) (who []string, what string) {
+	if m.Env.Kind == Question {
+		return m.Env.To, "has not answered yet"
+	}
+	return b.waitsFor(m), "has not picked it up yet"
+}
+
 type Waiting struct {
 	Questions, Handoffs, Answers []*Msg
 	Reviews, Tasks               []*TaskNow

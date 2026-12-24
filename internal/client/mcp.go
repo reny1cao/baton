@@ -196,16 +196,7 @@ func addTool[In any](s *server, to *mcp.Server, effect int, name, title, about s
 		if err != nil {
 			return nil, nil, err
 		}
-		content := []mcp.Content{&mcp.TextContent{Text: text}}
-		// Someone in the middle of using Baton hears about new mail here.
-		if name != "inbox" && !scripted() && !b.quiet() {
-			if board, err := b.Board(ctx); err == nil {
-				if n := chatNotice(board, b.Me()); n != "" {
-					content = append(content, &mcp.TextContent{Text: n})
-				}
-			}
-		}
-		return &mcp.CallToolResult{Content: content}, nil, nil
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}, nil, nil
 	})
 }
 
@@ -478,16 +469,7 @@ func ServeMCP(version string) error {
 	say := instructions
 	listening := make(chan struct{})
 	if b, err := s.get(); err == nil {
-		// Say at the start that something is waiting. Counts and usernames only: a
-		// teammate's words never go into instructions.
 		soon, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
-		if !scripted() && !b.quiet() {
-			if board, err := b.Board(soon); err == nil {
-				if fresh := board.news(b.Me()); len(fresh) > 0 {
-					say += "\n\nUnread in Baton for the user: " + summary(fresh) + ". Tell them in one line at the start of your first reply, then do what they asked."
-				}
-			}
-		}
 		if t, err := b.Team(soon); err == nil && newer(t.Version, version) {
 			say += "\n\nThe team server has a newer Baton. When it suits the user, offer to run: " + CommandName() + " update"
 		}

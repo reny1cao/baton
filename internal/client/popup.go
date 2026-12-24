@@ -22,7 +22,9 @@ func quietly(name string, env []string, args ...string) error {
 
 // Popup shows a desktop notification. It is false when this computer could not.
 // The text comes from other people, so it is passed as data and never as part of a command.
-func Popup(title, body string) bool { return popup(title, body) == nil }
+func Popup(title, body string) bool { return onScreen(title, body) == nil }
+
+var onScreen = popup // tests put their own here
 
 // PopupHelp says what to do when the test notification did not appear.
 func PopupHelp() string {

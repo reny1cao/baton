@@ -134,10 +134,7 @@ func (t *Team) forPerson(b *Board, w Waiting, me string) string {
 	block("Your tasks", each(w.Tasks, task("")))
 	block("New since you last looked", each(w.Updates, said))
 	block("Waiting on others", each(w.Sent, func(m *Msg) string {
-		who, what := b.waitsFor(m), "has not picked it up yet"
-		if m.Env.Kind == Question {
-			who, what = m.Env.To, "has not answered yet"
-		}
+		who, what := b.silent(m)
 		_, title := Happened(m, t, b, me, English)
 		return entry(t.Named(who[0]), t.names(who)+" "+what, unfence(flat(title)), about(m))
 	}), each(w.Given, func(x *TaskNow) string {

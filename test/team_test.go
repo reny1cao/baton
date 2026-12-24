@@ -73,6 +73,8 @@ func id(t *testing.T, s, prefix string) string {
 	return m
 }
 
+const claudeSettings = `{ "hooks": { "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "keep-me" }] }] } }`
+
 func teammate(t *testing.T, root, user string) *person {
 	home := filepath.Join(root, user)
 	// The AI tools this person already uses, with settings of their own.
@@ -83,7 +85,7 @@ func teammate(t *testing.T, root, user string) *person {
 	_ = os.MkdirAll(filepath.Join(home, "work"), 0o755)
 	// Claude Code is recognised by this file, wherever its command is installed.
 	write(t, filepath.Join(home, ".claude.json"), "{}\n")
-	write(t, filepath.Join(home, ".claude", "settings.json"), `{ "hooks": { "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "keep-me" }] }] } }`)
+	write(t, filepath.Join(home, ".claude", "settings.json"), claudeSettings)
 	return &person{t: t, home: home, env: []string{"HOME=" + home, "PATH=" + filepath.Join(root, "bin") + ":/usr/bin:/bin", "BATON_PASSWORD_STORE=file"}}
 }
 func (p *person) popups() []string {
@@ -114,9 +116,16 @@ func TestTeam(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Stands in for the desktop: writes down every notification, and on whose computer.
-	write(t, filepath.Join(root, "bin", "notify-send"), "#!/bin/sh\nwhile [ $# -gt 2 ]; do shift; done\nprintf \"%s | %s\\n\" \"$1\" \"$(printf %s \"$2\" | tr '\\n' /)\" >> \"$HOME/popups\"\n")
-	_ = os.Chmod(filepath.Join(root, "bin", "notify-send"), 0o755)
+	// Stands in for the desktop: writes down every notification, and on whose
+	// computer. On a Mac that is what Baton falls back to when it cannot make its app.
+	for name, script := range map[string]string{
+		"notify-send": "while [ $# -gt 2 ]; do shift; done\nprintf \"%s | %s\\n\" \"$1\" \"$(printf %s \"$2\" | tr '\\n' /)\" >> \"$HOME/popups\"",
+		"osascript":   `exec notify-send "$@"`,
+		"osacompile":  "exit 1",
+	} {
+		write(t, filepath.Join(root, "bin", name), "#!/bin/sh\n"+script+"\n")
+		_ = os.Chmod(filepath.Join(root, "bin", name), 0o755)
+	}
 
 	dir := filepath.Join(root, "server")
 	built, err := filepath.Abs(filepath.Join("..", "dist", filepath.Base(program)))
@@ -153,10 +162,14 @@ func TestTeam(t *testing.T) {
 		if i, _ := os.Stat(filepath.Join(a.home, ".baton", "password")); i.Mode().Perm() != 0o600 || len(password) < 20 {
 			t.Error(i.Mode(), len(password))
 		}
-		for f, keep := range map[string]string{".cursor/mcp.json": "// keep me", ".codex/config.toml": "keep-me", ".gemini/config/mcp_config.json": "", ".gemini/settings.json": "keep-me", ".claude/settings.json": "keep-me", ".codex/hooks.json": ""} {
+		for f, keep := range map[string]string{".cursor/mcp.json": "// keep me", ".codex/config.toml": "keep-me", ".gemini/config/mcp_config.json": "", ".gemini/settings.json": "keep-me"} {
 			s := read(a.home, f)
 			want(t, s, keep, filepath.Join(a.home, ".baton", "bin", "baton"))
 			wantNot(t, s, password)
+		}
+		// Nothing runs when a message is sent in one of them.
+		if s := read(a.home, ".claude", "settings.json"); s != claudeSettings || there(a.home, ".codex", "hooks.json") {
+			t.Error("a hook was added:", s)
 		}
 		want(t, a.popups()[0], "You will see this when a teammate")
 		for _, s := range []string{".cursor/skills", ".agents/skills", ".gemini/skills", ".claude/skills"} {
@@ -212,17 +225,9 @@ func TestTeam(t *testing.T) {
 		}); d > 2*time.Second {
 			t.Error("too slow:", d)
 		}
-		// In Claude Code, the next message the user types brings it up, once, and never in a scripted run.
-		notice := func(entry string) string {
-			out, _ := r.run([]string{"CLAUDE_CODE_ENTRYPOINT=" + entry}, filepath.Join(r.home, ".baton", "bin", "baton"), "notice", "claude-code")
-			return out
-		}
-		if notice("sdk-cli") != "" {
-			t.Error("a scripted run was disturbed")
-		}
-		want(t, notice("cli"), "handoff from alex")
-		if s := notice("cli"); s != "" {
-			t.Error("twice:", s)
+		// Their AI does not bring it up by itself, in no conversation, old or new.
+		for _, s := range []tools{renyi, r.cursor()} {
+			wantNot(t, s.ok(t, "team", nil), h, "handoff")
 		}
 		want(t, renyi.ok(t, "inbox", nil), "Handed to you, and not picked up yet:\n- "+h+" Alex Kim")
 		full := renyi.ok(t, "read", in{"id": h, "save_files": true})
@@ -281,15 +286,15 @@ func TestTeam(t *testing.T) {
 		eventually(t, "a listener", 10*time.Second, func() bool { return there(p.home, ".baton", "listener") })
 		send("First")
 		eventually(t, "a notification", 10*time.Second, func() bool { return seen("First") > 0 })
+		// Its last step: remembering that this one is out.
+		eventually(t, "a note of it", 10*time.Second, func() bool { return strings.Contains(read(p.home, ".baton", "shown.json"), "h-") })
 		// Stop the tool that was listening. Another one takes over.
 		pid, _ := strconv.Atoi(read(p.home, ".baton", "listener"))
 		_ = syscall.Kill(pid, syscall.SIGKILL)
 		send("Second")
 		eventually(t, "a notification from another tool", 15*time.Second, func() bool { return seen("Second") > 0 })
-		// And whatever tool they use, their AI brings it up the next time it uses Baton. Once.
-		left := p.cursor()
-		want(t, left.ok(t, "team", nil), "New in Baton for the user: 2 handoffs from alex.")
-		wantNot(t, left.ok(t, "team", nil), "New in Baton")
+		// Their AI finds both when it is asked.
+		want(t, p.cursor().ok(t, "inbox", nil), "First", "Second")
 		p.baton("notify", "off")
 		send("Third")
 		time.Sleep(2 * time.Second)

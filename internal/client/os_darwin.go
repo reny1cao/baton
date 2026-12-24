@@ -28,20 +28,6 @@ func alive(pid int) bool {
 	return err == nil || err == syscall.EPERM
 }
 
-func parentArgs() (args []string) {
-	pid := os.Getppid()
-	for range 3 {
-		out, err := exec.Command("/bin/ps", "-o", "ppid=,command=", "-p", strconv.Itoa(pid)).Output()
-		f := strings.Fields(string(out))
-		if err != nil || len(f) < 2 {
-			return
-		}
-		args = append(args, f[1:]...)
-		pid, _ = strconv.Atoi(f[0])
-	}
-	return
-}
-
 // macOS shows a notification under the name and icon of the app that sends it.
 // A plain `osascript` counts as Script Editor, so this makes a tiny Baton.app
 // with tools every Mac has. It does one thing and is not running in between.

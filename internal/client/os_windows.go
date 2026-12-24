@@ -27,8 +27,6 @@ func alive(pid int) bool {
 	return windows.GetExitCodeProcess(h, &code) == nil && code == 259 // still active
 }
 
-func parentArgs() []string { return nil }
-
 // Windows shows a notification under a name and icon it finds in the registry. A
 // place of our own there needs no admin rights. Without it, PowerShell's is used.
 const registryKey = `HKCU:\Software\Classes\AppUserModelId\` + BundleID

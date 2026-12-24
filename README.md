@@ -80,16 +80,16 @@ It works like mail: nothing is answered for you, and nothing gets lost.
 
 | When | What you see |
 |---|---|
-| An AI tool with Baton is open | A notification on the computer as it arrives |
+| An AI tool with Baton is open | A notification on the computer as it arrives. If the computer could not show it, it tries again. |
 | Your phone has notifications on | The same there, also when every computer is off. If a computer is on, the phone waits a minute, and stays silent if you have read it by then. |
-| You send your next message in Claude Code, Codex or Gemini CLI | Your AI says it in one line, then does what you asked. Codex asks you once whether it may run this. |
-| You start a new session, or use Baton in any tool | Your AI says it too |
+| Nobody has reacted to what you sent for 3 days | A notification on the computer, once |
+| You ask your AI “Anything for me?” | Everything that waits for you |
 
-Each message is mentioned once on each screen and once in the chat. A question stays on your list until it is answered. A handoff stays until your AI goes on with it or you say that you cannot take it. Until then, the person who sent it sees that it is waiting. Task news reaches only the people involved in that task. Scripted runs such as `claude -p` are left alone.
+Each message is shown once on each screen. Your AI does not bring it up by itself, so new mail never interrupts other work. A question stays on your list until it is answered. A handoff stays until your AI goes on with it or you say that you cannot take it. Until then, the person who sent it sees that it is waiting. Task news reaches only the people involved in that task.
 
 On an iPhone, add the page to the Home Screen first: Apple allows notifications only there. The page shows how.
 
-`baton notify test` shows one. `baton notify off` turns them off on that computer.
+`baton notify test` shows one. Do this once: when the system itself blocks them, it does not tell Baton. `baton notify off` turns them off on that computer.
 
 ![What happens when Alex sends work, and Renyi has a question](docs/overview.png)
 
@@ -162,7 +162,7 @@ What it does **not** protect against:
 |---|---|
 | Joining on a phone-sized page, connecting a computer from there, and sending the first message: 4 seconds of machine time in a real browser (Chromium). Every button on the pages | The pages in Safari and Firefox, and on a real phone |
 | Notifications for phones: encrypted by the standard, read back by a stand-in phone, and shown by Chromium | A notification that went through Apple or Google to a real phone |
-| All four examples at the top, with real Claude Code sessions, and work that passes through three people | Codex and Gemini with a real account. Their command-line tools start Baton and accept its settings, but the line about new mail has not been seen in a chat there |
+| All four examples at the top, with real Claude Code sessions, and work that passes through three people | Codex and Gemini with a real account. Their command-line tools start Baton and accept its settings |
 | Deploying on Linux, on your own domain with a certificate from a test authority, and moving over from the first version | A certificate from Let's Encrypt itself, sslip.io, Tailscale and other tunnels |
 | Joining with the pasted line on Linux, macOS, Windows Server and Windows 11, with nothing installed first. On macOS and Windows the mail server behind it was a stand-in | Joining from macOS or Windows to a team server that others use, and Windows 11 with Smart App Control turned on |
 | Settings accepted by the Claude Code, Codex, Gemini and OpenCode command-line tools | Cursor, Antigravity, VS Code, Windsurf and Claude Desktop: settings are written, but the apps were not opened |

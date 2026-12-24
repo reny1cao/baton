@@ -117,7 +117,12 @@ func TestCodexSettings(t *testing.T) {
 func hooksOf(t *testing.T, text, event string) (out []string) {
 	t.Helper()
 	var s struct {
-		Hooks map[string][]struct{ Hooks []hookCommand }
+		Hooks map[string][]struct {
+			Hooks []struct {
+				Command string
+				Args    []string
+			}
+		}
 	}
 	if err := readLoose(text, &s); err != nil {
 		t.Fatalf("%v in:\n%s", err, text)
@@ -130,52 +135,60 @@ func hooksOf(t *testing.T, text, event string) (out []string) {
 	return
 }
 
-func TestHookIsAddedOnceAndRemovedWithoutATrace(t *testing.T) {
-	const mine = "{\n  \"model\": \"x\",\n  \"hooks\": {\n    \"UserPromptSubmit\": [\n      { \"hooks\": [{ \"type\": \"command\", \"command\": \"mine\" }] }\n    ],\n    \"Stop\": []\n  }\n}\n"
-	const old = `{ "hooks": { "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "\"/usr/bin/node\" \"/home/lei/.baton/app/dist/baton.mjs\" notice", "timeout": 5 }] }] } }`
-	for _, id := range []string{"claude-code", "codex", "gemini"} {
-		tl := tool(id)
-		edit := func(text string, l *Launch) string {
-			out, err := editHook(text, l, tl, "linux")
-			if err != nil {
-				t.Fatal(err)
-			}
-			return out
-		}
-		want := "/home/lei/.baton/bin/baton notice " + id
-		for _, before := range []string{mine, "{\n  \"model\": \"x\"\n}\n", ""} {
-			added := edit(before, launch)
-			got := hooksOf(t, added, tl.hook.event)
-			same(t, got[len(got)-1], want)
-			same(t, edit(added, launch), added, "the same twice")
-			same(t, len(hooksOf(t, edit(added, &Launch{Command: "/new/baton"}), tl.hook.event)), len(got), "a new path replaces the old one")
-			if before != "" {
-				same(t, parsed(t, edit(added, nil)), parsed(t, before))
-			}
-		}
-		same(t, edit(mine, nil), mine)
+// Versions before 0.2.1 put a hook into some tools. Every way they wrote it goes away without a trace.
+func TestTheHookOfEarlierVersionsGoes(t *testing.T) {
+	entries := map[string]string{
+		"0.2.0":          `{ "type": "command", "command": "/home/lei/.baton/bin/baton notice claude-code", "timeout": 5 }`,
+		"with a folder":  `{ "type": "command", "command": "BATON_HOME=/h '/home/li lei/.baton/bin/baton' notice codex", "timeout": 5 }`,
+		"on Windows":     `{ "type": "command", "command": "C:\\Users\\Li Lei\\.baton\\bin\\baton.exe", "args": ["notice", "claude-code"], "timeout": 5 }`,
+		"on Node, first": `{ "type": "command", "command": "\"/usr/bin/node\" \"/home/lei/.baton/app/dist/baton.mjs\" notice", "timeout": 5 }`,
 	}
-	// The hook of the first version, which ran on Node, is replaced.
-	out, _ := editHook(old, launch, tool("claude-code"), "linux")
-	same(t, hooksOf(t, out, "UserPromptSubmit"), []string{"/home/lei/.baton/bin/baton notice claude-code"})
-	// Another program whose name only starts the same is not ours.
-	other := `{ "hooks": { "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "batonpass-notice.sh" }] }] } }`
-	out, _ = editHook(other, nil, tool("claude-code"), "linux")
-	same(t, out, other)
+	for name, entry := range entries {
+		for _, id := range []string{"claude-code", "codex", "gemini"} {
+			event := tool(id).hook.event
+			gone := func(text string) string {
+				t.Helper()
+				out, err := withoutHook(text, event)
+				if err != nil {
+					t.Fatal(name, id, err)
+				}
+				hasNot(t, out, "notice")
+				again, _ := withoutHook(out, event)
+				same(t, again, out, "the same twice")
+				return out
+			}
+			group := `{ "hooks": [` + entry + `] }`
+			same(t, parsed(t, gone(`{ "model": "x", "hooks": { "`+event+`": [`+group+`] } }`)), parsed(t, `{ "model": "x" }`), name, id)
+			same(t, parsed(t, gone(`{ "hooks": { "Stop": [], "`+event+`": [`+group+`] } }`)), parsed(t, `{ "hooks": { "Stop": [] } }`), name, id)
+			mine := `{ "hooks": [{ "type": "command", "command": "mine" }] }`
+			for _, both := range []string{mine + ", " + group, group + ", " + mine, group + ", " + mine + ", " + group} {
+				same(t, parsed(t, gone(`{ "hooks": { "`+event+`": [`+both+`] } }`)), parsed(t, `{ "hooks": { "`+event+`": [`+mine+`] } }`), name, id)
+			}
+			// In one group with a hook of the person's own.
+			same(t, hooksOf(t, gone(`{ "hooks": { "`+event+`": [{ "matcher": "x", "hooks": [{ "type": "command", "command": "/me/mine.sh" }, `+entry+`] }] } }`), event), []string{"/me/mine.sh"}, name, id)
+		}
+	}
 }
 
-func TestHookOnWindowsNeedsNoShell(t *testing.T) {
-	l := &Launch{Command: `C:\Users\Li Lei\.baton\bin\baton.exe`}
-	cc := tool("claude-code")
-	added, err := editHook(`{ "model": "x" }`, l, cc, "windows")
-	if err != nil {
-		t.Fatal(err)
+func TestSettingUpTakesTheOldHookAway(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home) // Windows reads this one
+	t.Setenv("CODEX_HOME", "")
+	path := filepath.Join(home, ".codex", "hooks.json")
+	_ = os.MkdirAll(filepath.Dir(path), 0o755)
+	_ = os.WriteFile(path, []byte(`{ "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "mine" }] }], "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "/old/.baton/bin/baton notice codex", "timeout": 5 }] }] } }`), 0o600)
+	for range 2 {
+		if r := Install(launch, []string{"codex"}); r[0].Err != nil {
+			t.Fatal(r[0].Err)
+		}
+		same(t, parsed(t, readText(path)), parsed(t, `{ "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "mine" }] }] } }`))
 	}
-	same(t, hooksOf(t, added, "UserPromptSubmit"), []string{l.Command + "|notice|claude-code"})
-	again, _ := editHook(added, l, cc, "windows")
-	same(t, again, added)
-	gone, _ := editHook(added, nil, cc, "windows")
-	same(t, parsed(t, gone), any(map[string]any{"model": "x"}))
+	has(t, readText(filepath.Join(home, ".codex", "config.toml")), "[mcp_servers.baton]")
+	// Someone who never had one gets no file for it.
+	os.Remove(path)
+	Install(launch, []string{"codex"})
+	same(t, exists(path), false)
 }
 
 func TestADifferentSkillWithTheSameNameIsLeftAlone(t *testing.T) {
@@ -259,20 +272,6 @@ func TestWhatPeopleAddedToBatonsEntryStays(t *testing.T) {
 	has(t, out, launch.Command, `"enabled": false`)
 }
 
-func TestAHookBesideOursStays(t *testing.T) {
-	const both = `{ "hooks": { "UserPromptSubmit": [{ "matcher": "x", "hooks": [{ "type": "command", "command": "/me/mine.sh" }, { "type": "command", "command": "/old/baton notice claude-code", "timeout": 5 }] }] } }`
-	cc := tool("claude-code")
-	next, err := editHook(both, launch, cc, "linux")
-	if err != nil {
-		t.Fatal(err)
-	}
-	same(t, hooksOf(t, next, "UserPromptSubmit"), []string{"/me/mine.sh", launch.Command + " notice claude-code"})
-	again, _ := editHook(next, launch, cc, "linux")
-	same(t, again, next)
-	gone, _ := editHook(next, nil, cc, "linux")
-	same(t, hooksOf(t, gone, "UserPromptSubmit"), []string{"/me/mine.sh"})
-}
-
 // Files that people really could have. Baton has to come and go without
 // touching anything else, and what they added to its entry has to stay.
 func TestCodexSettingsOfEveryKind(t *testing.T) {
@@ -344,51 +343,38 @@ func TestCodexSettingsOfEveryKind(t *testing.T) {
 }
 
 func TestCommentsBesideHooksStay(t *testing.T) {
-	cc := tool("claude-code")
+	const ours = `{ "hooks": [{ "command": "/b/baton notice claude-code" }] }`
 	for _, text := range []string{
-		"{ \"hooks\": { \"UserPromptSubmit\": [\n    // NOTE\n    { \"hooks\": [{ \"command\": \"mine\" }] }\n] } }\n",
-		"{ \"hooks\": { \"UserPromptSubmit\": [\n    { \"hooks\": [{ \"command\": \"mine\" }] } // NOTE\n] } }\n",
-		"{ \"hooks\": { \"UserPromptSubmit\": [\n    { \"hooks\": [{ \"command\": \"mine\" }] }, // NOTE\n] } }\n",
-		"{ \"hooks\": { \"UserPromptSubmit\": [\n    // NOTE { \"hooks\": [] }\n] } }\n",
-		"{ \"hooks\": { \"UserPromptSubmit\": [\n    /* NOTE */ { \"hooks\": [{ \"command\": \"mine\" }] }\n] } }\n",
-		"{ \"hooks\": { /* NOTE */ } }\n", "{ // NOTE\n}\n", "{ \"a\": 1 // NOTE\n}\n", "{ \"a\": 1, // NOTE\n \"b\": 2 /* NOTE2 */ }\n",
+		"{ \"hooks\": { \"UserPromptSubmit\": [\n    // NOTE\n    { \"hooks\": [{ \"command\": \"mine\" }] },\n    " + ours + "\n] } }\n",
+		"{ \"hooks\": { \"UserPromptSubmit\": [\n    { \"hooks\": [{ \"command\": \"mine\" }] }, // NOTE\n    " + ours + "\n] } }\n",
+		"{ \"hooks\": { \"UserPromptSubmit\": [\n    " + ours + ",\n    /* NOTE */ { \"hooks\": [{ \"command\": \"mine\" }] }\n] } }\n",
+		"{ \"hooks\": { /* NOTE */ \"UserPromptSubmit\": [" + ours + "] } }\n",
+		"{ // NOTE\n \"hooks\": { \"UserPromptSubmit\": [" + ours + "] } }\n",
+		"{ \"a\": 1, // NOTE\n \"hooks\": { \"UserPromptSubmit\": [" + ours + "] }, \"b\": 2 /* NOTE2 */ }\n",
 	} {
-		next, err := editHook(text, launch, cc, "linux")
+		gone, err := withoutHook(text, "UserPromptSubmit")
 		if err != nil {
 			t.Fatal(err)
 		}
-		gone, err := editHook(next, nil, cc, "linux")
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, x := range []string{next, gone} {
-			same(t, strings.Count(x, "NOTE"), strings.Count(text, "NOTE"), text, "became", x)
-		}
+		same(t, strings.Count(gone, "NOTE"), strings.Count(text, "NOTE"), text, "became", gone)
 		hasNot(t, gone, "notice")
-		same(t, len(hooksOf(t, next, "UserPromptSubmit")), 1+strings.Count(text, "mine"), next)
+		same(t, len(hooksOf(t, gone, "UserPromptSubmit")), strings.Count(text, "mine"), gone)
 	}
 }
 
 func TestNoHookMeansNoChange(t *testing.T) {
-	for _, text := range []string{"", "{}", "{ \"model\": \"x\" } // mine\n", "{ \"hooks\": {} }", "{ \"hooks\": { \"Stop\": [] /* mine */ } }", "\ufeff{ \"hooks\": { \"UserPromptSubmit\": [] } }"} {
-		for _, tl := range Tools {
-			if tl.hook == nil {
-				continue
-			}
-			for _, system := range []string{"linux", "windows"} {
-				out, err := editHook(text, nil, tl, system)
-				if err != nil {
-					t.Error(tl.ID, system, text, err)
-				}
-				same(t, out, text, tl.ID, system)
-			}
-			if tl.ID != "claude-code" { // on Windows only Claude Code gets one
-				out, err := editHook(text, launch, tl, "windows")
-				if err != nil {
-					t.Error(tl.ID, text, err)
-				}
-				same(t, out, text, tl.ID)
-			}
+	for _, text := range []string{
+		"", "{}", "{ \"model\": \"x\" } // mine\n", "{ \"hooks\": {} }", "{ \"hooks\": { \"Stop\": [] /* mine */ } }", "\ufeff{ \"hooks\": { \"UserPromptSubmit\": [] } }", "not JSON",
+		// Another program whose name only starts the same is not ours.
+		`{ "hooks": { "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "batonpass-notice.sh" }] }] } }`,
+	} {
+		out, err := withoutHook(text, "UserPromptSubmit")
+		if err != nil {
+			t.Error(text, err)
 		}
+		same(t, out, text)
+	}
+	if out, err := withoutHook(`{ "hooks": baton notice`, "UserPromptSubmit"); err == nil {
+		t.Errorf("broken settings became %q", out)
 	}
 }

@@ -22,7 +22,7 @@ import (
 )
 
 // version is set when a release is built.
-var version = "0.2.0"
+var version = "0.2.1"
 
 const help = `Baton %s. Your team's AI tools hand each other work.
 
@@ -270,15 +270,8 @@ func run(ctx context.Context, cmd string, args []string, o options) error {
 		fmt.Print(out)
 		return err
 	case "notice":
-		// Runs inside an AI tool each time the user sends a message. It must never get in their way.
-		defer func() { _ = recover() }()
-		var in []byte
-		if i, err := os.Stdin.Stat(); err == nil && i.Mode()&os.ModeCharDevice == 0 {
-			in, _ = io.ReadAll(io.LimitReader(os.Stdin, 1<<20))
-		}
-		if text := client.HookNotice(arg(0), in); text != "" {
-			fmt.Println(text)
-		}
+		// Versions before 0.2.1 had AI tools run this each time the user sent a
+		// message. A tool that still does must not see an error.
 		return nil
 	case "popup": // for seeing what one looks like
 		if !client.Popup(arg(0), arg(1)) {
