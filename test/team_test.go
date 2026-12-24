@@ -4,6 +4,7 @@ package test
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -763,6 +765,63 @@ func TestTeam(t *testing.T) {
 		want(t, a.baton("inbox"), "Finish JSON today")
 		want(t, renyi.ok(t, "team", nil), "Rocket\n")
 		want(t, dana.ok(t, "project", in{"name": "checkout-v2"}), "version 2, final")
+	})
+
+	t.Run("the server follows the tested builds, and goes back from a broken one", func(t *testing.T) {
+		if runtime.GOOS != "linux" {
+			t.Skip("the script runs on the server, and that is Linux")
+		}
+		builds, auto := filepath.Join(root, "builds"), filepath.Join(root, "auto")
+		publish := func(name, more string) (list string) {
+			for _, f := range []string{"linux-amd64", "linux-arm64", "darwin-amd64", "darwin-arm64", "windows-amd64.exe", "windows-arm64.exe"} {
+				text := read("..", "dist", "baton-"+f)
+				if "baton-"+f == name {
+					text = more
+				}
+				write(t, filepath.Join(builds, "baton-"+f), text)
+				list += fmt.Sprintf("%x  baton-%s\n", sha256.Sum256([]byte(text)), f)
+			}
+			write(t, filepath.Join(builds, "SHA256SUMS"), list)
+			return list
+		}
+		write(t, filepath.Join(auto, "follow.sh"), read("..", "follow.sh"))
+		look := func() bool {
+			cmd := exec.Command("bash", filepath.Join(auto, "follow.sh"), dir, "file://"+builds)
+			cmd.Env = append(os.Environ(), "COMPOSE_PROJECT_NAME=baton-e2e")
+			out, err := cmd.CombinedOutput()
+			t.Log(string(out), read(auto, "log"))
+			return err == nil
+		}
+		offers := func(list string) {
+			t.Helper()
+			res, err := http.Get(teamURL + "/dl/SHA256SUMS")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer res.Body.Close()
+			got, _ := io.ReadAll(res.Body)
+			if string(got) != list {
+				t.Errorf("people get\n%s\nand not\n%s", got, list)
+			}
+			want(t, a.baton("inbox"), "Finish JSON today")
+		}
+		good := publish("baton-windows-arm64.exe", "another program")
+		if !look() {
+			t.Fatal("it did not update")
+		}
+		offers(good)
+		saved, _ := filepath.Glob(filepath.Join(auto, "backups", "*", "stalwart-data.tgz"))
+		if len(saved) != 1 {
+			t.Fatal(saved)
+		}
+		if out, err := exec.Command("tar", "-tzf", saved[0]).Output(); err != nil || strings.Count(string(out), "\n") < 5 {
+			t.Error("the mail is not in the backup", err, string(out))
+		}
+		publish("baton-linux-"+runtime.GOARCH, "#!/bin/sh\necho broken >\"$3/app/baton\"\ncd \"$3\" && docker compose restart hub\nexit 1\n")
+		if look() {
+			t.Error("it says that a broken program runs")
+		}
+		offers(good)
 	})
 
 	t.Run("leaving puts this computer back as it was", func(t *testing.T) {

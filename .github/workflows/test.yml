@@ -76,3 +76,50 @@ jobs:
       - run: ./build.sh
       - run: go test -race ./internal/...
       - run: go test -v -tags docker -run TestTeam ./test
+      - uses: actions/upload-artifact@v7
+        if: github.ref == 'refs/heads/main'
+        with:
+          name: programs
+          path: dist
+          retention-days: 7
+
+  # What passed everything goes out, exactly as it was tested. A team server that runs
+  # follow.sh finds it within a minute. LIVE_URL is where ours is, and a secret of the
+  # environment, because this repository is public.
+  live:
+    needs: [join, team]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: live
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      LIVE_URL: ${{ secrets.LIVE_URL }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: programs
+          path: dist
+      - run: cd dist && sha256sum -c SHA256SUMS
+      - name: Put the build out
+        run: |
+          gh release delete tested --cleanup-tag --yes || true
+          gh release create tested dist/* --target "$GITHUB_SHA" --prerelease --latest=false --title 'Newest tested build' \
+            --notes "Built from $GITHUB_SHA, which passed every test. It changes with each update of main. Team servers that run follow.sh take it from here."
+      - name: Wait until the team server runs it
+        if: env.LIVE_URL != ''
+        run: |
+          for i in $(seq 60); do
+            if curl -fs -m 10 -o /dev/null "$LIVE_URL/healthz" && curl -fs -m 10 "$LIVE_URL/dl/SHA256SUMS" | sort | cmp -s - <(sort dist/SHA256SUMS); then
+              good=$((${good:-0} + 1))
+            else
+              good=0
+            fi
+            [ $good -lt 3 ] || { echo "It runs."; exit 0; }
+            sleep 10
+          done
+          echo "::error::The server did not take this build. It runs the one before, and the file log beside its follow.sh says why."
+          exit 1

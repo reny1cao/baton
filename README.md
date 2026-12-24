@@ -156,6 +156,8 @@ What it does **not** protect against:
 
 **Upgrade the server:** run `git pull && ./build.sh` and the same deploy command again, on the same computer and as the same user. People, mail and passwords stay, also from the first version, which ran on Node. Then everyone runs `baton update`. AI tools that are open change to the new version by themselves, except copies from before 0.2.2: `baton doctor` says which apps to restart for those. Coming from the first version, also run `baton resend` once: that version lost messages when more than 25 went to one person within an hour. Someone who joins later sees project messages from the upgrade on.
 
+**Upgrade by itself:** each time this repository changes and every test passes, the programs go out as the release `tested`. [follow.sh](follow.sh) on the server looks for it every minute, makes a backup, updates, and goes back when the new one does not start. The team server is away for about half a minute. Whoever can change `main` can then change your server, so follow a repository of your own if that is not what you want.
+
 **Back up:** the folder `~/baton-server`, and the volumes `baton_stalwart-config` and `baton_stalwart-data`.
 
 ## What has been tested
