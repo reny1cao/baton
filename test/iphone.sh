@@ -29,6 +29,11 @@ until curl -s -m 2 -o /dev/null localhost:7999; do sleep 1; done
 # The first picture of a phone that was just made takes long, and the test does not wait for that.
 ready() { for i in 1 2 3 4 5 6; do xcrun simctl io "$id" screenshot $out/0-warm.png >/dev/null 2>&1 && break; sleep 5; done; }
 ready
+# What Person.swift asks for, because a test inside the iPhone cannot do it
+(while sleep 0.3; do
+  [ -e $out/night.ask ] && { rm $out/night.ask; xcrun simctl ui "$id" appearance dark; }
+  [ -e $out/look.ask ] && { rm $out/look.ask; ps -axo pid,pcpu,etime,command | grep 'WebKit.WebContent\|WebKit.GPU' | grep -v grep; for p in $(pgrep -f 'com.apple.WebKit.WebContent'); do sample $p 2 -file $out/look-$p.txt >/dev/null 2>&1; done; }
+done) >$out/look.log 2>&1 &
 # Safari is left alone before the test. When it was opened to warm up, Xcode did not get to see what is in it, five times of five.
 # When the phone was not ready, nothing of Baton was tried yet (there is no @@), and it begins again after a restart.
 for try in 1 2 3; do

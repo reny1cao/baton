@@ -49,7 +49,7 @@ const shade = (open) => sh('cmd statusbar ' + (open ? 'expand-notifications' : '
   }
   seen(); await picture('1-list')
 
-  const card = page.locator('.card button')
+  const card = page.locator('.card .btn')
   if (await card.count()) { await card.first().click(); await wait(1500); await picture('2-may-it-ring'); await tap(/^(Allow|允许)$/, 8) }
   // The browser gets its address from Google, and a phone that was just made may wait for that
   const asked = Date.now(); let told

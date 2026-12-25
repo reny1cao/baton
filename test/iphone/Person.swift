@@ -48,6 +48,9 @@ final class Person: XCTestCase {
         return said
     }
 
+    /// Asks for something that only the Mac around this iPhone can do.
+    func mac(_ what: String) { try? "".write(toFile: "\(out)/\(what).ask", atomically: true, encoding: .utf8) }
+
     func testPhone() {
         continueAfterFailure = true
         safari.open(URL(string: hub + "/demo/as/lin")!)
@@ -81,7 +84,10 @@ final class Person: XCTestCase {
         _ = find(baton, ["结账改版"], 60) // a test Mac takes its time for this as well
         tap(baton, "打开通知", "Turn on notifications", wait: 3); picture("8-may-it", after: 2)
         tap(board, "允许", "Allow", wait: 4); picture("9-list", after: 1); write("list", baton); picture("9b-list", after: 8); write("list2", baton)
-        tap(baton, "结账改版"); picture("10-conversation", after: 2); write("conversation", baton)
+        // What a page does that does not answer, only the Mac can see, see iphone.sh
+        tap(baton, "结账改版"); picture("10-conversation", after: 2); let since = Date()
+        if find(baton, ["返回", "Back"], 1) == nil { mac("look"); _ = find(baton, ["返回", "Back"], 90); say("    the conversation came after \(Int(Date().timeIntervalSince(since)) + 2) s"); picture("10b-conversation") }
+        write("conversation", baton)
         if let field = find(baton, ["发消息", "Message"], 4) ?? Optional(baton.textViews.firstMatch), field.exists {
             field.tap(); picture("11-keyboard", after: 2)
             baton.typeText("Ship it"); picture("12-written", after: 1)
@@ -93,7 +99,8 @@ final class Person: XCTestCase {
         // Back is a pull from the edge, as everywhere on an iPhone.
         baton.coordinate(withNormalizedOffset: CGVector(dx: 0.001, dy: 0.4)).press(forDuration: 0.05, thenDragTo: baton.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.4)))
         picture("14-back", after: 2)
-        XCUIDevice.shared.appearance = .dark; picture("15-night-list", after: 2)
+        if find(baton, ["搜索", "Search"], 2) == nil { say("    the pull did not go back"); tap(baton, "返回", "Back"); picture("14b-back", after: 2) }
+        mac("night"); picture("15-night-list", after: 4)
         tap(baton, "Alex"); picture("16-night", after: 2)
 
         XCUIDevice.shared.press(.home); Thread.sleep(forTimeInterval: 1)
