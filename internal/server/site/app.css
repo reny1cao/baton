@@ -244,8 +244,8 @@ font:400 var(--t)/var(--lh) var(--font);color:var(--ink);background:var(--bg);po
 .app .bar h1{font-size:var(--l);padding-left:4px}.alone .bar{position:sticky;top:0;box-shadow:0 .5px 0 var(--line)}
 .alone .bar~.info{max-width:560px;margin:auto}.alone .info h2{font-size:var(--s);color:var(--soft);padding:10px 4px 7px}
 .app .sheet{max-width:380px;min-height:calc(100dvh - var(--sb));margin:auto;padding:calc(40px + var(--st)) 24px 32px;display:flex;flex-direction:column;justify-content:center;gap:14px;text-align:center}
-.app .sheet h1{font-size:calc(var(--t)*1.6);line-height:1.25;letter-spacing:-.01em;margin-bottom:10px}
-.app .sheet p{color:var(--soft);text-wrap:pretty}.app .sheet .logo{margin:0 auto 6px;border-radius:15px}
+.app .sheet h1{font-size:calc(var(--t)*1.6);line-height:1.25;letter-spacing:-.01em;margin-bottom:-4px}
+.app .sheet p{color:var(--soft);text-wrap:balance}.app .sheet .logo{margin:0 auto 8px;border-radius:15px}
 .app .sheet [data-state],.app .sheet form,.app .sheet [data-pane]{display:grid;gap:14px}.app .sheet .btn{width:100%;margin-top:4px}
 .app label{display:block;text-align:left;font-size:var(--s);color:var(--soft)}.app label .line{font-size:var(--t);color:var(--ink);margin:6px 0 14px}.app .sheet label .line{margin-bottom:0}
 .app .sheet .box{text-align:left;list-style:none;margin:4px 0}.app .li b{font-weight:600}.app .sheet .li:before{left:14px!important}
@@ -255,6 +255,7 @@ font:400 var(--t)/var(--lh) var(--font);color:var(--ink);background:var(--bg);po
 .app .tabs{display:flex;padding:3px;border-radius:11px;background:var(--fill)}.app .tabs button{flex:1;padding:7px 8px;border-radius:8px;text-align:center;font-weight:500;color:var(--soft)}.app .tabs [aria-pressed=true]{background:var(--raise);color:var(--ink);box-shadow:0 1px 3px #0000001f}
 .app .code{border-radius:12px;background:var(--fill);text-align:left}.app .code pre,.app code{font:500 13px/1.5 ui-monospace,"SF Mono",Consolas,monospace}.app .code pre{padding:14px 16px;max-height:220px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;-webkit-user-select:all;user-select:all}
 .app select{font:inherit;color:var(--ink);background:none;border:0}
+.app .sheet .ends{display:flex;justify-content:center;gap:24px}
 .app .last{display:flex;justify-content:space-between;margin-top:26px}
 .alone .btn:not(.sheet .btn){width:max-content}
 @media (prefers-color-scheme:dark){.alone{background:#141312}}

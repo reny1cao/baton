@@ -122,7 +122,7 @@ var chinese = map[string]string{
 	"There, open the menu and choose “Use it on a computer too”.":                                                   "在那边打开菜单，选“在电脑上也用”。",
 	"Baton is on this computer already?":                                                                            "这台电脑装了 Baton？",
 	"Type this in a terminal, and this browser is signed in:":                                                       "在终端里输入这一行，这个浏览器就登录了：",
-	"Ask anyone on %s for one.":                                                                                     "请 %s里的人发你一个。",
+	"Ask anyone on %s for one.":                                                                                     "请%s里的人发你一个。",
 	"To my conversations":                                                                                           "去看消息",
 	"Nothing is lost. This page comes back by itself.":                                                              "什么都没有丢。有了网络，这个页面会自己恢复。",
 	"Restart your AI tool on that computer once, so that it finds Baton. Then tell it, for example:":                "把那台电脑上的 AI 工具重开一次，它就能找到 Baton。然后可以对它说：",

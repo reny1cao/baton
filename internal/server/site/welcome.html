@@ -10,7 +10,6 @@
 {{if not .Phone}}<li class="li"><span class="in"><b>{{t "Baton is on this computer already?"}}</b><small>{{t "Type this in a terminal, and this browser is signed in:"}} <code>baton open browser</code></small></span></li>{{end}}
 <li class="li"><span class="in"><b>{{t "No invite yet?"}}</b><small>{{t "Ask anyone on %s for one." .TheTeam}}</small></span></li>
 </ul>
-{{template "tongue" .}}
-{{if not .Data.Out}}<p class="fine"><a href="https://github.com/reny1cao/baton">{{t "What is Baton?"}}</a></p>{{end}}
+{{if .Data.Out}}{{template "tongue" .}}{{else}}<div class="ends">{{template "tongue" .}}<a class="link" href="https://github.com/reny1cao/baton">{{t "What is Baton?"}}</a></div>{{end}}
 </div>
 {{template "end" .}}

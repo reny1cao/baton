@@ -328,6 +328,10 @@ func (h *Hub) render(w http.ResponseWriter, status int, name string, v *view) er
 	if err := page.ExecuteTemplate(&b, name, v); err != nil {
 		return err
 	}
+	out := b.Bytes()
+	if v.Lang == "zh" && name != "app" { // which has messages in it, and they stay as written
+		out = spaced.ReplaceAll(out, []byte("$1"))
+	}
 	head := w.Header()
 	head.Set("Content-Type", "text/html; charset=utf-8")
 	head.Set("Cache-Control", "no-store")
@@ -338,9 +342,12 @@ func (h *Hub) render(w http.ResponseWriter, status int, name string, v *view) er
 	head.Set("X-Robots-Tag", "noindex")
 	head.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; script-src 'self'; font-src 'self'; img-src 'self' blob: data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
 	w.WriteHeader(status)
-	_, _ = w.Write(b.Bytes())
+	_, _ = w.Write(out)
 	return nil
 }
+
+// spaced is the space between two sentences, which Chinese does not have.
+var spaced = regexp.MustCompile(`([，。？！：；]) +`)
 
 // wantsPage is true for a person with a browser, not for a program.
 func wantsPage(r *http.Request) bool {

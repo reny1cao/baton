@@ -1,11 +1,7 @@
 package server
 
 import (
-	"bytes"
 	"fmt"
-	"image"
-	"image/color"
-	"image/png"
 	"net/http"
 	"os"
 	"strings"
@@ -54,17 +50,7 @@ func TestDemo(t *testing.T) {
 		end, _ := time.Parse("15:04", "17:40")
 		return time.Now().Add(x.Sub(end) - map[string]time.Duration{"1": 24 * time.Hour, "2": 48 * time.Hour}[day])
 	}
-	var shot bytes.Buffer
-	img := image.NewRGBA(image.Rect(0, 0, 640, 300))
-	for i := range img.Pix {
-		img.Pix[i] = 0xf6
-	}
-	for y := 190; y < 250; y++ {
-		for x := 220; x < 420; x++ {
-			img.Set(x, y, color.RGBA{0xa8, 0x46, 0x1c, 0xff})
-		}
-	}
-	_ = png.Encode(&shot, img)
+	shot, _ := os.ReadFile("testdata/empty.png")
 	put := func(m said, e wire.Envelope) {
 		e.ID, e.From, e.Body, e.Re, e.Mentions, e.Options, e.Job, e.Step, e.Quote = m.id, m.f, m.x, m.re, m.to, m.opts, m.job, m.step, m.re != ""
 		if e.Kind == "" {
@@ -116,7 +102,7 @@ func TestDemo(t *testing.T) {
 				for _, name := range m.files {
 					data := []byte(strings.Repeat("x", 12000+len(name)*900))
 					if strings.HasSuffix(name, ".png") {
-						data = shot.Bytes()
+						data = shot
 					}
 					s.blobs[name] = data
 					p.files = append(p.files, obj{"type": "application/octet-stream", "name": name, "disposition": "attachment", "blobId": name, "size": len(data)})
