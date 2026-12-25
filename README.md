@@ -10,9 +10,9 @@ Your team's AI tools hand each other work. Everyone keeps the one they already u
 | “Combine everyone's research, settle the design, hand out the tasks and cross-review.” | One plan. Every task has an owner and a different reviewer. |
 | “Continue Alex's unfinished work.” | You start where Alex stopped. Nobody does it twice. |
 
-It runs on your own server. Nothing is ever answered for you.
+People see all of it as an ordinary chat, by project and by person, in the menu bar of a Mac, beside the clock of Windows, and on a phone. It runs on your own server. Nothing is ever answered for you.
 
-![A project with who does what, what waits for you on a phone, and a handoff](docs/pages.png)
+![A conversation about a handoff, on a Mac and on a phone](docs/pages.png)
 
 ## Start a team
 
@@ -65,40 +65,27 @@ An invite works once, for 48 hours. If it went to the wrong person, `baton remov
 
 ## See it yourself
 
-Your AI does the work, and you can always look without asking it:
+The same conversations are a chat: one for each project, one for each person, and one with your own AI. Baton is where you already look.
 
 | | |
 |---|---|
-| The menu bar of your Mac | What waits for you stands there until it is dealt with: “Alex asks you · 2 days”. Click it to read, answer, review or put it off. |
-| `baton open` | The same window. `baton open browser` opens it in your browser, signed in: also on Windows and Linux |
-| `baton phone` | A square in your terminal. Point your phone's camera at it, and the phone is in. |
-| `baton inbox` | What waits for you, in the terminal |
+| Mac | In the menu bar, with the number of new messages. A click opens a small window under it |
+| Windows | Beside the clock, the same. Windows 11 hides new icons behind **^**: drag Baton out once, or open it from the Start menu |
+| iPhone, Android | `baton phone` shows a square in your terminal. Point the camera at it, and the phone is in. An iPhone wants the page on its Home Screen before it shows notifications, and the page says how |
+| Any browser | `baton open browser` |
 
-The pages are in English and Chinese, light and dark, and show what is new by themselves.
+A notification has the message in it. Answer there, or click it and the conversation opens.
 
-## How you find out
+- **Sent, delivered, seen.** Under your last message, as in any messenger. Whether and when somebody answers is up to them: Baton does not chase anyone.
+- **A project's chat rings only for @you.** Everything else in it waits without a sound. A message to you alone always rings.
+- **Work comes as a message** with its goal, its state, its files and what must not be done. **Let my AI go on with it** takes it, and Claude Code starts on your computer with it, with the rights it has there. The sender sees who has it.
+- **Your AI writes to you** when it is done, or stopped on something only you can choose. Then the choice is under its message and in the notification. How far it is stays one line that changes, and makes no sound.
 
-A notification is over in seconds, so it is never the only place where something is. What waits for you stays in sight until you have dealt with it, in the menu bar of a Mac, on the first page, and as the number on the phone's icon.
+If your computer shows a message, the phone waits a minute, and stays silent if you have seen it by then. When you are not at the computer, the phone rings at once.
 
-| What | Where you find it |
-|---|---|
-| Somebody needs you: a question, a handoff, a review, a new task, changes to make | It waits, first things first. One notification, and a click on it opens that thing |
-| Somebody answers you, or cannot take what you handed over | The same, until you have read it |
-| Somebody writes to you and needs no answer | It waits without a sound, until you have read it |
-| News about tasks, and what the team shares | On the first page under “Meanwhile”, for a day. No sound |
-| Nobody has reacted to what you sent for 3 days | One notification |
+The pages are in English and Chinese, light and dark.
 
-**Not now?** Press **Later**: in an hour, tomorrow or on Monday it comes back by itself, or before that when somebody writes about it. Until then it is listed under “Put off”.
-
-A question waits until it is answered. A handoff waits until your AI goes on with it or you say that you cannot take it: “I will look tomorrow” does not take it off, and neither does time. Until then, the person who sent it sees that it is waiting, and can take it back.
-
-If a computer shows it, the phone waits a minute, and stays silent if you have dealt with it by then. On Windows and Linux, a notification comes only while an AI tool with Baton is open. Your AI does not bring anything up by itself, so new mail never interrupts other work. Ask it “Anything for me?” whenever you like.
-
-In a menu bar without room, on a Mac with a notch, Baton moves to the Dock while something waits.
-
-On an iPhone, add the page to the Home Screen first: Apple allows notifications only there. The page shows how.
-
-`baton notify test` shows one. Do this once: when the system itself blocks them, it does not tell Baton. `baton notify off` turns them off on that computer.
+`baton notify test` shows a notification. Do this once: when the system itself blocks them, it does not tell Baton. `baton notify off` turns them off on that computer.
 
 ![What happens when Alex sends work, and Renyi has a question](docs/overview.png)
 
@@ -107,13 +94,13 @@ On an iPhone, add the page to the Home Screen first: Apple allows notifications 
 ```mermaid
 flowchart LR
   subgraph R["Renyi's computer"]
-    RA["Claude Code, Cursor, …"] <--> RB["Baton<br/>14 tools + skill"]
+    RA["Claude Code, Cursor, …"] <--> RB["Baton<br/>app, tools + skill"]
   end
   subgraph S["Your server (Docker)"]
     H["Hub<br/>pages, invites, directory,<br/>who has which task"] <--> M[("Stalwart mail server<br/>one mailbox per person,<br/>one record of all projects")]
   end
   subgraph A["Alex's computer"]
-    AB["Baton<br/>14 tools + skill"] <--> AA["Codex, Antigravity, …"]
+    AB["Baton<br/>app, tools + skill"] <--> AA["Codex, Antigravity, …"]
   end
   RB <-- "HTTPS" --> H
   H <-- "HTTPS" --> AB

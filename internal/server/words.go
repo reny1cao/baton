@@ -228,7 +228,7 @@ var chinese = map[string]string{
 	"Connect my AI":             "接上我的 AI",
 	"Put it on the Home Screen": "放到主屏幕",
 	"iPhone only lets an app on the Home Screen show notifications.": "iPhone 只让主屏幕上的应用发通知。",
-	"Tap Share at the bottom of the browser":                         "点浏览器下面的分享",
+	"Tap Share in the browser. On a new iPhone it is behind ⋯":       "点浏览器的分享，新的 iPhone 上在 ⋯ 里",
 	"Choose “Add to Home Screen”":                                    "选“添加到主屏幕”",
 	"Open Baton from the Home Screen":                                "从主屏幕打开 Baton",
 	"Picture":                                                        "图片",

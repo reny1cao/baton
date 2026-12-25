@@ -32,8 +32,8 @@ Usage: baton COMMAND        More about one: baton help COMMAND
 Not on a team yet? Open the link from your invite. To start a team: baton deploy
 
 See it yourself
-  baton open                 See what waits for you. "open browser" for the browser
-  baton phone                Open it on your phone, with notifications
+  baton open                 Open the conversations. "open browser" for the browser
+  baton phone                Open them on your phone, with notifications
   baton inbox                Show what waits for you, here in the terminal
   baton read ID              Show one message and everything said about it
   baton search WORDS         Find a message

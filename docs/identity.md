@@ -8,24 +8,18 @@ A hollow tube in two halves, black and white, on track red with faint lanes. Fil
 
 In a terminal the mark is `━━━━`, the first half red.
 
-## The lane
+## The conversations
 
-A lane shows where work is. Left is its owner, right is its reviewer, and the baton has the colours of both. It lies crooked when someone is stuck, stands in the last part when it is up for review, and the lane turns green when it is done. Use it only for work that really moves, never as decoration.
+Baton looks like the messenger you already know, and stays behind what people say. What is on the screen has a reason to be there: when an ordinary messenger has no such thing, AI at work has to be the reason.
 
-## Colours
+- Every size, distance and colour comes from the few at the top of [app.css](../internal/server/site/app.css). Add none.
+- Letters, their size, corners, buttons and how a page arrives are those of the device, so that it belongs there: 17 pixels on an iPhone or whatever the person chose in its settings, 16 on Android, 14 on a computer. Nothing is smaller than 11.
+- Blue is for what you can press and for “seen”, red for what is new to you, grey for what is said beside a message. What you wrote stands on the right, in the colour of the track at dusk. Colour is never the only sign.
+- Each person has one colour, the same for everyone who looks. It follows the order in which people joined.
+- Things move only to say where they came from, for less than half a second, and not at all for those who asked their device for less movement.
+- In the light and in the dark alike, text has a contrast of at least 4.5 to 1.
 
-| | Light | Dark | For |
-|---|---|---|---|
-| Track red | `#cc3a22` | `#cc3a22` | The mark, and the one button that matters most on a page |
-| Red as text | `#b8321c` | `#ff8a70` | Counts, what is off limits, what went wrong |
-| Ink | `#181412` | `#f5f1ee` | Text |
-| Green | `#176039` | `#6fcf97` | Done, connected, sent. Nothing else |
-
-Each person has one colour, the same on the pages, in the terminal and for everyone who looks. It follows the order in which people joined. Colour is never the only sign: there are always initials, a name or a word as well.
-
-## Type
-
-[Archivo](https://github.com/Omnibus-Type/Archivo), wide and heavy for headings, normal for text. Chinese uses the letters of the device. Nothing is smaller than 13 pixels.
+The banner and the drawings here use [Archivo](https://github.com/Omnibus-Type/Archivo), wide and heavy.
 
 ## Words
 

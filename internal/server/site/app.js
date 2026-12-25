@@ -13,7 +13,7 @@ const Baton = (root, host) => {
   const $ = (s, at = root) => at.querySelector(s), all = (s, at = root) => [...at.querySelectorAll(s)]
   const make = (h) => { const x = document.createElement('template'); x.innerHTML = h; return x.content.firstElementChild }
   const line = (d) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`
-  // Lucide, ISC license
+  // Lucide, see lucide-license.txt
   const icon = {
     back: line('<path d="m15 18-6-6 6-6"/>'), find: line('<path d="m21 21-4.340-4.340"/><circle cx="11" cy="11" r="8"/>'), more: line('<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>'),
     add: line('<path d="M5 12h14M12 5v14"/>'), send: line('<path d="m5 12 7-7 7 7M12 19V5"/>'), down: line('<path d="m6 9 6 6 6-6"/>'), x: line('<path d="M18 6 6 18M6 6l12 12"/>'),
@@ -292,7 +292,7 @@ const Baton = (root, host) => {
     device: () => phone ? page(t('Use it on a computer too'), `<p class="txt">${t('Open this link on the computer and you are signed in there. It works once, for an hour.')}</p><div class="box"><div class="li nof"><span class="in cut" data-fill="link">…</span></div></div><button class="btn wide" data-a="share" disabled>${icon.share}${t('Send the link')}</button>`) :
       page(t('Use it on a phone too'), `<div data-fill="qr"></div><p class="txt mid">${t('Point the phone’s camera at it and you are signed in there. It works once, for an hour.')}</p>`),
     ai: () => page(t('Connect my AI'), `<div class="head">${face({ k: 'ai' })}</div><p class="txt mid">${t('Open Claude Code, Codex or Cursor once on a computer with Baton. It connects by itself and then writes here.')}</p>`),
-    install: () => page(t('Put it on the Home Screen'), `<p class="txt">${t('iPhone only lets an app on the Home Screen show notifications.')}</p><ol class="steps"><li><span>${t('Tap Share at the bottom of the browser')}</span>${icon.share}</li><li>${t('Choose “Add to Home Screen”')}</li><li>${t('Open Baton from the Home Screen')}</li></ol>`),
+    install: () => page(t('Put it on the Home Screen'), `<p class="txt">${t('iPhone only lets an app on the Home Screen show notifications.')}</p><ol class="steps"><li><span>${t('Tap Share in the browser. On a new iPhone it is behind ⋯')}</span>${icon.share}</li><li>${t('Choose “Add to Home Screen”')}</li><li>${t('Open Baton from the Home Screen')}</li></ol>`),
     pic: (id, i) => { const f = get(id).files[i]; return `<section class="page photo" aria-label="${t('Picture')}"><header class="bar"><button class="ib" data-a="back" aria-label="${t('Back')}">${icon.back}</button></header><div class="fit" data-a="back">${f.svg ?? `<img src="${esc(f.url)}" alt="${esc(f.n)}">`}</div></section>` },
   }
   const kinds = { invite: 'teammate', device: phone ? 'computer' : 'phone' }
