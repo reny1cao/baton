@@ -38,16 +38,17 @@ pgrep -f Baton.app >/dev/null || {
 	most 15 ~/Applications/Baton.app/Contents/MacOS/* 2>&1 | head -80
 }
 step "notifications"
-# The test computers have them off. And nobody is here to press "Allow".
-center=com.apple.notificationcenterui
-launchctl print "gui/$(id -u)/$center" 2>&1 | grep -E 'state|Could' | head -3
-launchctl enable "gui/$(id -u)/$center"
-launchctl bootstrap "gui/$(id -u)" /System/Library/LaunchAgents/$center.plist
-launchctl kickstart "gui/$(id -u)/$center"; sleep 3; pgrep -fl NotificationCenter
+# The test computers have no notification center running. usernoted takes them, and nothing shows them.
+center=com.apple.notificationcenterui; plist=/System/Library/LaunchAgents/$center.plist
+ls -l $plist /System/Library/CoreServices/NotificationCenter.app/Contents/MacOS/
+launchctl print-disabled "gui/$(id -u)" | grep -i notif; launchctl print-disabled "user/$(id -u)" | grep -i notif
+launchctl enable "gui/$(id -u)/$center"; launchctl enable "user/$(id -u)/$center"
+launchctl bootstrap "gui/$(id -u)" $plist || sudo launchctl bootstrap "gui/$(id -u)" $plist || launchctl load -w $plist
+sleep 2; pgrep -fl NotificationCenter || { open /System/Library/CoreServices/NotificationCenter.app; sleep 3; }
+pgrep -fl NotificationCenter || { /System/Library/CoreServices/NotificationCenter.app/Contents/MacOS/NotificationCenter >$out/center.log 2>&1 & sleep 4; }
+pgrep -fl NotificationCenter || { cat $out/center.log; ls -t ~/Library/Logs/DiagnosticReports | head -5; }
 picture 1b-allow 1; banner
-ls -la ~/Library/Preferences/com.apple.ncprefs.plist ~/Library/Group\ Containers/group.com.apple.usernoted/Library/Preferences 2>&1
 most 20 python3 test/allow.py $app
-launchctl kickstart "gui/$(id -u)/$center"
 launchctl kickstart -k "gui/$(id -u)/$app"; sleep 6
 curl -s -m 5 localhost:7999/demo/more; picture 2-rings 2
 banner; banner press; picture 3-pressed 2
