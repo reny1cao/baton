@@ -17,6 +17,8 @@ import (
 //
 //	BATON_DEMO=7999 go test -timeout 0 -run TestDemo ./internal/server
 //
+// BATON_DEMO_ENGLISH=1 has it in English.
+//
 // Then http://localhost:7999/demo/as/lin is that day, as Lin sees it, and the same
 // goes for dana, alex and mei. /demo/more brings a new question from Alex,
 // /demo/step lets the AI of Lin go one step further, and /demo/ask lets it stop
@@ -26,14 +28,20 @@ func TestDemo(t *testing.T) {
 	if port == "" {
 		t.Skip("BATON_DEMO is not set")
 	}
+	say := func(x string) string {
+		if to := english[x]; to != "" && os.Getenv("BATON_DEMO_ENGLISH") != "" {
+			return to
+		}
+		return x
+	}
 	s, h, hub := harbor(t)
 	h.o.PublicURL = "http://localhost:" + port
 	since := h.state.Members[0].JoinedAt
-	h.state.Team = "海港"
-	h.state.Members = []client.Member{{User: "dana", Name: "Dana", Role: "产品", JoinedAt: since}, {User: "alex", Name: "Alex", Role: "后端", Knows: []string{"支付"}, JoinedAt: since}, {User: "mei", Name: "Mei", Role: "设计", JoinedAt: since}, {User: "lin", Name: "林一", Admin: true, JoinedAt: since}}
+	h.state.Team = say("海港")
+	h.state.Members = []client.Member{{User: "dana", Name: "Dana", Role: say("产品"), JoinedAt: since}, {User: "alex", Name: "Alex", Role: say("后端"), Knows: []string{say("支付")}, JoinedAt: since}, {User: "mei", Name: "Mei", Role: say("设计"), JoinedAt: since}, {User: "lin", Name: say("林一"), Admin: true, JoinedAt: since}}
 	s.boxes["mei"], s.boxes["lin"] = &postbox{}, &postbox{}
 
-	names := map[string]string{"dana": "Dana", "alex": "Alex", "mei": "Mei", "lin": "林一"}
+	names := map[string]string{"dana": "Dana", "alex": "Alex", "mei": "Mei", "lin": say("林一")}
 	pay, web := "p/jie-zhang", "p/guan-wang"
 	who := map[string][]string{pay: {"dana", "alex", "mei", "lin"}, web: {"dana", "mei", "lin"}}
 	type said struct {
@@ -51,8 +59,9 @@ func TestDemo(t *testing.T) {
 		end, _ := time.Parse("15:04", "17:40")
 		return time.Now().Add(x.Sub(end) - map[string]time.Duration{"1": 24 * time.Hour, "2": 48 * time.Hour}[day])
 	}
-	shot, _ := os.ReadFile("testdata/empty.png")
+	shot, _ := os.ReadFile("testdata/" + say("empty.png"))
 	put := func(m said, e wire.Envelope) {
+		m.x, m.opts, m.files = say(m.x), each(m.opts, say), each(m.files, say)
 		e.ID, e.From, e.Body, e.Re, e.Mentions, e.Options, e.Job, e.Step, e.Quote = m.id, m.f, m.x, m.re, m.to, m.opts, m.job, m.step, m.re != ""
 		if e.Kind == "" {
 			e.Kind = wire.Note
@@ -112,7 +121,7 @@ func TestDemo(t *testing.T) {
 		}
 	}
 	for i, name := range map[string]string{pay: "结账改版", web: "官网首页"} {
-		put(said{id: "n-open" + i[2:5] + "00", c: i, f: "dana", at: "2 9:00"}, wire.Envelope{Opens: &wire.Opening{Name: name}})
+		put(said{id: "n-open" + i[2:5] + "00", c: i, f: "dana", at: "2 9:00"}, wire.Envelope{Opens: &wire.Opening{Name: say(name)}})
 	}
 	for _, m := range []said{
 		{id: "n-day00001", c: pay, f: "dana", at: "1 16:20", x: "这周把新的结账页放上去。目标：少一步。"},
@@ -149,7 +158,7 @@ func TestDemo(t *testing.T) {
 		e := wire.Envelope{}
 		if strings.HasPrefix(m.id, "h-") {
 			e.Kind = wire.Handoff
-			e.Packet = &wire.Packet{Title: "订单导出报表", Intent: "财务每月能自己导出一份订单表。", Context: "按月筛选好了。超过一万行会超时。", NextSteps: []string{"分批导出", "加一个进度条"}, Stops: []wire.Stop{{Stop: "先别上线", Until: "Dana 看过金额那一列"}}}
+			e.Packet = &wire.Packet{Title: say("订单导出报表"), Intent: say("财务每月能自己导出一份订单表。"), Context: say("按月筛选好了。超过一万行会超时。"), NextSteps: each([]string{"分批导出", "加一个进度条"}, say), Stops: []wire.Stop{{Stop: say("先别上线"), Until: say("Dana 看过金额那一列")}}}
 			e.Repo = &wire.Repo{Remote: "https://github.com/harbor/shop", Branch: "orders-export"}
 		}
 		put(m, e)
@@ -165,7 +174,7 @@ func TestDemo(t *testing.T) {
 	for u := range names {
 		cookies[u] = signedIn(t, hub, u)
 	}
-	s.logins = append(s.logins, device{"mac", devicePrefix + "林一的 MacBook Air", "lin", "mac", since})
+	s.logins = append(s.logins, device{"mac", devicePrefix + say("林一的 MacBook Air"), "lin", "mac", since})
 	t.Log(http.ListenAndServe("127.0.0.1:"+port, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if user, ok := strings.CutPrefix(r.URL.Path, "/demo/as/"); ok {
 			w.Header().Set("Set-Cookie", cookies[user]+"; Path=/")
