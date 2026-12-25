@@ -1,0 +1,87 @@
+import XCTest
+
+/// Uses Baton on an iPhone (a simulator) as a person would, and takes pictures: in Safari,
+/// onto the Home Screen, and there a conversation with the keyboard. See iphone.sh.
+final class Person: XCTestCase {
+    let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
+    let board = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    let baton = XCUIApplication(bundleIdentifier: "com.apple.webapp")
+    let out = ProcessInfo.processInfo.environment["OUT"] ?? "/tmp/iphone"
+    let hub = "http://localhost:7999"
+
+    func say(_ s: String) { print("@@ " + s) }
+    func ok(_ what: String, _ yes: Bool) { say((yes ? "ok  " : "NO  ") + what) }
+    func picture(_ name: String, after: TimeInterval = 1.5) {
+        Thread.sleep(forTimeInterval: after)
+        try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(out)/\(name).png"))
+    }
+    /// What there is to press, for whoever has to change this.
+    func write(_ name: String, _ app: XCUIApplication) {
+        try? app.debugDescription.write(toFile: "\(out)/\(name).txt", atomically: true, encoding: .utf8)
+    }
+    func find(_ app: XCUIApplication, _ names: [String], _ wait: TimeInterval = 8) -> XCUIElement? {
+        let end = Date() + wait
+        repeat {
+            for n in names {
+                let all = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@ OR identifier == %@ OR label BEGINSWITH %@", n, n, n + "，"))
+                for i in 0 ..< min(all.count, 4) where all.element(boundBy: i).isHittable { return all.element(boundBy: i) }
+            }
+            Thread.sleep(forTimeInterval: 0.4)
+        } while Date() < end
+        return nil
+    }
+    @discardableResult func tap(_ app: XCUIApplication, _ names: String..., wait: TimeInterval = 8) -> Bool {
+        guard let e = find(app, names, wait) else { say("    not on the screen: \(names)"); write("missing-" + names[0], app); return false }
+        e.tap()
+        return true
+    }
+    func get(_ path: String) -> String {
+        var r = URLRequest(url: URL(string: hub + path)!)
+        r.setValue("Basic " + Data("lin@t.i:right".utf8).base64EncodedString(), forHTTPHeaderField: "Authorization")
+        r.setValue("application/json", forHTTPHeaderField: "Accept")
+        var said = ""
+        let done = expectation(description: path)
+        URLSession.shared.dataTask(with: r) { d, _, _ in said = String(data: d ?? Data(), encoding: .utf8) ?? ""; done.fulfill() }.resume()
+        wait(for: [done], timeout: 40)
+        return said
+    }
+
+    func testPhone() {
+        continueAfterFailure = true
+        safari.open(URL(string: hub + "/demo/as/lin")!)
+        picture("1-safari", after: 8); write("safari", safari)
+        tap(safari, "怎么放", "Show me how"); picture("2-how")
+
+        // Where the button to share is depends on the version of iOS, and on how its owner has set Safari.
+        if !tap(safari, "ShareButton", "共享", "分享", "Share", wait: 3) {
+            tap(safari, "MoreMenuButton", "更多", "More", "页面菜单"); picture("3-menu"); write("menu", safari)
+            tap(safari, "ShareButton", "共享", "分享", "Share")
+        }
+        picture("4-share", after: 3); write("share", safari)
+        if find(safari, ["添加到主屏幕", "Add to Home Screen"], 2) == nil { tap(safari, "查看更多", "更多", "View More", "More", wait: 3); safari.swipeUp(); picture("4b-share"); write("share2", safari) }
+        tap(safari, "添加到主屏幕", "Add to Home Screen"); picture("5-add", after: 3); write("add", safari)
+        tap(safari, "添加", "Add"); Thread.sleep(forTimeInterval: 3)
+        XCUIDevice.shared.press(.home); picture("6-home", after: 2)
+        ok("it is on the Home Screen", tap(board, "Baton", wait: 10))
+        picture("7-app", after: 6); write("app", baton)
+
+        tap(baton, "打开通知", "Turn on notifications", wait: 3); picture("8-may-it", after: 2)
+        tap(board, "允许", "Allow", wait: 4); picture("9-list", after: 3); write("list", baton)
+        tap(baton, "结账改版"); picture("10-conversation", after: 2); write("conversation", baton)
+        if let field = find(baton, ["发消息", "Message"], 4) ?? Optional(baton.textViews.firstMatch), field.exists {
+            field.tap(); picture("11-keyboard", after: 2)
+            baton.typeText("Ship it"); picture("12-written", after: 1)
+            tap(baton, "发送", "Send"); picture("13-sent", after: 2)
+        }
+        ok("what is written arrives", get("/api/chat?id=p/jie-zhang").contains("\"x\":\"Ship it\""))
+        // Back is a pull from the edge, as everywhere on an iPhone.
+        baton.coordinate(withNormalizedOffset: CGVector(dx: 0.001, dy: 0.4)).press(forDuration: 0.05, thenDragTo: baton.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.4)))
+        picture("14-back", after: 2)
+        XCUIDevice.shared.appearance = .dark; picture("15-night-list", after: 2)
+        tap(baton, "Alex"); picture("16-night", after: 2)
+
+        XCUIDevice.shared.press(.home); Thread.sleep(forTimeInterval: 1)
+        _ = get("/demo/more"); picture("17-rings", after: 9); write("board", board)
+        ok("a message rings", find(board, ["今天下午能上线吗？"], 2) != nil || board.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "上线")).count > 0)
+    }
+}
