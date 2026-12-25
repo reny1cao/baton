@@ -30,6 +30,12 @@ until curl -s -m 2 -o /dev/null localhost:7999; do sleep 1; done
 xcrun simctl openurl "$id" http://localhost:7999/
 for i in 1 2 3 4 5 6; do xcrun simctl io "$id" screenshot $out/0-warm.png && break; sleep 5; done
 sleep 10
-TEST_RUNNER_OUT=$out xcodebuild test -project test/iphone/Phone.xcodeproj -scheme Phone -destination "id=$id" -derivedDataPath /tmp/built >$out/xcode.log 2>&1
+# A test Mac that is busy needs minutes until Safari can be used, and Xcode waits for one. Then the person
+# has not touched anything yet, and begins again. Once there is anything to see (@@), it counts as it is.
+for i in 1 2 3 4; do
+  TEST_RUNNER_OUT=$out xcodebuild test -project test/iphone/Phone.xcodeproj -scheme Phone -destination "id=$id" -derivedDataPath /tmp/built >$out/xcode.log 2>&1
+  grep -q '^@@' $out/xcode.log || grep -q 'BUILD FAILED' $out/xcode.log || ! grep -q 'has not loaded accessibility\|Failed to get screenshot\|[Tt]imed out' $out/xcode.log && break
+  echo "The iPhone was not ready ($i):"; grep 'error:' $out/xcode.log
+done
 grep -E '^@@|error:|Test Case|\*\* ' $out/xcode.log
 ! grep -q '^@@ NO\|TEST FAILED\|BUILD FAILED' $out/xcode.log

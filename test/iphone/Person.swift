@@ -52,6 +52,7 @@ final class Person: XCTestCase {
         continueAfterFailure = true
         safari.open(URL(string: hub + "/demo/as/lin")!)
         picture("1-safari", after: 8); write("safari", safari)
+        say("the iPhone is there")
         hush()
         tap(safari, "怎么放", "Show me how"); picture("2-how", after: 3)
         if find(safari, ["从主屏幕打开 Baton"], 5) == nil { say("    the first tap did nothing"); tap(safari, "怎么放", "Show me how"); picture("2b-how", after: 5) }
