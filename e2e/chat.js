@@ -167,10 +167,12 @@ const ok = (what, yes, more = '') => { if (!yes) bad++; console.log(yes ? 'ok ' 
   ok('addresses end where they end', JSON.stringify(await last(alex).locator('a').evaluateAll((l) => l.map((a) => a.getAttribute('href')))) === '["https://example.com/a?x=1&y=2","https://example.com/b","https://example.com/@Dana"]', await last(alex).innerHTML())
   ok('and call nobody', await last(alex).locator('.at').count() === 0)
   // Without a connection there is what was said before
+  await mei2.goto(HOST + '/c/dana'); await mei2.waitForTimeout(500); await say(mei2, 'Mei hier'); await mei2.waitForTimeout(400)
   await mei2.waitForTimeout(3500); await mei2.reload(); await mei2.waitForTimeout(3500); await mei2.context().setOffline(true); await mei2.goto(HOST + '/')
   ok('the list is there without a network', (await mei2.locator('.row').count()) >= 5 && await mei2.locator('.home .net').isVisible())
   await row(mei2, 'alex').click(); await mei2.waitForTimeout(400)
   ok('and what was said', (await last(mei2).innerText()).includes('Weg 119'))
+  await back(mei2); await row(mei2, 'dana').click(); ok('by oneself as well', (await last(mei2).innerText()).includes('Mei hier')); await back(mei2); await row(mei2, 'alex').click()
   await mei2.locator('.say textarea').pressSequentially('没有网的时候写的'); await mei2.locator('.send').click()
   await mei2.context().setOffline(false)
   await until('it goes on by itself', async () => await mei2.locator('.net:visible').count() === 0, 20000)
@@ -220,6 +222,30 @@ const ok = (what, yes, more = '') => { if (!yes) bad++; console.log(yes ? 'ok ' 
   await until('nothing is said in another’s name', async () => (await mei2.locator('.row[data-id="mei"]').count()) === 1, 8000)
   ok('and it was not', !(await row(alex, 'dana').innerText()).includes('谁写的'))
 
+  // ---- Whoever was away with a conversation open
+  const talk = 'p/jie-zhang', fill = (p, from, n, c, first) => p.evaluate(async ([from, n, c, first]) => { for (let i = 0; i < n; i++) await fetch('/api/send', { method: 'POST', body: JSON.stringify({ id: from + String(i).padStart(4, '0'), c, x: i ? 'Und ' + i : first, at: i ? [] : ['lin'] }) }) }, [from, n, c, first])
+  await lin3.goto(HOST + '/c/' + talk); await lin3.waitForTimeout(600)
+  await lin3.evaluate(() => { document.hasFocus = () => false })
+  await fill(dana, 'n-gone', 30, talk, '@林一 中午前能给银行打个电话吗？'); await lin3.waitForTimeout(800)
+  ok('nothing is seen by nobody', (await lin3.evaluate(() => document.querySelector('.log .low .n').textContent)) === '@')
+  await lin3.evaluate(() => { document.hasFocus = () => true; dispatchEvent(new Event('focus')) }); await lin3.waitForTimeout(400)
+  ok('the place is where it began, and the call is on the screen', await lin3.locator('.fresh').isVisible() && await lin3.locator('.m', { hasText: '给银行打个电话' }).evaluate((e) => { const r = e.getBoundingClientRect(); return r.top > 40 && r.bottom < innerHeight }))
+  await lin3.waitForTimeout(500); const left = await lin3.evaluate(async () => (await (await fetch('/api/chat?id=p/jie-zhang')).json()).chats.find((c) => c.id === 'p/jie-zhang').nw.length)
+  ok('only what is on the screen was seen', left > 10 && left < 27, left)
+  // The same after the line was dead
+  await lin3.locator('.log .low').click(); await lin3.waitForTimeout(900); const online = () => lin3.evaluate(() => dispatchEvent(new Event('online')))
+  await lin3.route('**/events?*', (r) => r.abort()); await online(); await lin3.waitForTimeout(300)
+  await fill(dana, 'n-dead', 30, talk, '@林一 还有一件'); await lin3.unroute('**/events?*'); await online()
+  await until('and after the line was dead', async () => await lin3.locator('.m', { hasText: '还有一件' }).evaluate((e) => { const r = e.getBoundingClientRect(); return r.top > 40 && r.bottom < innerHeight }), 15000)
+  ok('where the rest is still new', +(await lin3.locator('.log .low .n').textContent()) > 10)
+
+  // ---- What an AI asked can still be answered with a button after one asked back
+  await lin3.evaluate(() => fetch('/demo/ask')); await lin3.goto(HOST + '/c/@ai'); await until('it asks', async () => await lin3.locator('.act button').count() === 2)
+  await say(lin3, '一个大文件要多久？'); await lin3.waitForTimeout(800); await lin3.reload(); await lin3.waitForTimeout(600)
+  ok('the ways to go on are still there', await lin3.locator('.act button').count() === 2)
+  await lin3.locator('.act button', { hasText: '一个大文件' }).click(); await until('and one can be picked', () => lin3.evaluate(async () => (await (await fetch('/api/chat?id=@ai')).json()).msgs.at(-1).x === '一个大文件'), 9000)
+  ok('once', await lin3.locator('.act button').count() === 0)
+
   // ---- In English
   const en = await person('mei', 'mac', [400, 620], { locale: 'en-US' }); await en.goto(HOST + '/c/p/jie-zhang'); await en.locator('.log .who').click()
   await until('a number stands apart from its word', async () => (await en.locator('.info').innerText()).includes('4 people'))
@@ -228,6 +254,7 @@ const ok = (what, yes, more = '') => { if (!yes) bad++; console.log(yes ? 'ok ' 
   await lin2.click('[data-a=more]'); await lin2.click('text=请人加入'); await lin2.waitForTimeout(700)
   const link = (await lin2.locator('[data-fill=link]').innerText()).trim()
   ok('there is a link', link.startsWith(HOST + '/join#'), link)
+  ok('and what it is for', (await lin2.locator('.info .txt').innerText()).includes('点开就加入“海港”。'))
   await lin2.goto(link.replace('/join', '/join?')); await until('one’s own link does not make a second person', async () => lin2.url() === HOST + '/')
   const noor = await person(null, 'android', [400, 800]); await noor.goto(link)
   await until('it says who invites', async () => (await noor.locator('h1:visible').innerText()).includes('林一邀请你加入“海港”'))

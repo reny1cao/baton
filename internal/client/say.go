@@ -63,6 +63,12 @@ func (b *Baton) stillHere(ctx context.Context, users []string) ([]string, error)
 	}), nil
 }
 
+// Picks says whether a message chooses one of the ways to go on that a question
+// of this person's AI named. Other words may only ask back.
+func Picks(m, q *Msg) bool {
+	return m.Env.Re == q.Env.ID && m.Env.Origin == nil && !m.Env.Quote && slices.Contains(q.Env.Options, strings.TrimSpace(m.Env.Body))
+}
+
 // group is the conversation of a project: the one that was opened for a few
 // people, if this person is in such a one, and otherwise the whole team's.
 func (b *Board) group(project, me string) string {
@@ -142,9 +148,11 @@ func (b *Baton) Say(ctx context.Context, s Said) (*Envelope, error) {
 	if s.Takes != "" {
 		return b.take(ctx, s)
 	}
-	for _, m := range board.Msgs {
-		if s.Picks != "" && m.Mine && m.Env.Origin == nil && !m.Env.Quote && m.Env.Re == s.Picks {
-			return &m.Env, nil // their other device was faster, and its choice stands
+	if q := board.ByID[s.Picks]; q != nil {
+		for _, m := range board.Msgs {
+			if m.Mine && board.withdrawn[m.Env.ID] == nil && Picks(m, q) {
+				return &m.Env, nil // their other device was faster, and its choice stands
+			}
 		}
 	}
 	env := Envelope{ID: s.ID, Kind: Note, Body: s.Text}
@@ -215,6 +223,11 @@ func (b *Baton) Begin(ctx context.Context, name string, people []string) (string
 	}
 	whole := len(people) == len(b.notMe(all))
 	had := board.group(name, b.Me())
+	if t, err := b.Team(ctx); err != nil {
+		return "", err
+	} else if slices.ContainsFunc(board.Talks(b.Me(), t), func(x *Talk) bool { return x.Kind == Group && strings.EqualFold(x.Name, name) }) {
+		return "", &Plain{"There is a project called %s already.", []any{name}}
+	}
 	if had != "p/"+Slug(name) || board.Projects[Slug(name)] != nil {
 		return "", &Plain{"There is a project called %s already.", []any{name}}
 	}

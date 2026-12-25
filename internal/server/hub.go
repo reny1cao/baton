@@ -710,15 +710,13 @@ func (h *Hub) api(w http.ResponseWriter, r *http.Request) (any, error) {
 		return me, h.edit(me, b.Name, b.Role, b.Knows)
 	case "POST /api/invites":
 		var b inviteRequest
-		// What a link for oneself is for: "phone", "open" or "computer". Those last an hour, or two days for a computer.
+		// What a link for oneself is for: "phone", "open" or "computer". Whoever has it is this person, so it lasts an hour.
 		var more struct{ Use string }
 		if err := errors.Join(readBody(&b), readBody(&more)); err != nil {
 			return nil, err
 		}
 		if b.by = me.User; strings.ToLower(b.User) == me.User && slices.Contains([]string{"phone", "open", "computer"}, more.Use) {
-			if b.use = more.Use; b.use != "computer" {
-				b.Hours = 1
-			}
+			b.use, b.Hours = more.Use, 1
 		}
 		if b.use == "phone" && client.IsLoopback(h.o.PublicURL) {
 			return nil, refuse(400, onlyHere)

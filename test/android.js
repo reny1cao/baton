@@ -40,7 +40,7 @@ const shade = (open) => sh('cmd statusbar ' + (open ? 'expand-notifications' : '
   let page
   for (let again = 0; ; again++) {
     try {
-      const chrome = await device.launchBrowser({ locale: 'zh-CN' })
+      const chrome = await device.launchBrowser({ locale: 'zh-CN', colorScheme: null })
       page = chrome.pages()[0] ?? await chrome.newPage()
       page.on('pageerror', (e) => { bad++; console.log('NO  the page has an error', e.message) })
       await page.goto(HOST + '/demo/as/lin', { timeout: 90000 }); await page.waitForSelector('.row', { timeout: 90000 }); await wait(10000)
@@ -56,7 +56,7 @@ const shade = (open) => sh('cmd statusbar ' + (open ? 'expand-notifications' : '
   await page.locator('.row').filter({ hasText: '结账改版' }).click(); await page.waitForSelector('.log .m')
   await picture('3-conversation', 1500)
   await page.locator('.log textarea').click(); await picture('4-keyboard', 2500)
-  sh('input text "Ship%sit"'); await page.locator('.log [data-a=send]').click().catch((e) => console.log(e.message.slice(0, 200))); await picture('5-sent', 1500)
+  sh('input text "Ship%sit"'); await page.locator('.log .send').click().catch((e) => console.log(e.message.slice(0, 200))); await picture('5-sent', 1500)
   ok('what is written arrives', await soon(async () => (await hub('/api/chat?id=p/jie-zhang')).msgs.some((m) => m.x === 'Ship it')))
   const fits = await page.evaluate(() => [innerHeight, visualViewport.height, document.querySelector('.log textarea').getBoundingClientRect().bottom])
   ok('the field stands over the keyboard', fits[2] <= fits[1] + 1, fits)

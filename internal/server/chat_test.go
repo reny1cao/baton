@@ -644,3 +644,35 @@ func TestAPageGoesOnAfterTheHubStarted(t *testing.T) {
 	mail.deliver(wire.Envelope{ID: "n-aaaaaaaa", Kind: wire.Note, From: "alex", To: []string{"renyi"}, Body: "One"})
 	renyi.listen(func(n news) bool { return n.line("n-aaaaaaaa") != nil })
 }
+
+// Whoever asks back has not picked anything, and can still.
+func TestAskingBack(t *testing.T) {
+	mail, _, hub := harbor(t)
+	q := wire.Envelope{V: 1, ID: "n-question1", Kind: wire.Note, In: wire.OwnAI, From: "renyi", To: []string{"renyi"}, Origin: &wire.Origin{Client: "claude-code"}, Job: "x/work", Body: "One file or several?", Options: []string{"One", "Several"}, Thread: "n-question1", At: time.Now().UTC().Format(time.RFC3339)}
+	data, _ := wire.Encode(&q)
+	mail.mu.Lock()
+	mail.put("renyi", &post{box: "sent", from: "renyi", data: string(data)})
+	mail.mu.Unlock()
+	renyi := at(t, hub, "renyi", "/")
+	renyi.ask("/api/send", map[string]any{"id": "n-aaaaaaaa", "c": "@ai", "x": "How long does one take?"})
+	_, text := renyi.get("/api/chat?id=@ai")
+	if m := into[news](t, text).line("n-aaaaaaaa"); m == nil || m.Picks != "" {
+		t.Errorf("%+v", m)
+	}
+	renyi.ask("/api/send", map[string]any{"id": "n-bbbbbbbb", "c": "@ai", "x": "Several", "picks": "n-question1"})
+	renyi.ask("/api/send", map[string]any{"id": "n-cccccccc", "c": "@ai", "x": "One", "picks": "n-question1"}) // on another device
+	_, text = renyi.get("/api/chat?id=@ai")
+	n := into[news](t, text)
+	if m := n.line("n-bbbbbbbb"); m == nil || m.Picks != "n-question1" || n.line("n-cccccccc") != nil {
+		t.Error(text)
+	}
+}
+
+func TestTwoProjectsWithOneName(t *testing.T) {
+	mail, _, hub := harbor(t)
+	mail.deliver(wire.Envelope{ID: "n-opening1", Kind: wire.Note, In: wire.Everyone, Project: "website", From: "alex", To: []string{"renyi", "dana"}, Opens: &wire.Opening{Name: "官网"}})
+	renyi := at(t, hub, "renyi", "/")
+	if code, text := renyi.ask("/api/project", map[string]any{"name": "官网", "who": []string{"alex"}}); code != 400 || !strings.Contains(text, "already") {
+		t.Error(code, text)
+	}
+}

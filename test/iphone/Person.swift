@@ -71,7 +71,9 @@ final class Person: XCTestCase {
         tap(safari, "添加到主屏幕", "Add to Home Screen", wait: 20); picture("5-add", after: 5); write("add", safari)
         tap(safari, "添加", "Add", wait: 30); Thread.sleep(forTimeInterval: 5)
         XCUIDevice.shared.press(.home); picture("6-home", after: 2)
-        let there = tap(board, "Baton", wait: 20); ok("it is on the Home Screen", there)
+        // It lies on the first page that has room
+        for _ in 0 ..< 3 where find(board, ["Baton"], 6) == nil { board.swipeLeft(); picture("6b-home", after: 2) }
+        let there = tap(board, "Baton", wait: 10); ok("it is on the Home Screen", there)
         guard there, baton.wait(for: .runningForeground, timeout: 40) else { return }
         picture("7-app", after: 10); write("app", baton)
 

@@ -75,8 +75,8 @@
   }
   // Baton itself is newer now. What is being written is kept, except for files.
   setInterval(() => { if (late && !app.busy && !out.length) location.reload() }, 3000)
-  const alive = () => { if (es && document.visibilityState === 'visible' && (es.readyState === 2 || Date.now() - beat > 40000)) listen() }
-  setInterval(alive, 10000)
+  const alive = () => { if (es && document.visibilityState === 'visible' && (es.readyState === 2 || Date.now() - beat > 22000)) listen() }
+  setInterval(alive, 5000)
   addEventListener('online', () => listen()); addEventListener('offline', () => app.line(false))
   addEventListener('pageshow', (e) => { if (e.persisted) listen() })
 
@@ -127,7 +127,7 @@
         }
         // Also when it did not arrive: the hub sees to it that it does not arrive later
         await ask('/api/unsay', { id: m.id })
-        gone(m); store((s) => s.delete(m.id))
+        gone(m); store((s) => s.delete(m.id)); if (m.sent) app.take({ msgs: [{ ...m, gone: true, off: undefined }] })
       } catch (e) {
         if (e.status === 401) break // the page is on its way to where one signs in, and this goes out after that
         if (!e.status || e.status === 429 || m.off && e.status >= 500 || e.status >= 502 && e.status <= 504) { again = setTimeout(flush, wait = Math.min(wait * 2, 30000)); break }
@@ -158,7 +158,7 @@
   // ---- What was said last can be read without a connection too
   const shelf = 'caches' in window && !shell && (() => caches.open('baton-kept'))
   let later = 0
-  const remember = () => { if (shelf) later ||= setTimeout(() => { later = 0; shelf().then((c) => c.put('/messages', new Response(JSON.stringify({ me: at.me, ...app.known })))).catch(() => {}) }, 3000) }
+  const remember = (soon) => { if (shelf) later ||= setTimeout(() => { later = 0; shelf().then((c) => c.put('/messages', new Response(JSON.stringify({ me: at.me, ...app.known })))).catch(() => {}) }, soon ? 200 : 3000) }
 
   // ---- The address. The list is at the bottom of the history, a conversation on it, and what belongs to one on that.
   const where = (kind, arg) => kind === 'c' ? '/c/' + arg.split('/').map(encodeURIComponent).join('/') : location.pathname
@@ -235,14 +235,17 @@
       box.replaceChildren(...info.children)
       const bells = $('#alerts', box), save = $('.btn', box), was = save.textContent; if (bells) bell(bells, told2)
       if (form?.getAttribute('action') === '/team/me') { save.textContent = t('Saved'); setTimeout(() => { save.textContent = was }, 1600) }
-      const n = out.length + [...app.unsent].filter((m) => m.fail).length
-      if (n) $('form[action="/out"]', box).dataset.sure = t('%d messages are not sent yet. Whoever signs out here loses them. Sign out?', n)
     } catch (e) { why(e) }
   }
   root.addEventListener('submit', (e) => {
     const f = e.target, to = f.getAttribute('action') ?? ''
-    if (!to.startsWith('/team/')) return
+    if (to !== '/out' && !to.startsWith('/team/')) return
     e.preventDefault(); e.stopPropagation()
+    if (to === '/out') return store((s) => s.getAll()).then((all) => {
+      // Also what was written in another window of this browser
+      const n = all?.filter((x) => x.me === at.me).length ?? app.unsent.length
+      if (confirm(n ? t('Not sent yet: %d. Whoever signs out here loses that. Sign out?', n) : f.dataset.sure)) f.submit()
+    })
     if (!f.dataset.sure || confirm(f.dataset.sure)) team(f.closest('.page'), f)
   })
   const links = { teammate: { open: true, shown: true }, computer: { user: at.me, use: 'computer' }, phone: { user: at.me, use: 'phone' } }
@@ -262,7 +265,7 @@
       if (m) gone(m)
       store((s) => s.delete(id))
     },
-    unsay: (m) => { const x = { ...m, off: true }; out.push(x); keep(x, { off: true }); flush() },
+    unsay: (m) => { const x = { ...m, off: true, sent: true }; out.push(x); keep(x, { off: true }); flush() },
     seen: (c, ids) => { const all = seen.get(c) ?? new Set(); seen.set(c, all); ids.forEach((id) => { all.add(id); saw.add(id) }); look(); tidy(unseen.filter((id) => id !== c)) },
     older: async (id, before, to) => { const d = took(await ask('/api/chat?' + new URLSearchParams({ id, before: before ?? '', to: to ?? '' }))); remember(); return d },
     files: async (id) => (await ask('/api/files?' + new URLSearchParams({ id }))).msgs,
@@ -273,16 +276,17 @@
     share: async (l) => { ask('/api/invites/given', { link: l.link }).catch(() => {}); if (phone && navigator.share) try { return void await navigator.share({ url: l.link }) } catch (e) { if (e.name === 'AbortError') return } await copy(l.link); return 'copied' },
     copy, file: (f) => { const a = Object.assign(document.createElement('a'), { href: f.url, download: f.n }); a.click() },
     project: async (name, who) => { const d = await ask('/api/project', { name, who }); app.take(took({ chats: d.chats })); return d.id },
-    start: () => { location.href = '/start' }, team,
+    start: () => { location.href = '/start' }, about: team,
   }
 
   // ---- Start
   if (shell) addEventListener('contextmenu', (e) => { if (!e.target.closest('input,textarea') && getSelection().isCollapsed) e.preventDefault() }) // it says “Reload”
   app = window.baton = Object.assign(Baton(root, host), { open })
-  app.take(took(at.news))
-  if (old) {
+  if (!old) app.take(took(at.news))
+  else {
+    // What was kept last is newer than the page
     const d = await shelf().then((c) => c.match('/messages')).then((r) => r?.json()).catch(() => null)
-    if (d?.me === at.me) app.take(d)
+    app.take(d?.me === at.me ? d : took(at.news))
     const [, kind, id] = /^\/([cm])\/(.+)/.exec(location.pathname) ?? [], what = id && decodeURIComponent(id)
     at.open = kind === 'c' && app.has(what) ? { c: what } : kind === 'm' && app.msg(what) ? { c: app.msg(what).c, m: what } : {}
     at.tab = ''; app.line(false)
@@ -295,13 +299,13 @@
       if (me !== at.me || out.some((x) => x.id === m.id)) continue
       if (app.msg(m.id) && !off) { store((s) => s.delete(m.id)); continue } // it did arrive
       if (!fail) out.push(Object.assign(m, { tried: true, off }))
-      if (off) app.take({ drop: [m.id] })
+      if (off) app.take(m.sent ? { msgs: [{ ...m, gone: true }] } : { drop: [m.id] })
       else { pictures(m); app.take({ msgs: [{ ...m, wait: fail ? undefined : true, fail }] }) }
     }
     flush()
   })
   // It is opened without a connection some day, perhaps the next time
-  if (shelf && !old && 'serviceWorker' in navigator) { remember(); shelf().then(async (c) => { if (!await c.match('/')) { const r = await fetch('/', { headers: { Accept: 'text/html' } }); if (r.headers.get('Baton-App')) await c.put('/', r) } }).catch(() => {}) }
+  if (shelf && !old && 'serviceWorker' in navigator) { remember(true); shelf().then(async (c) => { if (!await c.match('/')) { const r = await fetch('/', { headers: { Accept: 'text/html' } }); if (r.headers.get('Baton-App')) await c.put('/', r) } }).catch(() => {}) }
   listen(); if (at.tab) app.ready(); tidy(); if (able) told2()
   if (!phone && document.activeElement === document.body) $('.home', root).focus({ preventScroll: true }) // so that the keys work from the start
   for (const e of ['visibilitychange', 'focus']) (e === 'focus' ? window : document).addEventListener(e, () => { if (host.awake()) { app.see(); alive() } })

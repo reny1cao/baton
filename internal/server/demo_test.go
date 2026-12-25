@@ -43,7 +43,7 @@ func TestDemo(t *testing.T) {
 
 	names := map[string]string{"dana": "Dana", "alex": "Alex", "mei": "Mei", "lin": say("林一")}
 	pay, web := "p/jie-zhang", "p/guan-wang"
-	who := map[string][]string{pay: {"dana", "alex", "mei", "lin"}, web: {"dana", "mei", "lin"}}
+	who := map[string][]string{pay: {"dana", "alex", "mei", "lin"}, web: {"dana", "alex", "mei", "lin"}}
 	type said struct {
 		id, c, f, at, x string
 		ai, step, open  bool // open: Lin has not seen it
@@ -96,6 +96,13 @@ func TestDemo(t *testing.T) {
 			s.mu.Unlock()
 		} else {
 			s.deliver(e)
+			if e.In == wire.Everyone { // the hub writes it down for the whole team, also for those who come later
+				e.V, e.At, e.Thread = 1, time.Now().UTC().Format(time.RFC3339), e.ID
+				data, _ := wire.Encode(&e)
+				s.mu.Lock()
+				s.put(recordUser, &post{box: "inbox", from: m.f, data: string(data)})
+				s.mu.Unlock()
+			}
 		}
 		s.mu.Lock()
 		defer s.mu.Unlock()

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"hash/crc32"
 	"html/template"
 	"image"
 	_ "image/gif"
@@ -117,14 +118,15 @@ type looking struct {
 	team  *client.Team
 	talks []*client.Talk
 	// The colours of the projects, by conversation.
-	hues map[string]int
+	hues map[string]int // of the projects
 }
 
 func (h *Hub) conversations(v *view, b *client.Board) *looking {
 	l := &looking{Hub: h, v: v, b: b, team: h.team(), hues: map[string]int{}}
 	l.talks = b.Talks(v.Me.User, l.team)
 	// People have the first colours and projects the last, so that few look alike.
-	groups := slices.DeleteFunc(slices.Clone(l.talks), func(x *client.Talk) bool { return x.Kind != client.Group })
+	// What the whole team is in has the same for everybody, whatever else each of them has.
+	groups := slices.DeleteFunc(slices.Clone(l.talks), func(x *client.Talk) bool { return x.Kind != client.Group || !strings.HasPrefix(x.ID, "p/") })
 	began := func(x *client.Talk) string {
 		if x.Opened == "" && len(x.Msgs) > 0 {
 			return x.Msgs[0].When()
@@ -134,6 +136,11 @@ func (h *Hub) conversations(v *view, b *client.Board) *looking {
 	slices.SortStableFunc(groups, func(a, b *client.Talk) int { return strings.Compare(began(a), began(b)) })
 	for i, x := range groups {
 		l.hues[x.ID] = 6 - i%7
+	}
+	for _, x := range l.talks {
+		if _, there := l.hues[x.ID]; !there && x.Kind == client.Group {
+			l.hues[x.ID] = int(crc32.ChecksumIEEE([]byte(x.ID)) % 7)
+		}
 	}
 	has := func(id string) bool {
 		return slices.ContainsFunc(l.talks, func(x *client.Talk) bool { return x.ID == id })
@@ -312,7 +319,7 @@ func (l *looking) line(m, before *wire.Msg, x *client.Talk) line {
 	if e.Kind == wire.Claim && strings.HasPrefix(e.Re, "h-") {
 		y.Takes = e.Re
 	}
-	if e.In == wire.OwnAI && e.Origin == nil && !e.Quote {
+	if q := l.b.ByID[e.Re]; e.In == wire.OwnAI && q != nil && client.Picks(m, q) {
 		y.Picks = e.Re
 	}
 	if l.quotes(m, before, x) {
@@ -693,6 +700,23 @@ func (h *Hub) events(w http.ResponseWriter, r *http.Request, v *view, b *client.
 			return nil
 		}
 		h.live.tab(id, v.Me.User) // still in use
+		// A page that hears nothing takes the connection for dead, and makes another.
+		still, quiet := context.WithCancel(ctx)
+		beats := make(chan struct{})
+		go func() {
+			defer close(beats)
+			for t := time.NewTicker(9 * time.Second); ; {
+				select {
+				case <-t.C:
+					if !write("event: here\ndata: 1\n\n") {
+						cancel()
+					}
+				case <-still.Done():
+					t.Stop()
+					return
+				}
+			}
+		}()
 		// Until there is mail, somebody has read something, or a device joins.
 		wait, stop := context.WithCancel(ctx)
 		go func() {
@@ -706,6 +730,8 @@ func (h *Hub) events(w http.ResponseWriter, r *http.Request, v *view, b *client.
 		}()
 		b.WaitAfter(wait, 25*time.Second, board)
 		stop()
+		quiet()
+		<-beats
 	}
 	return nil
 }
