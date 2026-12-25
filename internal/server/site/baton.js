@@ -1,4 +1,5 @@
-// The pages around the conversations: an invite, connecting a computer, the team.
+// What the conversations and the pages around them share, and those pages: an invite,
+// connecting a computer, the team.
 'use strict'
 const $ = (s, at = document) => at.querySelector(s), all = (s, at = document) => [...at.querySelectorAll(s)]
 const show = (el, on = true) => { if (el) el.hidden = !on }
@@ -10,6 +11,25 @@ const send = async (path, body, method = 'POST') => {
   return d
 }
 const wrong = (el, e) => { el.textContent = e.status ? e.message : zh ? '连不上团队的服务器，请再试一次。' : 'The team server does not answer. Try again.'; show(el) }
+
+// What is put into a Chinese sentence has a gap where Chinese meets Latin letters or digits, and no other (words.go).
+const word = (c) => /[\p{L}\p{N}]/u.test(c ?? ''), han = (c) => /\p{Script=Han}/u.test(c)
+const gap = (beside, x, written) => !word(beside) && written || word(beside) && word(x) && han(beside) !== han(x) ? ' ' : ''
+const put = (sentence, mark, what) => {
+  let out = '', rest = sentence, n = 0
+  for (let m; what.length > n && (m = mark.exec(rest)); n++) {
+    const x = String(what[n]), before = rest.slice(0, m.index), after = rest.slice(m.index + m[0].length)
+    if (!zh) { out += before + x; rest = after; continue }
+    out += before.replace(/ $/, ''); rest = after.replace(/^ /, '')
+    out += gap([...out].at(-1), [...x][0], before.endsWith(' ')) + x + gap([...rest][0], [...x].at(-1), after.startsWith(' '))
+  }
+  return out + rest
+}
+
+// ---- What was written and is not sent yet, kept on the device. null: this browser keeps nothing, as in a private window
+const drawer = new Promise((yes, no) => { const r = indexedDB.open('baton', 1); r.onupgradeneeded = () => r.result.createObjectStore('out', { keyPath: 'id' }); r.onsuccess = () => yes(r.result); r.onerror = () => no(r.error); setTimeout(no, 2000) })
+drawer.catch(() => {})
+const store = async (f) => { try { const s = (await drawer).transaction('out', 'readwrite').objectStore('out'), r = f(s); return await new Promise((yes) => { r.onsuccess = () => yes(r.result); r.onerror = () => yes(null) }) } catch { return null } }
 
 async function copy(text, button) {
   try { await navigator.clipboard.writeText(text) } catch {
@@ -46,7 +66,7 @@ if (join) {
     for (const [k, on] of Object.entries({ by: !!i.by, noby: !i.by, ask: !!i.ask, people: !!people.length })) all(`[data-if=${k}]`, el).forEach((x) => show(x, on))
     // § stands for the person who invited.
     const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
-    while (walk.nextNode()) walk.currentNode.data = walk.currentNode.data.replaceAll('§', i.by || '').replaceAll('¤', i.name || '')
+    while (walk.nextNode()) walk.currentNode.data = put(put(walk.currentNode.data, /§/, [i.by || '']), /¤/, [i.name || ''])
     all('[data-fill=faces]', el).forEach((x) => { x.replaceChildren(...people.map((p) => Object.assign(document.createElement('span'), { className: `av h${p.Hue}${p.Two ? ' two' : ''}`, textContent: p.Initials, title: p.Name }))) })
   }
   const enter = async (el, name) => {
@@ -116,8 +136,8 @@ if (start && !('done' in start.dataset)) {
 }
 
 // ---- Notifications on this device. They are turned on in the conversations as well (site.js).
-const alerts = $('#alerts')
-if (alerts) {
+// after hears when that changed.
+const bell = (alerts, after) => {
   const able = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window && alerts.dataset.key
   const state = (name) => all('[data-when]', alerts).forEach((d) => show(d, d.dataset.when === name))
   const bytes = (s) => Uint8Array.from(atob(s.replaceAll('-', '+').replaceAll('_', '/')), (c) => c.charCodeAt(0))
@@ -130,7 +150,7 @@ if (alerts) {
   }
   alerts.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-alerts]'); if (!b) return
-    const oops = $('.wrong'); show(oops, false); b.disabled = true
+    const oops = $('.wrong', alerts.closest('.info')); show(oops, false); b.disabled = true
     try {
       if (b.dataset.alerts === 'on') {
         if (await Notification.requestPermission() !== 'granted') return see()
@@ -142,7 +162,7 @@ if (alerts) {
         const sub = await (await navigator.serviceWorker.getRegistration())?.pushManager.getSubscription()
         if (sub) { await tell(sub, 'DELETE').catch(() => {}); await sub.unsubscribe() }
       }
-      see()
+      see(); after?.()
     } catch (err) { wrong(oops, err.status ? err : { status: 1, message: (zh ? '这个浏览器没能打开通知。它的原因：' : 'This browser could not turn them on. Its reason: ') + err.message }) } finally { b.disabled = false }
   })
   see()

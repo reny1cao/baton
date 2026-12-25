@@ -29,7 +29,7 @@ const soon = async (f) => { for (let i = 0; i < 60; i++) { const x = await f(); 
   // rung is the push that the hub would send, see push.go.
   const rung = async (more) => {
     const { count, rings } = await api('/api/now?lang=zh'), r = rings.at(-1)
-    await cdp.send('ServiceWorker.deliverPushMessage', { origin: HOST, registrationId, data: JSON.stringify({ web_push: 8030, app_badge: String(count), notification: { title: r.title, body: r.body, navigate: HOST + '/c/' + encodeURIComponent(r.talk), tag: r.talk, lang: 'zh', data: { talk: r.talk, id: r.id, options: r.options, reply: '回复', failed: '没发出去' } } }) })
+    await cdp.send('ServiceWorker.deliverPushMessage', { origin: HOST, registrationId, data: JSON.stringify({ web_push: 8030, app_badge: String(count), notification: { title: r.title, body: r.body, navigate: HOST + '/c/' + encodeURIComponent(r.talk), tag: r.talk, lang: 'zh', data: { me: 'lin', talk: r.talk, id: r.id, options: r.options, reply: '回复', failed: '没发出去' } } }) })
     return r
   }
   const shown = () => worker.evaluate(async () => (await self.registration.getNotifications()).map((n) => ({ title: n.title, body: n.body, tag: n.tag, actions: n.actions.map((a) => [a.action, a.type, a.title]) })))

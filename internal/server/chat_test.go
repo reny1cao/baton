@@ -190,8 +190,10 @@ func TestTwoPeopleWriteToEachOther(t *testing.T) {
 	if _, text := dana.get("/api/find?q=noon"); strings.Contains(text, "noon") {
 		t.Error(text)
 	}
-	if code, _ := dana.ask("/api/unsay", map[string]string{"id": "n-aaaaaaaa"}); code != 400 {
-		t.Error(code)
+	// Nor can they take it back. They do not even learn that it is there.
+	dana.ask("/api/unsay", map[string]string{"id": "n-aaaaaaaa"})
+	if _, text = alex.get("/api/chat?id=renyi"); into[news](t, text).line("n-aaaaaaaa").Gone {
+		t.Error(text)
 	}
 	// Renyi takes back what they said. It is gone for Alex as well.
 	if code, text := renyi.ask("/api/unsay", map[string]string{"id": "n-aaaaaaaa"}); code != 200 {
@@ -289,7 +291,7 @@ func TestAProjectWithEveryone(t *testing.T) {
 	}
 	// All that is in a page's program is in the reader's language.
 	renyi.cookie += "; lang=zh"
-	if renyi.open("/"); renyi.state.Words["Let my AI go on with it"] == "" || renyi.state.News.chat("@ai").N != "我的 AI" {
+	if renyi.open("/"); renyi.state.Words["Let my AI continue"] == "" || renyi.state.News.chat("@ai").N != "我的 AI" {
 		t.Error("not in Chinese")
 	}
 	if _, text := renyi.ask("/api/project", map[string]any{"name": "Check out", "who": []string{"alex"}}); !strings.Contains(text, "已经") {
@@ -513,4 +515,132 @@ func TestTakenAndTakenBack(t *testing.T) {
 	if err := h.claim("alex", "h-cccccccc", "alex", true); err == nil || !strings.Contains(err.Error(), "picked this up a moment ago") {
 		t.Error("taken back after it was picked up:", err)
 	}
+}
+
+// Whoever left gets nothing more, and nor does somebody with a similar name who came after them.
+func TestWritingToSomebodyWhoLeft(t *testing.T) {
+	mail, h, hub := harbor(t)
+	renyi, alex := at(t, hub, "renyi", "/"), at(t, hub, "alex", "/")
+	_, text := renyi.ask("/api/project", map[string]any{"name": "Secret", "who": []string{"alex"}})
+	room := into[struct{ ID string }](t, text).ID
+	if room != "" && !strings.HasPrefix(room, "n-") {
+		t.Fatal(text)
+	}
+	if _, err := h.signOut(t.Context(), "alex", ""); err != nil {
+		t.Fatal(err)
+	}
+	h.mu.Lock()
+	h.state.Members = append(h.state.Members, client.Member{User: "alexa", Name: "Alexa Kim", JoinedAt: time.Now().UTC().Format(time.RFC3339)})
+	h.mu.Unlock()
+	mail.mu.Lock()
+	mail.boxes["alexa"] = &postbox{}
+	before := len(mail.boxes["alex"].mail)
+	mail.mu.Unlock()
+	if code, text := renyi.ask("/api/send", map[string]any{"id": "n-aaaaaaaa", "c": "alex", "x": "Only for you"}); code != 400 || !strings.Contains(text, "not on the team any more") {
+		t.Error(code, text)
+	}
+	if code, text := renyi.ask("/api/send", map[string]any{"id": "n-bbbbbbbb", "c": room, "x": "Now without Alex"}); code == 200 {
+		t.Error("there is nobody left in it:", text)
+	}
+	mail.mu.Lock()
+	if len(mail.boxes["alexa"].mail) != 0 || len(mail.boxes["alex"].mail) != before {
+		t.Error("it went to somebody")
+	}
+	mail.mu.Unlock()
+	if _, text := renyi.get("/api/chat?id=" + room); !slices.Equal(into[news](t, text).chat(room).Who, []string{"renyi"}) {
+		t.Error(text)
+	}
+	if code, _ := alex.get("/api/chat?id=renyi"); code != 401 && code != 403 {
+		t.Error(code)
+	}
+}
+
+func TestTakenBackBeforeItArrives(t *testing.T) {
+	_, _, hub := harbor(t)
+	renyi, alex := at(t, hub, "renyi", "/"), at(t, hub, "alex", "/")
+	if code, text := renyi.ask("/api/unsay", map[string]string{"id": "n-aaaaaaaa"}); code != 200 {
+		t.Error(code, text)
+	}
+	if code, text := renyi.ask("/api/send", map[string]any{"id": "n-aaaaaaaa", "c": "alex", "x": "Too late"}); code != 410 {
+		t.Error(code, text)
+	}
+	renyi.ask("/api/send", map[string]any{"all": []map[string]any{{"id": "n-aaaaaaaa", "c": "alex", "x": "Too late"}, {"id": "n-bbbbbbbb", "c": "alex", "x": "First"}, {"id": "n-cccccccc", "c": "alex", "x": "Second"}}})
+	_, text := alex.get("/api/chat?id=renyi")
+	if n := into[news](t, text); len(n.Msgs) != 2 || n.Msgs[0].X != "First" || n.Msgs[1].X != "Second" {
+		t.Error(text)
+	}
+}
+
+// A handoff that was taken back takes its files with it.
+func TestTheFilesOfWhatWasTakenBack(t *testing.T) {
+	mail, _, hub := harbor(t)
+	alex, renyi := at(t, hub, "alex", "/"), at(t, hub, "renyi", "/")
+	h := wire.Envelope{ID: "h-aaaaaaaa", Kind: wire.Handoff, From: "alex", To: []string{"renyi"}, Packet: &wire.Packet{Title: "Salaries"}}
+	mail.deliver(h)
+	mail.mu.Lock()
+	mail.blobs["b"] = []byte("secret")
+	for _, u := range []string{"alex", "renyi"} {
+		for _, p := range mail.boxes[u].mail {
+			p.files = []obj{{"type": "text/plain", "name": "salaries.txt", "disposition": "attachment", "blobId": "b", "size": 6}}
+		}
+	}
+	mail.mu.Unlock()
+	if _, text := renyi.get("/m/h-aaaaaaaa/0"); text != "secret" {
+		t.Fatal(text)
+	}
+	if _, text := renyi.get("/api/find?q=salaries.txt"); into[news](t, text).line("h-aaaaaaaa") == nil {
+		t.Error("a file is not found by its name:", text)
+	}
+	if code, text := alex.ask("/api/unsay", map[string]string{"id": "h-aaaaaaaa"}); code != 200 {
+		t.Fatal(code, text)
+	}
+	if code, text := renyi.get("/m/h-aaaaaaaa/0"); code != 404 {
+		t.Error(code, text)
+	}
+	if _, text := renyi.get("/api/find?q=salaries"); len(into[news](t, text).Msgs) != 0 {
+		t.Error(text)
+	}
+}
+
+// Somebody comes back to more than a page is told of.
+func TestSoMuchThatOnlyTheEndIsRead(t *testing.T) {
+	mail, _, hub := harbor(t)
+	for i := range most + 20 {
+		mail.deliver(wire.Envelope{ID: "n-many" + fmt.Sprintf("%04d", i), Kind: wire.Note, From: "alex", To: []string{"renyi"}, Body: "x"})
+	}
+	renyi := at(t, hub, "renyi", "/c/alex")
+	c := renyi.state.News.chat("alex")
+	if len(c.New) != most || c.New[0] != "n-many0020" {
+		t.Fatal(len(c.New), c.New[0])
+	}
+	renyi.ask("/api/seen", map[string]any{"c": "alex", "ids": c.New})
+	if _, text := renyi.get("/api/chat?id=alex"); len(into[news](t, text).chat("alex").New) != 0 {
+		t.Error("what came before is new for ever")
+	}
+	alex := at(t, hub, "alex", "/c/renyi")
+	if m := alex.state.News.Msgs; m[len(m)-1].Seen != 1 {
+		t.Errorf("%+v", m[len(m)-1])
+	}
+}
+
+// After the hub was started again a page goes on where it was, without being loaded again.
+func TestAPageGoesOnAfterTheHubStarted(t *testing.T) {
+	mail, h, hub := harbor(t)
+	for i := range 60 {
+		mail.deliver(wire.Envelope{ID: "n-many" + fmt.Sprintf("%04d", i), Kind: wire.Note, From: "renyi", To: []string{"alex"}, Body: "x"})
+	}
+	renyi := at(t, hub, "renyi", "/")
+	clear(h.live.tabs)
+	_, text := renyi.get("/api/open?c=alex&to=n-many0005")
+	d := into[struct {
+		Tab, Version string
+		Now          int64
+		News         news
+	}](t, text)
+	if d.Tab == "" || d.Now == 0 || d.Version != h.site.mark || d.News.line("n-many0005") == nil || !d.News.chat("alex").Asked || d.News.chat("dana") == nil {
+		t.Fatal(text[:200])
+	}
+	renyi.tab, renyi.last = d.Tab, "0"
+	mail.deliver(wire.Envelope{ID: "n-aaaaaaaa", Kind: wire.Note, From: "alex", To: []string{"renyi"}, Body: "One"})
+	renyi.listen(func(n news) bool { return n.line("n-aaaaaaaa") != nil })
 }

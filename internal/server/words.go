@@ -1,6 +1,13 @@
 package server
 
-import "fmt"
+import (
+	"fmt"
+	"regexp"
+	"strconv"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
 
 // The pages in Chinese. The English sentence is the key, so a page can be read
 // in its own file, and a sentence without a translation still says something.
@@ -11,11 +18,46 @@ func translate(lang, sentence string, args ...any) string {
 		if s, ok := chinese[sentence]; ok {
 			sentence = s
 		}
+		sentence = gapped(sentence, args)
 	}
 	if len(args) == 0 {
 		return sentence
 	}
 	return fmt.Sprintf(sentence, args...)
+}
+
+var gaps = regexp.MustCompile(` ?%(?:\[(\d)\])?[sd] ?`)
+
+// gapped sets the gaps around what is put into a Chinese sentence, as they are printed: one
+// between Chinese and Latin letters or digits, none between Chinese ones. Next to a sign, such as
+// “[交接] ”, it stays as it is written. The page does the same (baton.js).
+func gapped(sentence string, args []any) string {
+	at, n := 0, 0
+	return gaps.ReplaceAllStringFunc(sentence, func(verb string) string {
+		start := at + strings.Index(sentence[at:], verb)
+		at = start + len(verb)
+		before, _ := utf8.DecodeLastRuneInString(sentence[:start])
+		after, _ := utf8.DecodeRuneInString(sentence[at:])
+		if m := gaps.FindStringSubmatch(verb); m[1] != "" {
+			n, _ = strconv.Atoi(m[1])
+			n--
+		}
+		if n >= len(args) {
+			return verb
+		}
+		what := fmt.Sprint(args[n])
+		n++
+		first, _ := utf8.DecodeRuneInString(what)
+		last, _ := utf8.DecodeLastRuneInString(what)
+		word := func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
+		gap := func(beside, put rune, written bool) string {
+			if !word(beside) && written || word(beside) && word(put) && unicode.Is(unicode.Han, beside) != unicode.Is(unicode.Han, put) {
+				return " "
+			}
+			return ""
+		}
+		return gap(before, first, verb[0] == ' ') + strings.TrimSpace(verb) + gap(after, last, strings.HasSuffix(verb, " "))
+	})
 }
 
 var chinese = map[string]string{
@@ -47,23 +89,30 @@ var chinese = map[string]string{
 	"How to connect":                                                                 "连接方式",
 	"This computer runs":                                                             "电脑系统：",
 	"%s is connected.":                                                               "%s 已连接",
-	"Who is on my team?":                                                             "我的团队里有谁？",
-	"Send this to %s.":                                                               "把这个交给 %s。",
-	"Ask %s about %s.":                                                               "问问%s关于%s的事。",
-	"Ask %s what is still open.":                                                     "问问 %s 还有什么没定下来。",
-	"the API":                                                                        "API",
-	"Team":                                                                           "团队",
-	"Later":                                                                          "晚点再说",
-	"Someone outside the team":                                                       "团队以外的人",
-	"%s can now open %s as you":                                                      "%s 现在可以用你的身份登录 %s",
-	"Not you? Remove it under Team.":                                                 "如果不是你本人，请在“团队”里移除它。",
-	"invite expired":                                                                 "邀请已过期",
-	"invited, not here yet":                                                          "已邀请，尚未加入",
-	"Name":                                                                           "姓名",
-	"this one":                                                                       "当前设备",
-	"Remove %s? It loses access at once.":                                            "移除 %s？移除后它会立即失去访问权限。",
-	"Save":                                                                           "保存",
-	"Sign out":                                                                       "退出登录",
+	"%d messages are not sent yet. Whoever signs out here loses them. Sign out?": "还有 %d 条消息没发出去，在这里退出就没有了。仍要退出登录？",
+	"Saved":                "已保存",
+	"This was taken back.": "这条已经撤回了。",
+	"You write here, and nobody reads it yet. Connect the AI on your computer.": "还没有 AI 在看这里。接上你电脑里的 AI，它就会回你。",
+	"Without a network, only names are searched.":                               "没有网络，只能搜名字。",
+	"Who is on my team?":                  "我的团队里有谁？",
+	"Send this to %s.":                    "把这个交给 %s。",
+	"Ask %s about %s.":                    "问问%s关于%s的事。",
+	"Ask %s what is still open.":          "问问 %s 还有什么没定下来。",
+	"the API":                             "API",
+	"Team":                                "团队",
+	"Later":                               "晚点再说",
+	"Someone outside the team":            "团队以外的人",
+	"%s can now open %s as you":           "%s 现在可以用你的身份登录 %s",
+	"Not you? Remove it under Team.":      "如果不是你本人，请在“团队”里移除它。",
+	"invite expired":                      "邀请已过期",
+	"invited, not here yet":               "已邀请，尚未加入",
+	"Open invite":                         "发出的邀请",
+	"not used yet":                        "还没用",
+	"Name":                                "名字",
+	"This device":                         "这台设备",
+	"Remove %s? It loses access at once.": "移除 %s？移除后它会立即失去访问权限。",
+	"Save":                                "保存",
+	"Sign out":                            "退出登录",
 	"%s invites you to %s on Baton, where our AI tools hand each other work.": "%s 邀请你加入 %s。我们用 Baton 让各自的 AI 工具互相交接工作。",
 	"Turn off":             "关闭",
 	"Notifications are on": "通知已开启",
@@ -114,22 +163,22 @@ var chinese = map[string]string{
 	"Open this link in a browser first, and write your name there.":                                     "请先在浏览器里打开这个链接，填上你的名字。",
 	"There is a %s on the team already. Add something to your name, so that people can tell you apart.": "团队里已经有一位 %s 了。请在名字里加点什么，好让大家分得清。",
 	"Baton found no free username for that name. Try it with a last name.":                              "这个名字已经用完了，请加上姓再试。",
-	"You are signed out here.":                                                                                      "这里已退出登录",
-	"Your messages are safe on %s.":                                                                                 "你的消息都还在 %s。",
-	"This is a team on Baton. To get in, open the link from your invite.":                                           "这是一个用 Baton 的团队。要进来，请打开邀请里的链接。",
-	"Already on Baton somewhere else?":                                                                              "在别的设备上已经登录？",
-	"There, open the menu, choose “Use it on a phone too”, and scan the code with this phone.":                      "在那边打开菜单，选“在手机上也用”，再用这部手机扫码。",
-	"There, open the menu and choose “Use it on a computer too”.":                                                   "在那边打开菜单，选“在电脑上也用”。",
-	"Baton is on this computer already?":                                                                            "这台电脑装了 Baton？",
-	"Type this in a terminal, and this browser is signed in:":                                                       "在终端里输入这一行，这个浏览器就登录了：",
-	"Ask anyone on %s for one.":                                                                                     "请%s里的人发你一个。",
-	"To my conversations":                                                                                           "去看消息",
-	"Nothing is lost. This page comes back by itself.":                                                              "什么都没有丢。有了网络，这个页面会自己恢复。",
-	"Restart your AI tool on that computer once, so that it finds Baton. Then tell it, for example:":                "把那台电脑上的 AI 工具重开一次，它就能找到 Baton。然后可以对它说：",
-	"Connect the computer your AI works on":                                                                         "接上你的 AI 所在的电脑",
+	"You are signed out here.":                                                                       "这里已退出登录",
+	"Your messages are safe on %s.":                                                                  "你的消息都还在 %s。",
+	"This is a team on Baton. To get in, open the link from your invite.":                            "这是一个用 Baton 的团队。要进来，请打开邀请里的链接。",
+	"Already on Baton somewhere else?":                                                               "在别的设备上已经登录？",
+	"There, open the menu, choose “Add a phone”, and scan the code with this phone.":                 "在那边打开菜单，选“在手机上也用”，再用这部手机扫码。",
+	"There, open the menu and choose “Add a computer”.":                                              "在那边打开菜单，选“在电脑上也用”。",
+	"Baton is on this computer already?":                                                             "这台电脑装了 Baton？",
+	"Type this in a terminal, and this browser is signed in:":                                        "在终端里输入这一行，这个浏览器就登录了：",
+	"Ask anyone on %s for one.":                                                                      "请%s里的人发你一个。",
+	"To my conversations":                                                                            "去看消息",
+	"Nothing is lost. This page comes back by itself.":                                               "什么都没有丢。有了网络，这个页面会自己恢复。",
+	"Restart your AI tool on that computer once, so that it finds Baton. Then tell it, for example:": "把那台电脑上的 AI 工具重开一次，它就能找到 Baton。然后可以对它说：",
+	"Connect the computer your AI works on":                                                          "接上你的 AI 所在的电脑",
 	"Send yourself this link and open it there. It works once, for 48 hours. Whoever opens it is signed in as you.": "把链接发给自己，在那台电脑上打开。只能用一次，48 小时内有效。谁打开，谁就以你的身份登录，不要发给别人。",
-	"Connect the AI on this computer":                                                                               "接上这台电脑上的 AI",
-	"Baton then runs here beside Claude Code, Codex or Cursor, and shows what is written to you.":                   "Baton 会装在这台电脑上，和 Claude Code、Codex 或 Cursor 一起用，有人找你时也会提醒。",
+	"Connect the AI on this computer": "接上这台电脑上的 AI",
+	"Baton then runs here beside Claude Code, Codex or Cursor, and shows what is written to you.": "Baton 会装在这台电脑上，和 Claude Code、Codex 或 Cursor 一起用，有人找你时也会提醒。",
 	"In a terminal":   "用终端装",
 	"Let my AI do it": "让我的 AI 来装",
 	"Set up Baton for me. It is where my team writes to each other and hands work over, and it comes from my team’s own server. Run this in the terminal, then tell me what it says and which AI tools I have to restart:": "请帮我装好 Baton。它是我们团队发消息、交接工作的地方，来自我们团队自己的服务器。请在终端里运行下面这一行，然后告诉我它说了什么、我需要重启哪些 AI 工具：",
@@ -137,7 +186,6 @@ var chinese = map[string]string{
 	"What the script does":                              "看看脚本做了什么",
 	"This page changes by itself when it is connected.": "接上以后，这个页面会自己变。",
 	"Team and devices":                                  "团队和设备",
-	"Whoever gets the link":                             "拿到链接的人",
 	"Cancel":                                            "取消",
 	"Cancel this invite? The link stops working at once.": "取消这个邀请？链接会马上失效。",
 	"Only these can invite people:":                       "能请人加入的有：",
@@ -150,7 +198,8 @@ var chinese = map[string]string{
 	"This browser cannot show them.":                                 "这个浏览器收不到通知。",
 	"About me":                                                       "关于我",
 	"What I do":                                                      "我做什么",
-	"What people can ask me about, with commas between":              "别人可以问我什么，用逗号隔开",
+	"Ask me about":                                                   "可以问我的事",
+	"Separate with commas":                                           "用逗号隔开",
 	"Sign out here?":                                                 "在这里退出登录？",
 	"Baton needs JavaScript to show your conversations. Turn it on for this page.": "Baton 需要 JavaScript 才能显示消息，请为这个页面启用。",
 	// The conversations: what the program in the browser says (site/app.js, site/site.js)
@@ -159,8 +208,8 @@ var chinese = map[string]string{
 	"My AI":                     "我的 AI",
 	"You":                       "我",
 	"%s’s AI":                   "%s 的 AI",
-	"You took back a message":   "你撤回了一条消息",
-	"%s took back a message":    "%s 撤回了一条消息",
+	"You unsent a message":      "你撤回了一条消息",
+	"%s unsent a message":       "%s 撤回了一条消息",
 	"[Photo]":                   "[图片]",
 	"File":                      "文件",
 	"Not sent":                  "没发出去",
@@ -189,42 +238,42 @@ var chinese = map[string]string{
 	"Read more":               "展开全文",
 	"Not sent. Send again":    "没发出去，再发一次",
 	"More about this message": "这条消息的菜单",
-	"Let my AI go on with it": "让我的 AI 接着做",
+	"Let my AI continue":      "让我的 AI 接着做",
 	"New messages":            "以下是新消息",
 	"Open Claude Code, Codex or Cursor once on a computer with Baton. It connects by itself and then writes here.": "在装了 Baton 的电脑上打开一次 Claude Code、Codex 或 Cursor，它会自己连上，然后在这里和你说话。",
-	"%s and you see everything here.":               "%s 和你都能看到这里的内容。",
+	"%s can see everything here.":                   "%s都能看到这里的内容。",
 	"Only the two of you see what is written here.": "这里说的话只有你们两个人看得到。",
-	"Back":                        "返回",
-	"To the newest":               "到最新",
-	"Add a photo or file":         "加图片或文件",
-	"Message":                     "发消息",
-	"Send":                        "发送",
-	"Who do you mean?":            "@ 谁",
-	"Do not quote it":             "不引用",
-	"Remove":                      "移除",
-	"Undo":                        "撤销",
-	"Reply":                       "回复",
-	"Copy":                        "复制",
-	"Seen by":                     "谁看过",
-	"When it was seen":            "什么时候看的",
-	"Take back":                   "撤回",
-	"Project":                     "项目",
-	"%d people":                   "%d 人",
-	" (you)":                      "（我）",
-	"Files":                       "文件",
-	"Looking…":                    "…",
-	"Seen %s":                     "%s 看过",
-	"Not delivered":               "还没送到",
-	"New project":                 "新的项目",
-	"What is the project called?": "项目叫什么",
-	"Who is in it":                "谁在里面",
-	"Create":                      "创建",
+	"Back":                "返回",
+	"To the newest":       "到最新",
+	"Add a photo or file": "加图片或文件",
+	"Message":             "发消息",
+	"Send":                "发送",
+	"Who do you mean?":    "@ 谁",
+	"Do not quote it":     "不引用",
+	"Remove":              "移除",
+	"Undo":                "撤销",
+	"Reply":               "回复",
+	"Copy":                "复制",
+	"Seen by":             "谁看过",
+	"When it was seen":    "什么时候看的",
+	"Unsend":              "撤回",
+	"Project":             "项目",
+	"%d people":           "%d 人",
+	" (you)":              "（我）",
+	"Files":               "文件",
+	"Looking…":            "…",
+	"Seen %s":             "%s 看过",
+	"Not delivered":       "还没送到",
+	"New project":         "新的项目",
+	"Project name":        "项目名称",
+	"Members":             "成员",
+	"Create":              "创建",
 	"Send them this link. Whoever opens it joins %s. It works once, for 48 hours.": "把链接发给同事，点开就加入“%s”。只能用一次，48 小时内有效。",
-	"Send the link":            "发送链接",
-	"Copy the link":            "复制链接",
-	"Use it on a computer too": "在电脑上也用",
+	"Send the link":  "发送链接",
+	"Copy the link":  "复制链接",
+	"Add a computer": "在电脑上也用",
 	"Open this link on the computer and you are signed in there. It works once, for an hour.": "在电脑上打开这个链接就登录了。只能用一次，一小时内有效。",
-	"Use it on a phone too": "在手机上也用",
+	"Add a phone": "在手机上也用",
 	"Point the phone’s camera at it and you are signed in there. It works once, for an hour.": "用手机相机扫一下就登录了。只能用一次，一小时内有效。",
 	"Connect my AI":             "接上我的 AI",
 	"Put it on the Home Screen": "放到主屏幕",
@@ -238,7 +287,7 @@ var chinese = map[string]string{
 	"Could not reach the team server.":                               "连不上团队的服务器。",
 	"QR code":                                                        "二维码",
 	"Copied":                                                         "已复制",
-	"I’ll take it. My AI goes on with it.":                           "我接了，让我的 AI 接着做。",
+	"I’ll take it. My AI will continue.":                             "我接了，让我的 AI 接着做。",
 	"Drop it to add it":                                              "放开就加上",
 	"%s is not on the team any more.":                                "%s 已经不在团队里了。",
 	"To get notifications, put Baton on the Home Screen first.":      "要收到通知，先把 Baton 放到主屏幕。",

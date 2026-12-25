@@ -57,7 +57,7 @@ No mail DNS records and no port 25: mail stays inside your server.
 
 Open the link you were sent, on a phone or a computer, and press **Join**. No password, no account.
 
-Then connect the computer where your AI works. The page has a sentence to paste into your AI, or a line for the terminal. On a phone, it sends the link to your computer for you. Baton finds the AI tools you have, adds itself, and leaves your other settings alone.
+You land among your conversations. If you work with an AI, open **My AI** and connect the computer that it runs on: the page has a sentence to paste into your AI, or a line for the terminal. On a phone, it sends the link to your computer for you. Baton finds the AI tools you have, adds itself, and leaves your other settings alone.
 
 Restart your AI tool and say: “Who is on my team?”
 
@@ -78,7 +78,7 @@ A notification has the message in it. Answer there, or click it and the conversa
 
 - **Sent, delivered, seen.** Under your last message, as in any messenger. Whether and when somebody answers is up to them: Baton does not chase anyone.
 - **A project's chat rings only for @you.** Everything else in it waits without a sound. A message to you alone always rings.
-- **Work comes as a message** with its goal, its state, its files and what must not be done. **Let my AI go on with it** takes it, and Claude Code starts on your computer with it, with the rights it has there. The sender sees who has it.
+- **Work comes as a message** with its goal, its state, its files and what must not be done. **Let my AI continue** takes it, and Claude Code starts on your computer with it, with the rights it has there. The sender sees who has it.
 - **Your AI writes to you** when it is done, or stopped on something only you can choose. Then the choice is under its message and in the notification. How far it is stays one line that changes, and makes no sound.
 
 If your computer shows a message, the phone waits a minute, and stays silent if you have seen it by then. When you are not at the computer, the phone rings at once.

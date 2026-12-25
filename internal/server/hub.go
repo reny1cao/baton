@@ -60,6 +60,8 @@ type invite struct {
 	By string `json:"by,omitempty"`
 	// What a link that members make for themselves is for. One of each works at a time.
 	Use string `json:"use,omitempty"`
+	// Somebody looked at it and did not give it to anybody. It is not listed.
+	Shown bool `json:"shown,omitempty"`
 }
 
 // spent is an invite that was used, so that its page can say so.
@@ -113,7 +115,8 @@ type Hub struct {
 	// Refuses what another website makes a browser send here.
 	sameSite *http.CrossOriginProtection
 
-	says sync.Map // a lock for each person, see saying
+	says   sync.Map // a lock for each person, see saying
+	unsaid sync.Map // when somebody took back what had not arrived yet, by user and message
 
 	mu     sync.Mutex // guards what follows
 	state  state
@@ -259,6 +262,8 @@ type inviteRequest struct {
 	Again bool `json:"again"`
 	// For whoever gets the link: they say themselves who they are.
 	Open bool `json:"open"`
+	// It is only shown so far, and not given to anybody.
+	Shown bool `json:"shown"`
 	// The member who asks. Empty: whoever runs the server.
 	by string
 	// For a link to oneself.
@@ -266,6 +271,16 @@ type inviteRequest struct {
 }
 
 func short(what, s string, most int) (string, error) {
+	// What nobody can see makes two names look like one. Only what joins a picture sign together may stay.
+	s = strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.Cf, r) && r != '\u200d' {
+			return -1
+		}
+		return r
+	}, s)
+	if !strings.ContainsFunc(s, func(r rune) bool { return unicode.IsGraphic(r) && !unicode.IsSpace(r) }) {
+		s = ""
+	}
 	if s = strings.TrimSpace(s); len([]rune(s)) > most || strings.ContainsFunc(s, func(r rune) bool { return unicode.IsControl(r) || r == '\u2028' || r == '\u2029' }) {
 		return "", refuse(400, "%s: one line of at most %d characters.", what, most)
 	}
@@ -377,13 +392,13 @@ func (h *Hub) Invite(ctx context.Context, r inviteRequest) (string, error) {
 		if i.User == user && i.Use == r.use {
 			same--
 		}
-		if i.User == user && i.Use == r.use && same <= 0 || expired(i) && (i.Use != "" || h.member(i.User) != nil || longGone(i)) {
+		if i.User == user && i.Use == r.use && same <= 0 || expired(i) && (i.Use != "" || i.Shown || h.member(i.User) != nil || longGone(i)) {
 			h.state.Invites = slices.Delete(h.state.Invites, at, at+1)
 		}
 	}
 	h.state.Invites = append(h.state.Invites, invite{
 		Hash: sha(token), User: user, Name: who.Name, Role: who.Role, Knows: who.Knows, Admin: who.Admin,
-		ExpiresAt: time.Now().Add(time.Duration(r.Hours) * time.Hour).UTC().Format(time.RFC3339), By: r.by, Use: r.use,
+		ExpiresAt: time.Now().Add(time.Duration(r.Hours) * time.Hour).UTC().Format(time.RFC3339), By: r.by, Use: r.use, Shown: r.Shown && r.Open,
 	})
 	// After the #, so the token never reaches a server log or a proxy.
 	return h.o.PublicURL + "/join#" + token, h.save()
@@ -728,6 +743,20 @@ func (h *Hub) api(w http.ResponseWriter, r *http.Request) (any, error) {
 			"link": link, "command": unix, "windows": windows, "user": b.User, "name": name, "hours": b.Hours, "qr": code, "size": size,
 			"text": h.inviteText(client.English, me.Name, link),
 		}, nil
+	case "POST /api/invites/given":
+		var b struct{ Link string }
+		if err := readBody(&b); err != nil {
+			return nil, err
+		}
+		_, token, _ := strings.Cut(b.Link, "#")
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		for n, i := range h.state.Invites {
+			if i.Hash == sha(token) && i.By == me.User {
+				h.state.Invites[n].Shown = false
+			}
+		}
+		return map[string]bool{"ok": true}, h.save()
 	case "GET /api/invites":
 		if !me.Admin {
 			return nil, refuse(403, "Only a team admin can manage other people.")
@@ -797,21 +826,36 @@ func (h *Hub) edit(me *client.Member, name, role *string, knows *[]string) error
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if m := h.member(me.User); m != nil {
-		m.Name, m.Role, m.Knows = me.Name, me.Role, me.Knows
+	m := h.member(me.User)
+	if m == nil {
+		return refuse(403, "You are not on this team.")
 	}
+	if me.Name != m.Name {
+		if err := h.oneOf(me.Name, me.User); err != nil {
+			return err
+		}
+	}
+	m.Name, m.Role, m.Knows = me.Name, me.Role, me.Knows
 	return h.save()
 }
 
 const onlyHere = "Only the computer that runs this team server can reach it for now. To let phones and teammates in, run deploy there again with --domain or --url."
 
+// oneOf refuses a name that somebody else has. It needs h.mu.
+func (h *Hub) oneOf(name, user string) error {
+	if slices.ContainsFunc(h.state.Members, func(m client.Member) bool { return m.User != user && strings.EqualFold(m.Name, name) }) {
+		return refuse(409, "There is a %s on the team already. Add something to your name, so that people can tell you apart.", name)
+	}
+	return nil
+}
+
 // newUser is a username for somebody new, that belongs to nobody and never did.
 func (h *Hub) newUser(ctx context.Context, name string) (string, error) {
 	h.mu.Lock()
-	same := slices.ContainsFunc(h.state.Members, func(m client.Member) bool { return strings.EqualFold(m.Name, name) })
+	err := h.oneOf(name, "")
 	h.mu.Unlock()
-	if same {
-		return "", refuse(409, "There is a %s on the team already. Add something to your name, so that people can tell you apart.", name)
+	if err != nil {
+		return "", err
 	}
 	try := usernamesFor(name)
 	last := firstOf(append(try, "member")...)
@@ -841,7 +885,7 @@ func (h *Hub) pending() (out []openInvite) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for _, i := range h.state.Invites {
-		if h.member(i.User) == nil && !longGone(i) {
+		if h.member(i.User) == nil && !longGone(i) && !i.Shown {
 			out = append(out, openInvite{i, expired(i)})
 		}
 	}

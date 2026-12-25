@@ -14,6 +14,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"regexp"
 	"strings"
 	"testing"
@@ -220,13 +221,52 @@ func TestAnInviteWithoutAName(t *testing.T) {
 	if code, text, _ := enter(two, "林一"); code != 200 || h.member("member2") == nil || h.member("member2").Name != "林一" {
 		t.Error(code, text)
 	}
-	if _, page, _ := surf(t, "GET", hub.URL+"/team", renyi, ""); !strings.Contains(page, "Whoever gets the link") {
+	team := func() string {
+		_, page, _ := surf(t, "GET", hub.URL+"/team", renyi, "", "Baton-Part", "1")
+		return page
+	}
+	if !strings.Contains(team(), "Open invite") {
 		t.Error("nobody sees that a link is still open")
 	}
 	user := h.pending()[0].User
 	submit(t, hub.URL+"/team/invites/"+user, renyi, "")
 	if code, _, _ := enter(three, "Mei"); code != 403 {
 		t.Error("it was taken back, and works:", code)
+	}
+	// One that was only looked at is not in the list, and works all the same once it was given to somebody.
+	four := invitation(t, hub.URL, "renyi", `{"open":true,"shown":true}`)
+	if strings.Contains(team(), "Open invite") {
+		t.Error("a link that nobody has is listed")
+	}
+	surf(t, "POST", hub.URL+"/api/invites/given", signedIn(t, hub, "alex"), `{"link":"/join#`+four+`"}`, "Sec-Fetch-Site", "same-origin")
+	if strings.Contains(team(), "Open invite") {
+		t.Error("somebody else gave it away")
+	}
+	surf(t, "POST", hub.URL+"/api/invites/given", renyi, `{"link":"/join#`+four+`"}`, "Sec-Fetch-Site", "same-origin")
+	if !strings.Contains(team(), "Open invite") {
+		t.Error("nobody sees that a link was given to somebody")
+	}
+	if code, text, _ := enter(four, "Mei"); code != 200 {
+		t.Error(code, text)
+	}
+}
+
+// Two people cannot be told apart by what nobody can see.
+func TestNobodyTakesTheNameOfSomebodyElse(t *testing.T) {
+	_, h, hub := harbor(t)
+	alex := signedIn(t, hub, "alex")
+	for name, want := range map[string]int{"Dana": 409, "dana": 409, "Da\u200bna": 409, "\u202eDana": 409, "\u200b": 400, "Alex Kim": 303, "Alex 👩\u200d💻": 303} {
+		if code, text, _ := submit(t, hub.URL+"/team/me", alex, url.Values{"name": {name}, "role": {"x"}}.Encode()); code != want {
+			t.Errorf("%q: %d %s", name, code, text)
+		}
+	}
+	if n := h.member("alex").Name; n != "Alex Kim" && n != "Alex 👩\u200d💻" {
+		t.Errorf("%q", n)
+	}
+	// What went wrong is said in the language of whoever joins, who has no cookie yet.
+	token := invitation(t, hub.URL, "renyi", `{"open":true}`)
+	if _, text, _ := surf(t, "POST", hub.URL+"/in", "", `{"token":"`+token+`","name":"Dana"}`, "Origin", hub.URL, "Accept-Language", "zh-CN", "Accept", "*/*"); !strings.Contains(text, "已经有一位") {
+		t.Error(text)
 	}
 }
 
@@ -365,7 +405,7 @@ func TestALateInviteSaysWhoCanMakeANewOne(t *testing.T) {
 	}
 	_, _, head := surf(t, "POST", hub.URL+"/in", "", `{"token":"`+invitation(t, hub.URL, "renyi", `{"user":"renyi"}`)+`"}`)
 	cookie, _, _ := strings.Cut(head.Get("Set-Cookie"), ";")
-	if _, page, _ := surf(t, "GET", hub.URL+"/team", cookie, ""); !strings.Contains(page, "invite expired") {
+	if _, page, _ := surf(t, "GET", hub.URL+"/team", cookie, "", "Baton-Part", "1"); !strings.Contains(page, "invite expired") {
 		t.Error("the inviter does not learn that Mei never came")
 	}
 }

@@ -17,7 +17,7 @@ import (
 	. "github.com/reny1cao/baton/internal/wire"
 )
 
-// A press on "Let my AI go on with it", or words written to one's AI while none listens,
+// A press on "Let my AI continue", or words written to one's AI while none listens,
 // starts Claude Code on this person's computer, in the background and with the rights
 // they gave it there. Nothing that somebody else writes can do that, and their words
 // are not in what it is started with: it reads them as it reads all messages.
@@ -63,7 +63,7 @@ func (b *Board) beginning(m *Msg, all []Session) *work {
 		if h == nil {
 			return nil
 		}
-		w := &work{dir: newest.Cwd, words: fmt.Sprintf("The user pressed “Let my AI go on with it” in Baton, on handoff %s from %s. It is taken already. Read it with Baton's read tool, tell the user in a sentence or two what you will do with its report tool, and do it. The user is not in front of this conversation: say how far you are, that it is finished, and what only they can decide with report, and nowhere else. If this folder is not the one that the work is about, find the right one, or ask.", h.Env.ID, h.From)}
+		w := &work{dir: newest.Cwd, words: fmt.Sprintf("The user pressed “Let my AI continue” in Baton, on handoff %s from %s. It is taken already. Read it with Baton's read tool, tell the user in a sentence or two what you will do with its report tool, and do it. The user is not in front of this conversation: say how far you are, that it is finished, and what only they can decide with report, and nowhere else. If this folder is not the one that the work is about, find the right one, or ask.", h.Env.ID, h.From)}
 		if s := b.sessionOf(h.Env.Project, all); s != nil {
 			w.dir = s.Cwd
 		}

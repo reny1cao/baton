@@ -22,7 +22,9 @@ const screen = () => {
     return { text: f.text || f['content-desc'], id: f['resource-id'], kind: f.class, x: (b[0] + b[2]) >> 1, y: (b[1] + b[3]) >> 1 }
   })
 }
-const find = (what, s = 10) => soon(() => screen().find((n) => typeof what === 'string' ? n.text === what : what.test(n.text) || what.test(n.id)), s)
+// A slow emulator asks now and then whether to wait for a program that does not answer
+const seen = () => { const all = screen(), stuck = all.some((n) => /没有响应|t responding/.test(n.text)) && all.find((n) => /^(等待|Wait)$/.test(n.text)); if (stuck) sh(`input tap ${stuck.x} ${stuck.y}`); return stuck ? [] : all }
+const find = (what, s = 10) => soon(() => seen().find((n) => typeof what === 'string' ? n.text === what : what.test(n.text) || what.test(n.id)), s)
 const tap = async (what, s) => { const n = typeof what === 'object' && 'x' in what ? what : await find(what, s); if (n) sh(`input tap ${n.x} ${n.y}`); else console.log('   not on the screen:', String(what), JSON.stringify(screen().map((n) => n.text).filter(Boolean)).slice(0, 700)); return !!n }
 const shade = (open) => sh('cmd statusbar ' + (open ? 'expand-notifications' : 'collapse'))
 
@@ -45,16 +47,16 @@ const shade = (open) => sh('cmd statusbar ' + (open ? 'expand-notifications' : '
       await page.evaluate(() => document.title); break
     } catch (e) { console.log('   Chrome went away:', e.message.split('\n')[0]); if (again > 3) throw e; await wait(8000) }
   }
-  await picture('1-list')
+  seen(); await picture('1-list')
 
   const card = page.locator('.card button')
-  if (await card.count()) { await card.first().tap(); await wait(1500); await picture('2-may-it-ring'); await tap(/^(Allow|允许)$/, 8) }
+  if (await card.count()) { await card.first().click(); await wait(1500); await picture('2-may-it-ring'); await tap(/^(Allow|允许)$/, 8) }
   ok('it may ring', await soon(() => page.evaluate(async () => Notification.permission === 'granted' && !!await (await navigator.serviceWorker.ready).pushManager.getSubscription())), await page.evaluate(() => Notification.permission + ' ' + document.querySelector('.tip')?.textContent))
 
-  await page.locator('.row').filter({ hasText: '结账改版' }).tap(); await page.waitForSelector('.log .m')
+  await page.locator('.row').filter({ hasText: '结账改版' }).click(); await page.waitForSelector('.log .m')
   await picture('3-conversation', 1500)
-  await page.locator('.log textarea').tap(); await picture('4-keyboard', 2500)
-  sh('input text "Ship%sit"'); await page.locator('.log [data-a=send]').tap().catch((e) => console.log(e.message.slice(0, 200))); await picture('5-sent', 1500)
+  await page.locator('.log textarea').click(); await picture('4-keyboard', 2500)
+  sh('input text "Ship%sit"'); await page.locator('.log [data-a=send]').click().catch((e) => console.log(e.message.slice(0, 200))); await picture('5-sent', 1500)
   ok('what is written arrives', await soon(async () => (await hub('/api/chat?id=p/jie-zhang')).msgs.some((m) => m.x === 'Ship it')))
   const fits = await page.evaluate(() => [innerHeight, visualViewport.height, document.querySelector('.log textarea').getBoundingClientRect().bottom])
   ok('the field stands over the keyboard', fits[2] <= fits[1] + 1, fits)

@@ -47,6 +47,8 @@ font:400 var(--t)/var(--lh) var(--font);color:var(--ink);background:var(--bg);po
 @keyframes in{from{transform:translateX(100%)}}@keyframes out{to{transform:translateX(100%)}}
 @keyframes back{from{transform:translateX(-24%);filter:brightness(.9)}}@keyframes away{to{transform:translateX(-24%);filter:brightness(.9)}}
 .app .page:is(.in,.out){box-shadow:0 0 40px #0000002e}
+/* Windows moves a page only a little and fades it */
+.app[data-os=win] .page:is(.in,.out){animation-name:drift;box-shadow:none}.app[data-os=win] .page.out{animation-direction:reverse;animation-timing-function:ease-in}.app[data-os=win] .page:is(.back,.away){animation-name:none}@keyframes drift{from{transform:translateX(48px);opacity:0}}
 
 /* ---- The bar */
 .app .bar{flex:none;position:relative;z-index:3;display:flex;align-items:center;gap:4px;min-height:calc(var(--bar) + var(--st));padding:var(--st) calc(var(--pad) - 8px) 0;background:var(--bg)}
@@ -71,16 +73,19 @@ font:400 var(--t)/var(--lh) var(--font);color:var(--ink);background:var(--bg);po
 .app .who b{font-size:var(--l);font-weight:600;line-height:1.25}.app .who small{font-size:var(--xs);line-height:1.3;color:var(--soft)}
 .app .who .av{--av:36px}.app:is([data-os=mac],[data-os=win]) .who .av{--av:30px}
 .app .page>.bar:not(.top){box-shadow:0 .5px 0 var(--line)}
+.app .log [data-a=back]{display:flex;align-items:center;justify-content:center;width:auto;min-width:var(--tap)}.app .log [data-a=back]:has(.cnt:not(:empty)){border-radius:calc(var(--tap)/2);padding-right:8px}.app .cnt{font-weight:600;font-size:calc(var(--t)*.95)}
 .app .bar h2{flex:1;font-size:var(--l);font-weight:600;padding-left:4px}
 @media (hover:hover){.app button.who:hover{background:var(--press)}}
 
 /* iPhone: the bar is glass over the messages */
 .app[data-os=ios] .page>.bar:not(.top){position:absolute;inset:0 0 auto;padding-inline:12px;gap:8px;box-shadow:none;background:linear-gradient(var(--under,var(--bg)) 72%,transparent);min-height:calc(var(--bar) + 6px + var(--st))}
-.app[data-os=ios] .page.log{--under:var(--wall)}
+.app[data-os=ios] .page.photo{--under:#000}
+/* In a conversation the messages pass under it and fade towards the top */
+.app[data-os=ios] .page.log>.bar{background:linear-gradient(var(--wall) calc(var(--st)*.7),color-mix(in srgb,var(--wall) 78%,transparent) calc(var(--st) + 14px),color-mix(in srgb,var(--wall) 34%,transparent) calc(var(--st) + 38px),transparent)}
 .app[data-os=ios] .glass{background:color-mix(in srgb,var(--raise) 86%,transparent);-webkit-backdrop-filter:blur(20px) saturate(1.8);backdrop-filter:blur(20px) saturate(1.8);box-shadow:0 0 0 .5px var(--line),0 4px 18px #00000014,inset 0 .5px 0 #ffffff59}
 @media (prefers-color-scheme:dark){.app[data-os=ios] .glass{box-shadow:0 0 0 .5px var(--line),0 4px 18px #00000059,inset 0 .5px 0 #ffffff1f}}
 .app[data-os=ios] .who{flex:0 1 auto;height:44px;min-height:0;border-radius:22px;padding:0 16px 0 5px;margin-right:auto;line-height:1.2}.app[data-os=ios] .who .av{--av:34px}.app[data-os=ios] .who b{line-height:1.2}.app[data-os=ios] .who small{line-height:1.15}
-.app[data-os=ios] .bar h2,.alone [data-os=ios] .bar h1{flex:1;text-align:center;padding:0 calc(var(--tap) + 8px) 0 0}
+.app[data-os=ios] .bar h2{flex:1;text-align:center;padding:0 calc(var(--tap) + 8px) 0 0}
 .app[data-os=ios] .bar~.scroll{padding-top:calc(var(--bar) + 10px + var(--st))}
 .app[data-os=ios] .top~.scroll{padding-top:calc(var(--bar) + var(--st))}
 
@@ -105,7 +110,7 @@ font:400 var(--t)/var(--lh) var(--font);color:var(--ink);background:var(--bg);po
 .app .row b{flex:1;font-weight:600}.app .row time{flex:none;font-size:var(--xs);color:var(--soft)}
 .app .row .pv{flex:1;font-size:var(--s);line-height:1.35;color:var(--soft)}
 .app .pv em{font-style:normal;color:var(--redt)}
-.app .pv .tk{display:inline-block;vertical-align:-1px;margin-right:4px}
+.app .pv .tk{display:inline-block;vertical-align:-1px;margin-right:4px}.app .pv .tk.o{margin-left:-3px}
 .app .n{flex:none;min-width:20px;height:20px;padding:0 6px;border-radius:10px;background:var(--red);color:#fff;font-size:12px;line-height:20px;font-weight:600;text-align:center}.app .n.calm{background:var(--quiet)}
 .app:is([data-os=mac],[data-os=win]) .n{min-width:18px;height:18px;line-height:18px;font-size:11px;padding:0 5px}
 .app[data-os=ios] .row:not(:last-child):after{content:"";position:absolute;left:calc(var(--pad)*1.8 + var(--av));right:0;bottom:0;border-bottom:.5px solid var(--line)}
@@ -149,7 +154,7 @@ font:400 var(--t)/var(--lh) var(--font);color:var(--ink);background:var(--bg);po
 .app .pic{display:block;margin:calc(var(--t)*-.2) calc(var(--t)*-.5) 5px;width:calc(100% + var(--t));max-width:300px;border-radius:calc(var(--r) - 5px);overflow:hidden;background:var(--fill)}.app .pic img,.app .pic svg{display:block;width:100%;height:auto;max-height:340px;object-fit:cover}
 .app .nm+.pic,.app .q+.pic{margin-top:4px}.app .b:has(.pic){max-width:min(100%,calc(300px + var(--t)*.5))}
 .app .fl{display:flex;align-items:center;gap:10px;width:100%;min-height:48px;margin:4px 0 0;padding:7px 10px 7px 8px;border-radius:10px;background:var(--press);text-align:left}.app .fl .ext{flex:none;width:34px;height:34px;border-radius:8px;background:var(--in);box-shadow:0 0 0 .5px var(--line);display:grid;place-items:center;font-size:10px;font-weight:700;letter-spacing:.02em;color:var(--soft)}.app .fl .ext .i{width:19px;height:19px}
-.app .fl .in{flex:1;font-size:var(--s);line-height:1.3}.app .fl .nme{display:flex;text-autospace:no-autospace}.app .fl .nme span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.app .fl .nme span+span{flex:none}.app .fl small{display:block;font-size:var(--xs);color:var(--soft)}.app .me .fl small{color:var(--onout)}
+.app .fl .in{flex:1;font-size:var(--s);line-height:1.3}.app .fl .nme{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;text-autospace:no-autospace}.app .x+.fl{margin-top:calc(var(--t)*.55)}.app .fl small{display:block;font-size:var(--xs);color:var(--soft)}.app .me .fl small{color:var(--onout)}
 @media (hover:hover){.app .fl:hover{background:var(--hold)}}
 /* What only an AI at work needs: a button that hands the work on, or the choices it waits for */
 .app .act button{display:block;width:100%;min-height:calc(var(--tap) + 2px);padding:8px 14px;border-top:.5px solid var(--line);color:var(--tint);font-weight:600;text-align:center}.app:is([data-os=mac],[data-os=win]) .act button{min-height:36px}
@@ -162,11 +167,11 @@ font:400 var(--t)/var(--lh) var(--font);color:var(--ink);background:var(--bg);po
 .app .m.look .b{animation:look 1.5s}@keyframes look{0%,55%{box-shadow:0 0 0 2.5px var(--tint)}}
 
 /* Text that an AI wrote has headings, lists and code */
-.app .md>*+*{margin-top:.5em}.app .md>h1:first-child{font-size:var(--l);line-height:1.3}.app .md :is(h1,h2,h3,h4){font-size:1em;font-weight:650;margin-top:.7em}.app .md>:first-child{margin-top:0}.app .md :is(h1,h2,h3,h4)+*{margin-top:.1em}
+.app .md>*+*{margin-top:.5em}.app .md :is(h1,h2,h3,h4){font-size:1em;font-weight:650;margin-top:.7em}.app .md>h1:first-child{font-size:calc(var(--t)*1.2);line-height:1.25;font-weight:700}.app .md h4{font-size:var(--s);font-weight:600;color:var(--soft)}.app .md>:first-child{margin-top:0}.app .md :is(h1,h2,h3,h4)+*{margin-top:.1em}
 .app .md :is(ul,ol){padding-left:1.35em}.app .md li+li{margin-top:.15em}.app .md strong{font-weight:650}
 .app .md code{font:.88em/1.4 ui-monospace,"SF Mono",Consolas,"Roboto Mono",monospace;background:var(--press);border-radius:4px;padding:.1em .3em}.app .md pre{background:var(--press);border-radius:8px;padding:8px 10px;overflow:auto;-webkit-overflow-scrolling:touch}.app .md pre code{background:none;padding:0}
 .app .md table{display:block;overflow:auto;border-collapse:collapse;font-size:var(--s)}.app .md :is(td,th){border:.5px solid var(--line);padding:4px 8px;text-align:left;min-width:5em;overflow-wrap:normal}.app .md blockquote{border-left:3px solid var(--line);padding-left:10px;color:var(--soft)}.app .md hr{border:0;border-top:.5px solid var(--line)}
-.app .hd{display:block;font-weight:650}
+.app .kind{display:block;padding-top:calc(var(--t)*.2);font-size:var(--s);font-weight:600;color:var(--soft)}
 
 /* ---- Writing */
 .app .say{flex:none;position:relative;z-index:3;padding:7px 8px calc(7px + var(--sb));background:var(--bg);box-shadow:0 -.5px 0 var(--line)}
@@ -175,30 +180,33 @@ font:400 var(--t)/var(--lh) var(--font);color:var(--ink);background:var(--bg);po
 .app .say form{display:flex;align-items:flex-end;gap:6px}
 .app .say .add{color:var(--ink)}.app[data-os=android] .say .add{position:absolute;right:10px;transition:right .18s var(--ease);bottom:calc(7px + var(--sb));height:48px;color:var(--soft);z-index:1}
 .app[data-os=android] .say form:has(.send:enabled) .add{right:64px}
-.app .tx{flex:1;display:block;border-radius:calc(var(--tap)/2);background:var(--in);padding:calc((var(--tap) - var(--t)*var(--lh))/2) 15px;box-shadow:inset 0 0 0 .5px var(--line);cursor:text}
+.app .tx{flex:1;display:block;border-radius:calc(var(--tap)/2);background:var(--in);--py:calc((var(--tap) - var(--t)*var(--lh))/2);--px:15px;--pr:15px;padding:var(--py) var(--pr) var(--py) var(--px);box-shadow:inset 0 0 0 .5px var(--line);cursor:text}
 .app .tx textarea{display:block;width:100%;resize:none;border:0;border-radius:0;padding:0;background:none;line-height:var(--lh);min-height:calc(var(--t)*var(--lh));max-height:calc(var(--t)*var(--lh)*5);field-sizing:content;overscroll-behavior:contain}
 .app .say textarea:focus-visible{outline:0}
-.app[data-os=android] .tx{--tap:48px;padding-right:52px;box-shadow:0 1px 2px #0000001f}
-.app:is([data-os=mac],[data-os=win]) .say{padding:8px}.app:is([data-os=mac],[data-os=win]) .tx{border-radius:15px;padding-inline:12px;background:var(--bg)}
+.app[data-os=android] .tx{--tap:48px;--pr:52px;box-shadow:0 1px 2px #0000001f}
+.app:is([data-os=mac],[data-os=win]) .say{padding:8px}.app:is([data-os=mac],[data-os=win]) .tx{border-radius:15px;--px:12px;--pr:12px;background:var(--bg)}
 .app[data-os=win] .tx{border-radius:4px;box-shadow:inset 0 0 0 1px var(--hair),inset 0 -1px 0 #0000004d}.app[data-os=win] .tx:focus-within{box-shadow:inset 0 0 0 1px var(--hair),inset 0 -2px 0 var(--tint)}
 .app .send{flex:none;width:var(--tap);height:var(--tap);border-radius:50%;display:grid;place-items:center;background:var(--red);color:#fff;transition:transform .18s var(--ease),opacity .18s,width .18s var(--ease),margin .18s}.app .send .i{stroke-width:2.3}.app .send:active{filter:brightness(.92)}
 .app .send[disabled]{width:0;margin-left:-6px;opacity:0;transform:scale(.4)}.app[data-os=android] .send{height:48px}.app[data-os=android] .send:enabled{width:48px}.app[data-os=win] .send{border-radius:4px}
 .app[data-os=win] .up{border-radius:8px}.app[data-os=mac] .up{border-radius:10px}.app .up{margin:0 0 7px;border-radius:14px;background:var(--in);box-shadow:0 0 0 .5px var(--line),0 6px 24px #0000001a;overflow:hidden}
 .app .up .it{display:flex;align-items:center;gap:10px;width:100%;min-height:var(--tap);padding:5px 12px;text-align:left}.app .up .it .av{--av:28px}.app .up .on{background:var(--hold)}
-.app .re{display:flex;align-items:center;padding:6px 4px 6px 8px;animation:came .16s var(--ease)}.app .re .q{margin:0;flex:1}
-.app .got{display:flex;gap:8px;overflow:auto;padding:8px}.app .got .fl{flex:none;width:200px;margin:0}.app .got .fl .ib{width:28px;height:28px;margin-right:-4px}.app .got img{width:34px;height:34px;object-fit:cover;border-radius:8px}
+/* What goes with the message stands in its field, above the words */
+.app .with{--ir:calc(var(--tap)/2 - 6px);margin:calc(6px - var(--py)) calc(6px - var(--pr)) 7px calc(6px - var(--px));display:grid;gap:6px;animation:came .16s var(--ease)}.app .with:empty{display:none}.app[data-os=win] .with{--ir:3px}.app[data-os=mac] .with{--ir:9px}
+.app .re{display:flex;align-items:center;padding-right:4px;border-radius:var(--ir);background:var(--press);overflow:hidden}.app .re .q{margin:0;flex:1;border-radius:0;background:none}.app .with .ib{width:28px;height:28px}.app .with .ib .i{width:16px;height:16px}
+.app .got{display:flex;gap:6px;overflow:auto;border-radius:var(--ir);scrollbar-width:none}.app .got .fl{flex:0 1 210px;min-width:158px;margin:0;border-radius:var(--ir);min-height:0;height:64px}.app .got .fl .ib{margin-right:-4px}
+.app .pc{flex:none;position:relative}.app .pc img{display:block;width:64px;height:64px;object-fit:cover;border-radius:var(--ir);box-shadow:0 0 0 .5px var(--line)}.app .pc .ib{position:absolute;top:3px;right:3px;width:24px;height:24px;border-radius:50%;background:#000000a6!important;color:#fff}.app .pc .ib .i{width:13px;height:13px;stroke-width:2.5}
 .app .low{position:absolute;right:12px;bottom:calc(100% + 10px);width:40px;height:40px;border-radius:50%;display:grid;place-items:center;background:var(--raise);color:var(--soft);box-shadow:0 0 0 .5px var(--line),0 3px 12px #00000026;animation:came .16s}.app .low .n{position:absolute;top:-8px;left:50%;transform:translateX(-50%);width:max-content}
 
 /* ---- States */
 .app .net{flex:none;display:flex;align-items:center;justify-content:center;gap:7px;min-height:30px;padding:4px var(--pad);font-size:var(--s);color:var(--soft);background:var(--fill)}.app .net .i{width:15px;height:15px}
 .app[data-os=ios] .page.log .net{position:relative;z-index:2;margin-top:calc(var(--bar) + 8px + var(--st));background:none}
-.app .none{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;min-height:100%;padding:32px 36px;text-align:center;color:var(--soft);font-size:var(--s)}.app .none.part{min-height:250px}.app .none b{color:var(--ink);font-size:var(--l);font-weight:600}.app .none .btn{margin-top:14px}.app .none .av{--av:64px;margin-bottom:10px}
+.app .none{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;min-height:100%;padding:32px 36px;text-align:center;color:var(--soft);font-size:var(--s)}.app .none.part{min-height:250px}.app .msgs .none.part{flex:none;min-height:0;padding-block:18px 26px}.app .none b{color:var(--ink);font-size:var(--l);font-weight:600}.app .none .btn{margin-top:14px}.app .none .av{--av:64px;margin-bottom:10px}
 .app .ghost{flex:1;display:flex;flex-direction:column;justify-content:flex-end}.app .ghost .b{width:58%}.app .ghost .m:nth-child(2) .b{width:74%}.app .ghost .m:nth-child(3) .b{width:40%}.app .ghost .m:nth-child(4) .b{width:66%}.app .ghost i{margin:6px 0;width:92%}.app .ghost i+i{width:60%}
 .app .ghost .av,.app .ghost i{background:var(--fill);animation:wait 1.4s ease-in-out infinite alternate}.app .ghost i{display:block;height:.72em;border-radius:5px}@keyframes wait{to{opacity:.45}}
-.app .btn{display:flex;align-items:center;justify-content:center;gap:8px;min-height:var(--tap);padding:8px 20px;border-radius:calc(var(--tap)/2);background:var(--ink);color:var(--bg);font-weight:600;text-align:center;transition:transform .12s}.app .btn:active{transform:scale(.98)}.app .btn.two{background:var(--fill);color:var(--ink)}.app .btn[disabled]{opacity:.4}
+.app .btn{display:flex;align-items:center;justify-content:center;gap:8px;min-height:var(--tap);padding:8px 20px;border-radius:calc(var(--tap)/2);background:var(--ink);color:var(--bg);font-weight:600;text-align:center;transition:transform .12s}.app .btn:active{transform:scale(.98)}.app .btn.two{background:var(--fill);color:var(--ink)}.app .btn[disabled]{background:var(--fill);color:var(--soft)}
 .app[data-os=win] .btn{border-radius:4px}.app[data-os=mac] .btn{border-radius:8px}.app .btn.wide{width:100%}.app:is([data-os=mac],[data-os=win]) .btn.wide{width:max-content;margin-left:auto}
 .app .card{margin:4px var(--pad) 10px;padding:14px;border-radius:14px;background:var(--fill);display:grid;gap:12px;font-size:var(--s)}.app:is([data-os=mac],[data-os=win]) .home .card{margin-inline:8px}
-.app .tip{position:absolute;left:50%;bottom:calc(84px + var(--sb));z-index:9;transform:translateX(-50%);max-width:calc(100% - 40px);padding:9px 16px;border-radius:20px;background:#2b2725f2;color:#fff;font-size:var(--s);animation:tip .2s var(--ease)}@keyframes tip{from{opacity:0;transform:translate(-50%,8px)}}
+.app .tip{position:absolute;left:50%;top:calc(var(--bar) + 14px + var(--st));z-index:9;width:max-content;text-align:center;transform:translateX(-50%);max-width:calc(100% - 40px);padding:9px 16px;border-radius:20px;background:#2b2725f2;color:#fff;font-size:var(--s);animation:tip .2s var(--ease)}@keyframes tip{from{opacity:0;transform:translate(-50%,-8px)}}
 .app .over{position:absolute;inset:0;z-index:8;display:grid;place-items:center;border:2px dashed var(--tint);background:color-mix(in srgb,var(--wall) 88%,transparent);font-weight:600;color:var(--tint)}
 
 /* ---- Menus */
@@ -208,6 +216,7 @@ font:400 var(--t)/var(--lh) var(--font);color:var(--ink);background:var(--bg);po
 .app .menu{position:absolute;min-width:210px;max-width:290px;padding:6px 0;border-radius:4px;background:var(--raise);box-shadow:0 0 0 .5px var(--line),0 8px 28px #0000002e;overflow:hidden;animation:menu .16s var(--ease);transform-origin:var(--ox,50%) var(--oy,0)}@keyframes menu{from{opacity:0;transform:scale(.9)}}
 .app .menu button{display:flex;align-items:center;gap:13px;width:100%;min-height:48px;padding:6px 16px;text-align:left}.app .menu .i{color:var(--soft);width:20px;height:20px}
 .app .menu:focus-visible{outline:0}.app .menu button:is(:hover,:focus-visible){background:var(--press);outline:0}.app .menu button:active{background:var(--hold)}
+.app .menu .end,.app .menu .end .i{color:var(--warn)}
 .app[data-os=android] .menu{border-radius:16px}
 .app[data-os=ios] .menu{border-radius:22px;min-width:240px;padding:8px 0;background:color-mix(in srgb,var(--raise) 88%,transparent);-webkit-backdrop-filter:blur(30px) saturate(1.8);backdrop-filter:blur(30px) saturate(1.8);box-shadow:0 0 0 .5px var(--line),0 14px 50px #00000040}.app[data-os=ios] .menu button{min-height:44px;padding-inline:20px}
 .app:is([data-os=mac],[data-os=win]) .menu{min-width:180px;padding:5px;border-radius:9px}.app:is([data-os=mac],[data-os=win]) .menu button{min-height:28px;padding:3px 9px;border-radius:5px;gap:9px}.app:is([data-os=mac],[data-os=win]) .menu .i{width:15px;height:15px}
@@ -225,6 +234,8 @@ font:400 var(--t)/var(--lh) var(--font);color:var(--ink);background:var(--bg);po
 .app .info .mid{text-align:center}.app [data-fill=qr]{min-height:230px}
 .app .info .txt{color:var(--soft);font-size:var(--s);padding:0 4px;margin:10px 0 16px;text-wrap:pretty}
 .app .line{display:block;width:100%;height:calc(var(--tap) + 6px);padding:0 14px;border:0;border-radius:12px;background:var(--fill);margin-bottom:18px}.app[data-os=win] .line{border-radius:4px}.app[data-os=mac] .line{border-radius:8px}
+.app .field{display:block;padding:0 4px;font-size:var(--s);color:var(--soft)}.app .field .line{width:calc(100% + 8px);margin:6px -4px 14px;font-size:var(--t);color:var(--ink)}
+.app ul.box{list-style:none}.app .li .av.none{background:none;box-shadow:inset 0 0 0 1.5px var(--line)}
 .app .li input[type=checkbox]{flex:none;width:16px;height:16px;accent-color:var(--tint);margin-right:2px}
 .app:is([data-os=ios],[data-os=android]) .li input[type=checkbox]{-webkit-appearance:none;appearance:none;width:23px;height:23px;margin:0;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--quiet)}.app:is([data-os=ios],[data-os=android]) .li input:checked{background:#0a62d0 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fff' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 12.500 4 4 8-9'/%3E%3C/svg%3E") center/17px;box-shadow:none}
 .app .qr{display:block;width:min(210px,70%);margin:4px auto 0;padding:14px;border-radius:18px;background:#fff;color:#1b1918;box-shadow:0 0 0 .5px var(--line)}.app .qr path{fill:currentColor}
@@ -243,8 +254,6 @@ font:400 var(--t)/var(--lh) var(--font);color:var(--ink);background:var(--bg);po
 .alone{margin:0;background:#fff}
 .alone .app{height:auto;min-height:100dvh;overflow:visible;padding-bottom:var(--sb);box-sizing:border-box;line-height:1.45}
 .app h1,.app h2{font-weight:600;text-wrap:balance}
-.alone .bar h1{flex:1;font-size:var(--l);padding-left:4px}.alone .bar{position:sticky;top:0;box-shadow:0 .5px 0 var(--line)}.alone [data-os=ios] .bar{padding-inline:12px;gap:8px;box-shadow:none;background:linear-gradient(var(--bg) 72%,transparent);min-height:calc(var(--bar) + 6px + var(--st))}
-.alone .bar~.info{max-width:560px;margin:auto}.alone .info h2{font-size:var(--s);color:var(--soft);padding:10px 4px 7px}
 .app .sheet{max-width:380px;min-height:calc(100dvh - var(--sb));margin:auto;padding:calc(40px + var(--st)) 24px 32px;display:flex;flex-direction:column;justify-content:center;gap:14px;text-align:center}
 .app .sheet h1{font-size:calc(var(--t)*1.6);line-height:1.25;letter-spacing:-.01em;margin-bottom:-4px}
 .app .sheet p{color:var(--soft);text-wrap:balance}.app .sheet .logo{margin:0 auto 8px;border-radius:15px}
@@ -252,14 +261,13 @@ font:400 var(--t)/var(--lh) var(--font);color:var(--ink);background:var(--bg);po
 .alone label{display:block;text-align:left;font-size:var(--s);color:var(--soft)}.alone label .line{font-size:var(--t);color:var(--ink);margin:6px 0 14px}.app .sheet label .line{margin-bottom:0}
 .app .sheet .box{text-align:left;list-style:none;margin:4px 0}.app .li b{font-weight:600}.app .sheet .li:before{left:14px!important}
 .app .crew{display:flex;justify-content:center;gap:6px}.app .crew .av{--av:38px}
-.app .fine{font-size:var(--s)}.app a.btn{text-decoration:none}.alone .info label{padding:0 4px}.alone .info label .line{width:calc(100% + 8px);margin-inline:-4px}.app .fine a,.app .link{color:var(--tint);text-decoration:none}.app .link{padding:6px 4px;font-weight:500}
+.app .fine{font-size:var(--s)}.app a.btn{text-decoration:none}.app .fine a,.app .link{color:var(--tint);text-decoration:none}.app .link{padding:6px 4px;font-weight:500}.app .link.bad{color:var(--warn)}
 .app .wrong{color:var(--warn)!important;font-size:var(--s)}
 .app .tabs{display:flex;padding:3px;border-radius:11px;background:var(--fill)}.app .tabs button{flex:1;padding:7px 8px;border-radius:8px;text-align:center;font-weight:500;color:var(--soft)}.app .tabs [aria-pressed=true]{background:var(--raise);color:var(--ink);box-shadow:0 1px 3px #0000001f}
 .app .code{border-radius:12px;background:var(--fill);text-align:left}.app .code pre,.app code{font:500 13px/1.5 ui-monospace,"SF Mono",Consolas,monospace}.app .code pre{padding:14px 16px;max-height:220px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;-webkit-user-select:all;user-select:all}
 .app select{font:inherit;color:var(--ink);background:none;border:0}
 .app .sheet .ends{display:flex;justify-content:center;gap:24px}
 .app .last{display:flex;justify-content:space-between;margin-top:26px}
-.alone .btn:not(.sheet .btn){width:max-content}
 @media (prefers-color-scheme:dark){.alone{background:#141312}}
 
 /* ---- The page it fills. A phone's keyboard makes the page smaller, not the messages */

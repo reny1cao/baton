@@ -511,7 +511,8 @@ func text(m *Msg) string {
 	packet, _ := json.Marshal(m.Env.Packet)
 	tasks, _ := json.Marshal(m.Env.Tasks)
 	passed, _ := json.Marshal(m.Env.Passed)
-	return strings.ToLower(strings.Join([]string{m.Env.ID, m.From, m.Env.Project, m.Env.Body, string(packet), string(tasks), string(passed)}, " "))
+	files := strings.Join(each(m.Files, func(f File) string { return f.Name }), " ")
+	return strings.ToLower(strings.Join([]string{m.Env.ID, m.From, m.Env.Project, m.Env.Body, files, string(packet), string(tasks), string(passed)}, " "))
 }
 
 // search finds messages that hold every word, newest first.

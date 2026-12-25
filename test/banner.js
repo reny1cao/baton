@@ -19,7 +19,7 @@ function run(args) {
   const banner = found.find((x) => /Notification/.test(x.sub) && x.can.length) ?? found.find((x) => x.can.some((a) => /Press/.test(a[0])))
   if (!banner) return 'no notification'
   if (args[0] === 'press') { banner.can.find((a) => /Press/.test(a[0]))[2].perform(); return 'pressed' }
-  for (const x of found) for (const a of x.can) if (a[1] === args[0] || a[0].includes(args[0])) { a[2].perform(); return 'did ' + a[1] }
+  for (const x of found) for (const a of x.can) if (a[1] === args[0] || a[0].split('\n')[0] === 'Name:' + args[0]) { a[2].perform(); return 'did ' + a[1] }
   const b = found.find((x) => x.role === 'AXButton' && x.words.includes(args[0]))
   if (b) { b.e.click(); return 'clicked' }
   return 'nothing called ' + args[0]

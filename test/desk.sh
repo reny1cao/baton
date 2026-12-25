@@ -18,7 +18,7 @@ banner() { most 30 osascript -l JavaScript test/banner.js "$@"; }
 type_() { most 20 osascript -e "tell application \"System Events\" to keystroke \"$1\"" -e 'delay 0.3' -e 'tell application "System Events" to key code 36'; }
 
 sw_vers
-defaults write -g AppleLanguages -array "${1:-zh-Hans}" en
+defaults write -g AppleLanguages -array zh-Hans en
 step build
 CGO_ENABLED=0 go build -trimpath -ldflags '-s -w' -o /tmp/baton . || exit 1
 go test -c -o /tmp/demo ./internal/server || exit 1
@@ -48,6 +48,9 @@ sleep 2; pgrep -fl NotificationCenter || { open /System/Library/CoreServices/Not
 pgrep -fl NotificationCenter || { /System/Library/CoreServices/NotificationCenter.app/Contents/MacOS/NotificationCenter >$out/center.log 2>&1 & sleep 4; }
 pgrep -fl NotificationCenter || { cat $out/center.log; ls -t ~/Library/Logs/DiagnosticReports | head -5; }
 picture 1b-allow 1; banner
+# macOS asks whether Baton may, as it asks a person, and shows on top what else is new on this Mac.
+banner 允许; sleep 2
+for word in 全部清除 清除全部 关闭; do banner $word; done
 most 20 python3 test/allow.py $app
 launchctl kickstart -k "gui/$(id -u)/$app"; sleep 6
 curl -s -m 5 localhost:7999/demo/more; picture 2-rings 2

@@ -6,7 +6,7 @@
 {{else}}<h1>{{.Team}}</h1>
 <p>{{t "This is a team on Baton. To get in, open the link from your invite."}}</p>{{end}}
 <ul class="box">
-<li class="li"><span class="in"><b>{{t "Already on Baton somewhere else?"}}</b><small>{{if .Phone}}{{t "There, open the menu, choose “Use it on a phone too”, and scan the code with this phone."}}{{else}}{{t "There, open the menu and choose “Use it on a computer too”."}}{{end}}</small></span></li>
+<li class="li"><span class="in"><b>{{t "Already on Baton somewhere else?"}}</b><small>{{if .Phone}}{{t "There, open the menu, choose “Add a phone”, and scan the code with this phone."}}{{else}}{{t "There, open the menu and choose “Add a computer”."}}{{end}}</small></span></li>
 {{if not .Phone}}<li class="li"><span class="in"><b>{{t "Baton is on this computer already?"}}</b><small>{{t "Type this in a terminal, and this browser is signed in:"}} <code>baton open browser</code></small></span></li>{{end}}
 <li class="li"><span class="in"><b>{{t "No invite yet?"}}</b><small>{{t "Ask anyone on %s for one." .TheTeam}}</small></span></li>
 </ul>

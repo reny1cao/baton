@@ -7,9 +7,10 @@ self.addEventListener('fetch', (e) => {
   const u = new URL(e.request.url)
   if (e.request.mode === 'navigate' && e.request.method === 'GET') e.respondWith(page(e, u.pathname))
   else if (u.origin === location.origin && u.pathname.startsWith('@S@/')) e.respondWith(caches.match(e.request).then((r) => r ?? fetch(e.request)))
+  else if (e.request.keepalive) e.respondWith(fetch(e.request)) // left to the browser, it is lost when the page ends just then
 })
 const page = async (e, path) => {
-  const talks = /^\/(c\/.*|m\/[^/]+)?$/.test(path)
+  const talks = /^\/(c\/.*|m\/[^/]+|team)?$/.test(path)
   try {
     const r = await fetch(e.request)
     // Whoever is not signed in any more leaves nothing here.

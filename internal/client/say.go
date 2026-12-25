@@ -30,23 +30,37 @@ func (b *Baton) into(ctx context.Context, board *Board, talk string, env *Envelo
 		}
 		env.To, err = b.everyoneElse(ctx)
 	case isFew:
-		env.In, env.To = "", b.notMe(strings.Split(few, ","))
+		env.In = ""
+		env.To, err = b.stillHere(ctx, strings.Split(few, ","))
 	case board.room(talk) != nil:
 		who := board.room(talk)
 		if !slices.Contains(who, b.Me()) {
 			return errors.New("There is no such conversation.")
 		}
-		env.In, env.To, env.Project = talk, b.notMe(who), Slug(board.ByID[talk].Env.Opens.Name)
+		env.In, env.Project = talk, Slug(board.ByID[talk].Env.Opens.Name)
+		env.To, err = b.stillHere(ctx, who)
 	default:
-		var m *Member
-		if m, err = b.Person(ctx, talk); err == nil {
-			env.In, env.To = "", []string{m.User}
+		// Exactly this person. Whoever left may have somebody with a similar name after them.
+		env.In = ""
+		if env.To, err = b.stillHere(ctx, []string{talk}); err == nil && len(env.To) == 0 && talk != b.Me() {
+			err = &Plain{"%s is not on the team any more.", []any{talk}}
 		}
 	}
 	if err == nil && len(env.To) == 0 {
 		err = errors.New("There is nobody to send this to.")
 	}
 	return err
+}
+
+// stillHere is who of these is on the team now, without this person.
+func (b *Baton) stillHere(ctx context.Context, users []string) ([]string, error) {
+	t, err := b.Team(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(b.notMe(users), func(u string) bool {
+		return !slices.ContainsFunc(t.Members, func(m Member) bool { return m.User == u })
+	}), nil
 }
 
 // group is the conversation of a project: the one that was opened for a few
@@ -75,8 +89,9 @@ func (b *Baton) follow(ctx context.Context, board *Board, m *Msg, env *Envelope)
 		env.In, env.To = in, to
 		return true, err
 	case slices.Contains(board.room(in), b.Me()):
-		env.In, env.To = in, b.notMe(board.room(in))
-		return true, nil
+		to, err := b.stillHere(ctx, board.room(in))
+		env.In, env.To = in, to
+		return true, err
 	}
 	return false, nil
 }

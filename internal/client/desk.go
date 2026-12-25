@@ -105,7 +105,7 @@ func (d *deskApp) follow(ctx context.Context) {
 		if errors.As(err, &hub) && (hub.Status == 401 || hub.Status == 403) {
 			d.on.count(-1)
 			d.on.signedOut(d.say("This computer is signed out.", "这台电脑已退出登录"),
-				d.say("Your messages are safe. To come back in, open Baton where you are still signed in, choose “Use it on a computer too” in its menu, and open that link here.",
+				d.say("Your messages are safe. To come back in, open Baton where you are still signed in, choose “Add a computer” in its menu, and open that link here.",
 					"你的消息都还在。想重新登录：在还登录着的设备上打开 Baton，在菜单里选“在电脑上也用”，再在这里打开那个链接。"))
 			return // trying a dead password again could lock out everyone at this address
 		}

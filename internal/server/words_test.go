@@ -81,3 +81,19 @@ func TestEverySentenceIsInChinese(t *testing.T) {
 		}
 	}
 }
+
+func TestGapsInAChineseSentence(t *testing.T) {
+	for want, got := range map[string]string{
+		"Dana 撤回了一条消息":     translate("zh", "%s unsent a message", "Dana"),
+		"林一撤回了一条消息":        translate("zh", "%s unsent a message", "林一"),
+		"先别上线（等到 Dana 看过）": translate("zh", "%s (until %s)", "先别上线", "Dana 看过"),
+		"[交接] 订单导出报表":      translate("zh", "[Handoff] %s", "订单导出报表"),
+		"3 人":              translate("zh", "%d people", 3),
+		"如果不是你，请马上告诉林一。":   translate("zh", "If it was not you, tell %s at once.", "林一"),
+		"想交给 Dana 一项工作？对你的 AI 说：“把这个交给 Dana。”": translate("zh", "Say it to your AI: “Send this to %s.”", "Dana"),
+	} {
+		if got != want {
+			t.Errorf("%q, not %q", got, want)
+		}
+	}
+}

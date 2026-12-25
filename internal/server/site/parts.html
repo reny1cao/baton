@@ -26,8 +26,6 @@
 </html>
 {{end}}
 
-{{define "bar"}}<header class="bar"><a class="ib glass" href="/" aria-label="{{t "Back"}}"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="{{if eq .OS "android"}}m12 19-7-7 7-7M19 12H5{{else}}m15 18-6-6 6-6{{end}}"/></svg></a><h1>{{.Title}}</h1></header>{{end}}
-
 {{define "logo"}}<img class="logo" src="{{asset "icon.svg"}}" alt="" width="64" height="64">{{end}}
 
 {{define "tongue"}}<form method="post" action="/lang"><input type="hidden" name="to" value="{{if eq .Lang "zh"}}en{{else}}zh{{end}}"><input type="hidden" name="back" value="{{.Path}}"><button class="link" lang="{{if eq .Lang "zh"}}en{{else}}zh-Hans{{end}}">{{if eq .Lang "zh"}}English{{else}}中文{{end}}</button></form>{{end}}

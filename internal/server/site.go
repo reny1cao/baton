@@ -174,9 +174,6 @@ func (v *view) face(user string) face {
 		name = v.say("Someone outside the team")
 	}
 	f := face{Name: name, Initials: initials(name), Hue: v.color(user) % 7, Me: v.Me != nil && v.Me.User == user}
-	if f.Me {
-		f.Hue = 7
-	}
 	f.Two = len([]rune(f.Initials)) > 1
 	return f
 }
@@ -361,10 +358,11 @@ type trouble struct {
 }
 
 // sorry is a refusal as a page. It always says what to do next.
-func (h *Hub) sorry(w http.ResponseWriter, r *http.Request, status int, message string) {
+func (h *Hub) sorry(w http.ResponseWriter, r *http.Request, no *refusal) {
+	status := no.status
 	me, _, _ := h.browser(r)
 	v := h.view(r, me)
-	d := trouble{Status: status, Title: v.say("That did not work"), Text: v.say(message), SignedIn: me != nil}
+	d := trouble{Status: status, Title: v.say("That did not work"), Text: v.say(no.format, no.args...), SignedIn: me != nil}
 	switch {
 	case status == 404:
 		d.Title, d.Text = v.say("This page is private or gone."), v.say("Only the people it was sent to can open it. Ask whoever gave you the address to send it to you with Baton.")
@@ -788,7 +786,9 @@ func (h *Hub) members(w http.ResponseWriter, r *http.Request, route string, v *v
 	case "GET /team/me", "GET /out":
 		return back("/team")
 	case "GET /team":
-		return h.teamPage(w, r, v)
+		if r.Header.Get("Baton-Part") != "" { // the conversations show it as one of their pages
+			return h.teamPage(w, r, v)
+		}
 	case "POST /out":
 		// Ends this browser's access, not only its cookie.
 		http.SetCookie(w, h.cookie("", -time.Second))
@@ -856,7 +856,7 @@ func picture(data []byte) string {
 func (h *Hub) file(w http.ResponseWriter, r *http.Request, b *client.Baton, board *client.Board, id, which string) error {
 	m := board.ByID[id]
 	n, err := strconv.Atoi(which)
-	if m == nil || err != nil || n < 0 || n >= len(m.Files) {
+	if m == nil || err != nil || n < 0 || n >= len(m.Files) || board.TakenBack(m.Env.ID) != nil {
 		return refuse(404, "Not found.")
 	}
 	data, err := b.File(r.Context(), m, m.Files[n])
@@ -926,7 +926,7 @@ func (h *Hub) teamPage(w http.ResponseWriter, r *http.Request, v *view) error {
 	if v.Me.Admin {
 		d.Invites = h.pending()
 	}
-	v.Title, v.Data = v.say("Team and devices"), d
+	v.Data = d
 	return h.render(w, 200, "team", v)
 }
 
@@ -969,11 +969,11 @@ func (h *Hub) problem(w http.ResponseWriter, r *http.Request, err error) {
 		no = refuse(500, "Something went wrong on the team server.").(*refusal)
 	}
 	if wantsPage(r) {
-		h.sorry(w, r, no.status, no.message)
+		h.sorry(w, r, no)
 		return
 	}
 	message := no.message
-	if _, err := r.Cookie(cookieName); err == nil { // a page asks, and shows it to a person
+	if _, err := r.Cookie(cookieName); err == nil || r.Header.Get("Origin") != "" { // a page asks, and shows it to a person
 		message = translate(language(r), no.format, no.args...)
 	}
 	answer(w, no.status, map[string]string{"error": message})
