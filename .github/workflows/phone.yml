@@ -23,7 +23,8 @@ jobs:
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
           npm install --no-save --no-package-lock playwright
           go test -c -o /tmp/demo ./internal/server
-          cd internal/server && BATON_DEMO=7999 nohup /tmp/demo -test.timeout 25m -test.run TestDemo >/tmp/demo.log 2>&1 &
+          mkdir -p /tmp/android
+          cd internal/server && BATON_DEMO=7999 nohup /tmp/demo -test.timeout 25m -test.run TestDemo >/tmp/android/demo.log 2>&1 &
       - uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35

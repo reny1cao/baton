@@ -78,6 +78,21 @@ const soon = async (f) => { for (let i = 0; i < 60; i++) { const x = await f(); 
   await page.goto(HOST + '/c/alex')
   ok('and there it is', await soon(() => page.evaluate(() => [...document.querySelectorAll('.log .m')].at(-1)?.textContent.includes('今天下午能上线吗？'))))
 
+  // Turning them on. Google may not know the first address that it gave, and then the browser gets another one.
+  await page.goto(HOST); await page.waitForSelector('.card button')
+  await page.evaluate(() => {
+    let n = 0, now = null
+    PushManager.prototype.getSubscription = async () => now
+    PushManager.prototype.subscribe = async () => { const endpoint = 'https://fcm.googleapis.com/fcm/send/' + ++n; return now = { endpoint, toJSON: () => ({ keys: {} }), unsubscribe: async () => { now = null } } }
+  })
+  const told = []; let knows = false
+  await page.route('**/push', async (r) => { const { endpoint } = r.request().postDataJSON(); told.push(endpoint.at(-1)); await new Promise((y) => setTimeout(y, 400)); const good = knows && told.length > 3; await r.fulfill({ status: good ? 200 : 410, json: good ? { on: true } : { error: '这个浏览器已不再接收通知。' } }) })
+  await page.locator('.card button').click(); await page.waitForTimeout(200)
+  ok('the button shows that it is under way', await page.locator('.card button').isDisabled())
+  ok('it says so when that does not work', await soon(() => page.locator('.tip', { hasText: '不再接收通知' }).isVisible()) && await page.locator('.card button').isEnabled(), told)
+  knows = true; await page.locator('.card button').click()
+  ok('another address is asked for by itself, and the question goes away', await soon(async () => !await page.locator('.card').count()) && told.join() === '1,2,3,4', told)
+
   await browser.close()
   console.log(bad ? bad + ' went wrong' : 'all is well'); process.exit(bad ? 1 : 0)
 })()

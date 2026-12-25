@@ -47,6 +47,7 @@ type pusher struct {
 	h     *Hub
 	http  *http.Client
 	hosts []string
+	known time.Duration // how long to wait first for a service to know an address that it has just given
 
 	mu    sync.Mutex // guards what follows
 	saved struct {
@@ -59,7 +60,7 @@ type pusher struct {
 }
 
 func newPusher(h *Hub) (*pusher, error) {
-	p := &pusher{h: h, http: &http.Client{Timeout: 20 * time.Second, CheckRedirect: jmap.NoRedirects}, hosts: pushHosts, watching: map[string]context.CancelFunc{}}
+	p := &pusher{h: h, http: &http.Client{Timeout: 20 * time.Second, CheckRedirect: jmap.NoRedirects}, hosts: pushHosts, known: time.Second, watching: map[string]context.CancelFunc{}}
 	data, err := os.ReadFile(p.path())
 	if err == nil {
 		err = json.Unmarshal(data, &p.saved)
@@ -303,6 +304,8 @@ func (p *pusher) allowed(endpoint string) bool {
 	})
 }
 
+var errGone = errors.New("This browser no longer takes notifications.")
+
 func (p *pusher) deliver(ctx context.Context, s subscriber, n notification) error {
 	data, err := json.Marshal(n)
 	if err != nil {
@@ -328,7 +331,7 @@ func (p *pusher) deliver(ctx context.Context, s subscriber, n notification) erro
 		case status == 404 || status == 410:
 			// The person turned it off, or the browser is gone.
 			p.drop(func(x subscriber) bool { return x.Endpoint == s.Endpoint })
-			return errors.New("This browser no longer takes notifications.")
+			return errGone
 		case status != 0 && status != 429 && status < 500 || wait > 2*time.Minute:
 			log.Printf("push: the service answered %d (%v)", status, err)
 			return fmt.Errorf("The notification service answered %d.", status)
@@ -372,8 +375,19 @@ func (h *Hub) subscribe(w http.ResponseWriter, r *http.Request, v *view, auth st
 	// A test, at once: this is the moment to find out that it does not work.
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
-	if err := p.deliver(ctx, s, p.note(s.Lang, v.say("Notifications are on"), v.say("This is how a new message looks."), "/", "on", 0)); err != nil {
-		return refuse(502, "%s", err.Error())
+	for wait := p.known; ; wait *= 2 {
+		err := p.deliver(ctx, s, p.note(s.Lang, v.say("Notifications are on"), v.say("This is how a new message looks."), "/", "on", 0))
+		if err == nil {
+			break
+		}
+		// Google has answered so about an address that it had given out a moment before.
+		if err != errGone {
+			return refuse(502, "%s", err.Error())
+		} else if wait > 4*p.known {
+			return refuse(410, "%s", err.Error())
+		}
+		log.Printf("push: the service does not know an address that is new, again in %v", wait)
+		time.Sleep(wait)
 	}
 	if len(p.of(s.User)) == 0 {
 		p.tell(s.User, board.Rings(s.User, h.team())) // what is there already is on the page

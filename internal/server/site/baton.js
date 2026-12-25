@@ -4,8 +4,8 @@
 const $ = (s, at = document) => at.querySelector(s), all = (s, at = document) => [...at.querySelectorAll(s)]
 const show = (el, on = true) => { if (el) el.hidden = !on }
 const zh = document.documentElement.lang.startsWith('zh')
-const send = async (path, body, method = 'POST') => {
-  const r = await fetch(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+const send = async (path, body, method = 'POST', headers = {}) => {
+  const r = await fetch(path, { method, headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
   const d = await r.json().catch(() => ({}))
   if (!r.ok) throw Object.assign(new Error(d.error || r.statusText), { status: r.status })
   return d
@@ -136,13 +136,21 @@ if (start && !('done' in start.dataset)) {
   wait()
 }
 
-// ---- Notifications on this device. They are turned on in the conversations as well (site.js).
+// ---- Notifications on this device. They are turned on here and in the conversations (site.js).
+const pushed = (sub, method, headers) => send('/push', { endpoint: sub.endpoint, keys: sub.toJSON().keys }, method, headers)
+// The browser has its address from Google, Apple or Mozilla. When they do not know an address of their own, it gets another one.
+const enroll = async (key, headers) => {
+  await navigator.serviceWorker.register('/sw.js')
+  const reg = await navigator.serviceWorker.ready, bytes = Uint8Array.from(atob(key.replaceAll('-', '+').replaceAll('_', '/')), (c) => c.charCodeAt(0))
+  for (let last = false; ; last = true) {
+    const sub = await reg.pushManager.getSubscription() ?? await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: bytes })
+    try { return await pushed(sub, 'POST', headers) } catch (e) { await sub.unsubscribe(); if (last || e.status !== 410) throw e }
+  }
+}
 // after hears when that changed.
 const bell = (alerts, after) => {
   const able = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window && alerts.dataset.key
   const state = (name) => all('[data-when]', alerts).forEach((d) => show(d, d.dataset.when === name))
-  const bytes = (s) => Uint8Array.from(atob(s.replaceAll('-', '+').replaceAll('_', '/')), (c) => c.charCodeAt(0))
-  const tell = (sub, method) => send('/push', { endpoint: sub.endpoint, keys: sub.toJSON().keys }, method)
   const see = async () => {
     if (!able) return state('standalone' in navigator && !navigator.standalone ? 'install' : 'no')
     if (Notification.permission === 'denied') return state('blocked')
@@ -155,13 +163,10 @@ const bell = (alerts, after) => {
     try {
       if (b.dataset.alerts === 'on') {
         if (await Notification.requestPermission() !== 'granted') return see()
-        await navigator.serviceWorker.register('/sw.js')
-        const reg = await navigator.serviceWorker.ready
-        const sub = await reg.pushManager.getSubscription() ?? await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: bytes(alerts.dataset.key) })
-        try { await tell(sub, 'POST') } catch (err) { await sub.unsubscribe(); throw err }
+        await enroll(alerts.dataset.key)
       } else {
         const sub = await (await navigator.serviceWorker.getRegistration())?.pushManager.getSubscription()
-        if (sub) { await tell(sub, 'DELETE').catch(() => {}); await sub.unsubscribe() }
+        if (sub) { await pushed(sub, 'DELETE').catch(() => {}); await sub.unsubscribe() }
       }
       see(); after?.()
     } catch (err) { wrong(oops, err.status ? err : { status: 1, message: (zh ? '这个浏览器没能打开通知。它的原因：' : 'This browser could not turn them on. Its reason: ') + err.message }) } finally { b.disabled = false }

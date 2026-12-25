@@ -378,6 +378,27 @@ func TestPhonesAreTold(t *testing.T) {
 			t.Error(address)
 		}
 	}
+	// An address that is new may not be known yet to the service that gave it.
+	h.push.known, bodies = time.Millisecond, nil
+	after := func(gone int) (int, string) {
+		t.Helper()
+		bodies, answers = nil, 410
+		service.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if bodies = append(bodies, nil); len(bodies) > gone {
+				answers = 201
+			}
+			w.WriteHeader(answers)
+		})
+		data, _ := json.Marshal(sub)
+		code, text, _ := surf(t, "POST", hub.URL+"/push", signedIn(t, hub, "renyi"), string(data), "Sec-Fetch-Site", "same-origin")
+		return code, text
+	}
+	if code, text := after(2); code != 200 || len(bodies) != 3 || len(h.push.of("renyi")) != 1 {
+		t.Error("it did not try again", code, text, len(bodies))
+	}
+	if code, text := after(99); code != 410 || len(bodies) != 4 || len(h.push.of("renyi")) != 0 {
+		t.Error("it should give up", code, text, len(bodies))
+	}
 	// Removing the device ends its notifications.
 	h.push.saved.Subs = []subscriber{s}
 	if _, err := h.signOut(context.Background(), "renyi", "dev1"); err != nil {

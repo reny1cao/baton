@@ -191,16 +191,10 @@
   const able = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window && at.push && !shell
   let told = able ? undefined : true
   const told2 = async () => { const reg = await navigator.serviceWorker.getRegistration(); told = Notification.permission === 'denied' || Notification.permission === 'granted' && !!await reg?.pushManager.getSubscription(); app.list() }
-  const bytes = (s) => Uint8Array.from(atob(s.replaceAll('-', '+').replaceAll('_', '/')), (c) => c.charCodeAt(0))
   async function ring() {
     try {
       if (await Notification.requestPermission() !== 'granted') return told2()
-      await navigator.serviceWorker.register('/sw.js')
-      const reg = await navigator.serviceWorker.ready
-      const sub = await reg.pushManager.getSubscription() ?? await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: bytes(at.push) })
-      const r = await fetch('/push', { method: 'POST', headers: json, body: JSON.stringify({ endpoint: sub.endpoint, keys: sub.toJSON().keys }) })
-      if (!r.ok) { await sub.unsubscribe(); throw Object.assign(new Error((await r.json().catch(() => ({}))).error), { status: r.status }) }
-      told2()
+      await enroll(at.push, as); told2()
     } catch (e) { why(e.status ? e : { status: 1, message: t('This browser could not turn them on. Its reason: ') + e.message }) }
   }
   // What was seen, here or elsewhere, need not lie among the notifications any more.
