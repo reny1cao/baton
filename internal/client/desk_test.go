@@ -135,6 +135,6 @@ func TestWhatOpensInTheWindow(t *testing.T) {
 		outside, home := d.outside(to)
 		same(t, [2]bool{outside, home}, want, to)
 	}
-	same(t, []string{talkPath(""), talkPath("p/shop"), talkPath("@ai"), talkPath("g/alex,dana"), talkPath("..?x")}, []string{"/", "/c/p/shop", "/c/@ai", "/c/g/alex,dana", "/c/..%3Fx"})
+	same(t, []string{talkPath(""), talkPath("p/shop"), talkPath("@ai"), talkPath("g/alex,dana"), talkPath("..?x")}, []string{"/", "/c/p/shop", "/c/@ai", "/c/g/alex%2Cdana", "/c/..%3Fx"})
 	same(t, slices.Contains(unshown("x"), "x"), true)
 }
