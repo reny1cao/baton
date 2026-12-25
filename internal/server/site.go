@@ -1087,6 +1087,9 @@ func (h *Hub) home(w http.ResponseWriter, r *http.Request, v *view, baton *clien
 			did := v.row(m, b, team)
 			d.Did, d.How = &did, how
 		}
+		if i := slices.IndexFunc(d.Later, func(x row) bool { return x.ID == id }); i >= 0 && how == "later" {
+			d.Did = &d.Later[i]
+		}
 		// The address may be opened again when that is no longer so.
 		if how == "off" && (m == nil || !m.Done) || how == "no" && !b.Declined(id, v.Me.User) || how == "later" && !slices.ContainsFunc(now.Later, func(t client.Thing) bool { return t.ID == id }) {
 			if d.How == how {

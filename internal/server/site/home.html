@@ -3,7 +3,7 @@
 <div class="narrow" id="now" data-count="{{$d.Count}}">
 {{with $d.Did}}{{if eq $d.How "off"}}<form method="post" action="/m/{{.ID}}/done?back" class="did" role="status"><span>{{t "“%s” is off your list." .Title}}</span>{{sp}}<button class="plain">{{t "Put it back"}}</button></form>
 {{else if eq $d.How "no"}}<p class="did" role="status">{{t "“%s” is off your list, and %s was told." .Title .Who.First}}</p>
-{{else if eq $d.How "later"}}<p class="did" role="status">{{t "Put off. It comes back by itself, or as soon as somebody writes about it."}}</p>
+{{else if eq $d.How "later"}}<p class="did" role="status"><span>{{t "Put off. It comes back"}} {{template "when" .Until}}{{t ", or as soon as somebody writes about it."}}</span></p>
 {{else}}<p class="did" role="status"><a href="/m/{{.ID}}">{{t "Sent."}}</a> <span>{{.Title}}</span></p>{{end}}{{end}}
 {{if $d.Open}}
 <h1 class="say1">{{if eq $d.Count 1}}{{t "One thing waits for you"}}{{else}}{{t "%d things wait for you" $d.Count}}{{end}}</h1>
@@ -15,7 +15,7 @@
 {{else if $d.Fresh}}<p class="lead">{{t "When a teammate asks you something or hands you work, it is here and stays until you deal with it."}}</p>
 <p>{{t "While you work with your AI, you can say:"}}</p><ul class="lines">{{range $d.Try}}<li><q>{{.}}</q></li>{{end}}</ul>{{end}}
 {{end}}
-{{if not $d.Computer}}<a class="note{{if $d.Open}} plainnote{{end}}" href="/start"><b>{{t "Connect your computer"}}</b> <span>{{t "Then your AI can take over what teammates hand you."}}</span></a>{{end}}
+{{if not (or $d.Computer .Desk)}}<a class="note{{if $d.Open}} plainnote{{end}}" href="/start"><b>{{t "Connect your computer"}}</b> <span>{{t "Then your AI can take over what teammates hand you."}}</span></a>{{end}}
 {{range $d.Devices}}<p class="note plainnote"><b>{{t "%s can now open %s as you." .Label $.Team}}</b>{{sp}}<span>{{t "Not you? Remove it under"}}{{sp}}<a href="/team">{{t "Team"}}</a>{{t "."}}</span></p>{{end}}
 {{template "alerts" .}}
 {{if $d.Later}}<section class="quiet"><h2 class="h">{{t "Put off"}}</h2><ul class="rows small">{{range $d.Later}}{{template "row" .}}{{end}}</ul></section>{{end}}

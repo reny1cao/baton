@@ -83,7 +83,7 @@ func TestDemo(t *testing.T) {
 	}
 	day()
 	cookie := signedIn(t, hub, "renyi")
-	s.logins = append(s.logins, device{"mac", "Renyi's MacBook Air", "renyi", "mac", h.state.Members[0].JoinedAt})
+	s.logins = append(s.logins, device{"mac", devicePrefix + "Renyi's MacBook Air", "renyi", "mac", h.state.Members[0].JoinedAt})
 	t.Log(http.ListenAndServe("127.0.0.1:"+port, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/demo/clear":
