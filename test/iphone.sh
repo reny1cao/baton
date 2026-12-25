@@ -26,16 +26,16 @@ xcrun simctl shutdown "$id"; xcrun simctl boot "$id"; xcrun simctl bootstatus "$
 open -a Simulator --args -CurrentDeviceUDID "$id"
 xcrun simctl status_bar "$id" override --time 9:41 --batteryState charged --batteryLevel 100 --wifiBars 3 --cellularBars 4
 until curl -s -m 2 -o /dev/null localhost:7999; do sleep 1; done
-# A busy test Mac shows the first page and takes the first picture late, and the test does not wait for that
-xcrun simctl openurl "$id" http://localhost:7999/
-for i in 1 2 3 4 5 6; do xcrun simctl io "$id" screenshot $out/0-warm.png && break; sleep 5; done
-sleep 10
-# A test Mac that is busy needs minutes until Safari can be used, and Xcode waits for one. Then the person
-# has not touched anything yet, and begins again. Once there is anything to see (@@), it counts as it is.
-for i in 1 2 3 4; do
+# The first picture of a phone that was just made takes long, and the test does not wait for that.
+ready() { for i in 1 2 3 4 5 6; do xcrun simctl io "$id" screenshot $out/0-warm.png >/dev/null 2>&1 && break; sleep 5; done; }
+ready
+# Safari is left alone before the test. When it was opened to warm up, Xcode did not get to see what is in it, five times of five.
+# When the phone was not ready, nothing of Baton was tried yet (there is no @@), and it begins again after a restart.
+for try in 1 2 3; do
   TEST_RUNNER_OUT=$out xcodebuild test -project test/iphone/Phone.xcodeproj -scheme Phone -destination "id=$id" -derivedDataPath /tmp/built >$out/xcode.log 2>&1
   grep -q '^@@' $out/xcode.log || grep -q 'BUILD FAILED' $out/xcode.log || ! grep -q 'has not loaded accessibility\|Failed to get screenshot\|[Tt]imed out' $out/xcode.log && break
-  echo "The iPhone was not ready ($i):"; grep 'error:' $out/xcode.log
+  echo "The iPhone was not ready ($try):"; grep 'error:' $out/xcode.log
+  [ $try = 3 ] || { xcrun simctl shutdown "$id"; xcrun simctl boot "$id"; xcrun simctl bootstatus "$id" -b | tail -1; ready; sleep 20; }
 done
 grep -E '^@@|error:|Test Case|\*\* ' $out/xcode.log
 ! grep -q '^@@ NO\|TEST FAILED\|BUILD FAILED' $out/xcode.log
