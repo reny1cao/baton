@@ -1,0 +1,79 @@
+// Uses Baton on an Android phone (an emulator) as a person would, and takes pictures: the
+// list, a conversation with the keyboard, and what can be done in a notification.
+// The push comes the real way, from the hub through Google. See .github/workflows/phone.yml.
+const { _android: android } = require('playwright')
+const { execFileSync, execSync } = require('child_process')
+const fs = require('fs')
+const HOST = 'http://localhost:7999', OUT = process.env.OUT ?? '/tmp/android'
+fs.mkdirSync(OUT, { recursive: true })
+const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+const adb = (...a) => { try { return execFileSync('adb', a, { timeout: 30000, maxBuffer: 1 << 26 }) } catch (e) { return Buffer.from('failed: ' + e.message) } }
+const sh = (s) => adb('shell', s).toString().trim()
+let bad = 0
+const ok = (what, yes, more = '') => { if (!yes) bad++; console.log(yes ? 'ok ' : 'NO ', what, yes ? '' : JSON.stringify(more)) }
+const soon = async (f, s = 30) => { for (const end = Date.now() + s * 1000; Date.now() < end;) { const x = await f(); if (x) return x; await wait(700) } }
+const picture = async (name, ms = 1200) => { await wait(ms); fs.writeFileSync(`${OUT}/${name}.png`, adb('exec-out', 'screencap -p')) }
+const hub = async (path) => (await fetch(HOST + path, { headers: { Authorization: 'Basic ' + Buffer.from('lin@t.i:right').toString('base64'), Accept: 'application/json' } })).json()
+// What is on the screen, whichever program shows it
+const screen = () => {
+  sh('uiautomator dump /sdcard/x.xml')
+  return [...adb('exec-out', 'cat /sdcard/x.xml').toString().matchAll(/<node ([^>]*)/g)].map(([, a]) => {
+    const f = Object.fromEntries([...a.matchAll(/([\w-]+)="([^"]*)"/g)].map((m) => [m[1], m[2]])), b = f.bounds?.match(/\d+/g)?.map(Number) ?? [0, 0, 0, 0]
+    return { text: f.text || f['content-desc'], id: f['resource-id'], kind: f.class, x: (b[0] + b[2]) >> 1, y: (b[1] + b[3]) >> 1 }
+  })
+}
+const find = (what, s = 10) => soon(() => screen().find((n) => typeof what === 'string' ? n.text === what : what.test(n.text) || what.test(n.id)), s)
+const tap = async (what, s) => { const n = typeof what === 'object' && 'x' in what ? what : await find(what, s); if (n) sh(`input tap ${n.x} ${n.y}`); else console.log('   not on the screen:', String(what), JSON.stringify(screen().map((n) => n.text).filter(Boolean)).slice(0, 700)); return !!n }
+const shade = (open) => sh('cmd statusbar ' + (open ? 'expand-notifications' : 'collapse'))
+
+;(async () => {
+  console.log(sh('getprop ro.build.version.release'), sh('dumpsys package com.android.chrome | grep versionName | head -1'), sh('getprop persist.sys.locale'))
+  const [device] = await android.devices()
+  sh('pm grant com.android.chrome android.permission.POST_NOTIFICATIONS')
+  sh('settings put secure show_ime_with_hard_keyboard 1')
+  const chrome = await device.launchBrowser({ locale: 'zh-CN' }), page = chrome.pages()[0] ?? await chrome.newPage()
+  page.on('pageerror', (e) => { bad++; console.log('NO  the page has an error', e.message) })
+  await page.goto(HOST + '/demo/as/lin'); await page.waitForSelector('.row')
+  await picture('1-list', 2500)
+
+  const card = page.locator('.card button')
+  if (await card.count()) { await card.first().tap(); await wait(1500); await picture('2-may-it-ring'); await tap(/^(Allow|允许)$/, 8) }
+  ok('it may ring', await soon(() => page.evaluate(async () => Notification.permission === 'granted' && !!await (await navigator.serviceWorker.ready).pushManager.getSubscription())), await page.evaluate(() => Notification.permission + ' ' + document.querySelector('.tip')?.textContent))
+
+  await page.locator('.row').filter({ hasText: '结账改版' }).tap(); await page.waitForSelector('.log .m')
+  await picture('3-conversation', 1500)
+  await page.locator('.log textarea').tap(); await picture('4-keyboard', 2500)
+  sh('input text "Ship%sit"'); await page.locator('.log [data-a=send]').tap().catch((e) => console.log(e.message.slice(0, 200))); await picture('5-sent', 1500)
+  ok('what is written arrives', await soon(async () => (await hub('/api/chat?id=p/jie-zhang')).msgs.some((m) => m.x === 'Ship it')))
+  const fits = await page.evaluate(() => [innerHeight, visualViewport.height, document.querySelector('.log textarea').getBoundingClientRect().bottom])
+  ok('the field stands over the keyboard', fits[2] <= fits[1] + 1, fits)
+
+  // Baton is not in front any more.
+  sh('input keyevent 3'); await wait(1500)
+  await fetch(HOST + '/demo/more'); await wait(4000); shade(true)
+  let n = await find(/今天下午能上线吗/, 60); await picture('6-rings')
+  ok('a message rings, through Google', n)
+  if (!await find('回复', 2)) { const more = await find(/expand_button|Expand|展开/, 2); if (more) await tap(more) }
+  if (await tap('回复')) {
+    await wait(1500); sh('input text "At%sfive"'); await picture('7-reply'); await tap(/remote_input_send|^(Send|发送)$/)
+    ok('it is answered in the notification', await soon(async () => (await hub('/api/chat?id=alex')).msgs.some((m) => m.x === 'At five')))
+    await picture('8-replied')
+  } else ok('it can be answered there', false)
+  shade(false)
+
+  await fetch(HOST + '/demo/ask'); await wait(4000); shade(true)
+  n = await find(/导出超过一万行时/, 60); await picture('9-asks')
+  if (!await find('一个大文件', 2)) { const more = await find(/expand_button|Expand|展开/, 2); if (more) await tap(more) }
+  await tap('一个大文件')
+  ok('an answer of the AI is picked there', await soon(async () => (await hub('/api/chat?id=@ai')).msgs.some((m) => m.x === '一个大文件')))
+  shade(false)
+
+  await fetch(HOST + '/demo/more'); await wait(4000); shade(true)
+  await tap(/今天下午能上线吗/, 60); await picture('10-opened', 4000)
+  ok('a press opens the conversation', await soon(() => page.evaluate(() => decodeURIComponent(location.pathname) === '/c/alex' && document.visibilityState === 'visible').catch(() => false)))
+  ok('and then it is seen', await soon(async () => !(await hub('/api/now?lang=zh')).rings.length))
+
+  sh('cmd uimode night yes'); await picture('11-night', 3000)
+  await page.goBack(); await picture('12-night-list', 1500)
+  console.log(bad ? bad + ' went wrong' : 'all is well'); process.exit(bad ? 1 : 0)
+})().catch(async (e) => { console.log(e); await picture('error'); process.exit(1) })

@@ -1,0 +1,41 @@
+# Baton in the browser of an Android phone and on the Home Screen of an iPhone, with a
+# made-up day in it. The pictures are for eyes.
+name: Phone
+on:
+  push:
+    paths: ['internal/server/site/**', 'internal/server/push.go', '.github/workflows/phone.yml', 'test/android.*', 'test/iphone*/**', 'test/iphone.*']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  android:
+    concurrency:
+      group: android-${{ github.ref }}
+      cancel-in-progress: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          npm install --no-save --no-package-lock playwright
+          go test -c -o /tmp/demo ./internal/server
+          cd internal/server && BATON_DEMO=7999 nohup /tmp/demo -test.timeout 25m -test.run TestDemo >/tmp/demo.log 2>&1 &
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_7
+          disable-animations: false
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: bash test/android.sh
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: android
+          path: /tmp/android
