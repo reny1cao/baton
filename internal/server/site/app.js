@@ -1,0 +1,433 @@
+// The conversations, the same program on every device. It draws what it is given
+// and says what the person did; the host brings the messages and carries them
+// away (site.js on a real page). It never works out by itself what was sent,
+// arrived or was seen.
+'use strict'
+const Baton = (root, host) => {
+  const { os, me, t } = host, phone = os === 'ios' || os === 'android'
+  const people = {}, chats = new Map(), msgs = new Map(), log = new Map(), write = {}
+  let stack = [], off = false, wide = false, mark = null, pin = true, wrote = 0
+
+  // ---- Small things
+  const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
+  const $ = (s, at = root) => at.querySelector(s), all = (s, at = root) => [...at.querySelectorAll(s)]
+  const make = (h) => { const x = document.createElement('template'); x.innerHTML = h; return x.content.firstElementChild }
+  const line = (d) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`
+  // Lucide, ISC license
+  const icon = {
+    back: line('<path d="m15 18-6-6 6-6"/>'), find: line('<path d="m21 21-4.340-4.340"/><circle cx="11" cy="11" r="8"/>'), more: line('<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>'),
+    add: line('<path d="M5 12h14M12 5v14"/>'), send: line('<path d="m5 12 7-7 7 7M12 19V5"/>'), down: line('<path d="m6 9 6 6 6-6"/>'), x: line('<path d="M18 6 6 18M6 6l12 12"/>'),
+    copy: line('<rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.100 0-2-.9-2-2V4c0-1.100.9-2 2-2h10c1.100 0 2 .9 2 2"/>'), reply: line('<path d="M20 18v-2a4 4 0 0 0-4-4H4"/><path d="m9 17-5-5 5-5"/>'),
+    undo: line('<path d="M9 14 4 9l5-5"/><path d="M4 9h10.500a5.500 5.500 0 0 1 0 11H11"/>'), eye: line('<path d="M2.062 12.348a1 1 0 0 1 0-.696 10.750 10.750 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.750 10.750 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/>'),
+    bad: line('<circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/>'), group: line('<path d="M12 10v6M9 13h6"/><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.900a2 2 0 0 1-1.690-.9L9.600 3.900A2 2 0 0 0 7.930 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>'),
+    invite: line('<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6M22 11h-6"/>'), phone: line('<rect x="6" y="2" width="12" height="20" rx="2"/><path d="M12 18h.01"/>'), desk: line('<rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8M12 17v4"/>'),
+    share: line('<path d="M12 2v13M16 6l-4-4-4 4"/><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/>'), off: line('<path d="M12 20h.01M8.500 16.429a5 5 0 0 1 7 0M5 12.859a10 10 0 0 1 5.170-2.690M19 12.859a10 10 0 0 0-2.007-1.523M2 8.820a15 15 0 0 1 4.177-2.643M22 8.820a15 15 0 0 0-11.288-3.764M2 2l20 20"/>'),
+    doc: line('<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4M9 13h6M9 17h6"/>'),
+    team: line('<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M16 3.128a4 4 0 0 1 0 7.744M22 21v-2a4 4 0 0 0-3-3.870"/><circle cx="9" cy="7" r="4"/>'),
+    star: line('<path d="M12 2.500c.8 5.400 4.100 8.700 9.500 9.500-5.400.8-8.700 4.100-9.500 9.500-.8-5.400-4.100-8.700-9.500-9.500 5.400-.8 8.700-4.100 9.500-9.500Z"/>'),
+  }
+  const tick = {
+    wait: '<svg class="tk wait" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="5"/><path d="M6 3.200V6l1.800 1.200"/></svg>',
+    one: '<svg class="tk" viewBox="0 0 17 11" aria-hidden="true"><path d="M4 6.200 7.200 9.400 14 1.700"/></svg>',
+    two: '<svg class="tk" viewBox="0 0 17 11" aria-hidden="true"><path d="M1 6.200 4.200 9.400 11 1.700M8.200 9l.4.4 6.800-7.700"/></svg>',
+  }
+  tick.seen = tick.two.replace('tk"', 'tk seen"')
+  const cjk = /[\u2e80-\u9fff\uac00-\ud7af\u3040-\u30ff]/
+  const letters = (n) => {
+    const s = String(n).trim(), seg = [...new Intl.Segmenter().segment(s)].map((x) => x.segment)
+    if (cjk.test(seg[0])) return seg.length > 3 ? seg[0] : seg.slice(-2).join('')
+    const w = s.split(/[\s._-]+/).filter(Boolean)
+    return ([...(w[0] ?? '?')][0] + (w.length > 1 ? [...w.at(-1)][0] : '')).toUpperCase()
+  }
+  const face = (o, ai) => {
+    if (o.k === 'ai') return `<span class="av ai" aria-hidden="true">${icon.star}</span>`
+    const l = letters(o.n)
+    return `<span class="av h${o.h ?? 7} ${o.k === 'group' ? 'g' : ''} ${l.length > 1 ? 'two' : ''}" aria-hidden="true">${esc(l)}${ai ? `<span class="by">${icon.star}</span>` : ''}</span>`
+  }
+
+  // ---- Times
+  const day = (at) => new Date(at).setHours(0, 0, 0, 0), ago = (at) => Math.round((day(host.now()) - day(at)) / 864e5)
+  const fmt = (o) => { const f = new Intl.DateTimeFormat(host.lang, o); return (at) => f.format(at) }
+  const clock = fmt({ hour: 'numeric', minute: '2-digit', hourCycle: host.lang.startsWith('zh') ? 'h23' : undefined }), weekday = fmt({ weekday: 'long' }), date = fmt({ month: 'long', day: 'numeric' }), whole = fmt({ year: 'numeric', month: 'long', day: 'numeric' }), short = fmt({ month: 'numeric', day: 'numeric' }), shorter = fmt({ year: '2-digit', month: 'numeric', day: 'numeric' })
+  const sameYear = (at) => new Date(at).getFullYear() === new Date(host.now()).getFullYear()
+  const dayName = (at, small) => { const n = ago(at); return n < 1 ? t('Today') : n === 1 ? t('Yesterday') : n < 7 ? weekday(at) : sameYear(at) ? (small ? short : date)(at) : (small ? shorter : whole)(at) }
+  const when = (at) => ago(at) < 1 ? clock(at) : dayName(at, true)
+
+  // ---- What is known
+  const mine = (m) => m.f === me && !m.ai
+  const name = (m) => m.f === me ? (m.ai ? t('My AI') : t('You')) : m.ai ? t('%s’s AI', people[m.f]?.n ?? m.f) : people[m.f]?.n ?? m.n ?? m.f
+  const flat = (m) => m.gone ? (mine(m) ? t('You took back a message') : t('%s took back a message', name(m))) : (m.title ? m.title : (m.x ?? '').replace(/[*_`#>]+/g, '').replace(/\s+/g, ' ').trim()) || (m.files?.length ? (m.files[0].pic ? t('[Photo]') : `[${t('File')}] ${m.files[0].n}`) : '')
+  const of = (c) => (log.get(c) ?? []).map((id) => msgs.get(id))
+  const last = (c) => of(c.id).at(-1), at = (c) => last(c)?.t ?? c.t ?? 0
+  const state = (m) => m.fail ? 'fail' : m.wait ? 'wait' : m.of && m.seen >= m.of ? 'seen' : m.of && m.got >= m.of ? 'two' : 'one'
+  const said = { fail: 'Not sent', wait: 'Not sent yet', seen: 'Seen', two: 'Delivered', one: 'Sent' }
+  const ticks = (m) => { const s = state(m); return s === 'fail' ? '' : `<span role="img" aria-label="${t(said[s])}" title="${t(said[s])}" style="display:flex">${tick[s]}</span>` }
+  // In a group only what names this person makes a sound, as when a group is muted
+  const loud = (c) => c.k !== 'group' || !!c.hit
+  const count = () => [...chats.values()].reduce((n, c) => n + (c.k === 'group' ? c.hits ?? 0 : c.nw.length), 0)
+
+  // ---- Drawing: only what changed is replaced, so that nothing jumps
+  function patch(box, items) {
+    const had = new Map([...box.children].map((e) => [e.dataset.k, e]))
+    let next = box.firstElementChild
+    for (const [k, h, inner] of items) {
+      let e = had.get(k)
+      if (!e || e.was !== h) {
+        const n = make(h), held = e?.contains(document.activeElement) && document.activeElement.dataset.a
+        n.dataset.k = k; n.was = h
+        if (e) { if (inner) n.replaceChildren(...e.children); e.replaceWith(n); if (next === e) next = n; if (held) $(`[data-a="${held}"]`, n)?.focus() }
+        e = n
+      }
+      had.delete(k)
+      if (e === next) next = next.nextElementSibling; else box.insertBefore(e, next)
+      if (inner) patch(e, inner)
+    }
+    had.forEach((e) => e.remove())
+  }
+
+  // ---- The list
+  const row = (c) => {
+    const m = c.hit && msgs.get(c.hit) || last(c), d = write[c.id]?.x?.trim(), on = wide && stack.at(-1)?.arg === c.id
+    const text = d ? `<em>${t('[Draft]')}</em> ${esc(d.replace(/\s+/g, ' '))}` : !m ? (c.k === 'ai' ? t('Not connected yet') : '') :
+      (c.hit ? `<em>${t('[You were mentioned]')}</em> ` : '') + (mine(m) && !m.gone ? (m.fail ? `<em>${t('[Not sent]')}</em> ` : tick[state(m)]) : c.k === 'group' && !m.gone ? esc(name(m)) + t(': ') : '') + esc(c.hit ? flat(m).replace('@' + people[me].n, '').trim() : flat(m))
+    return `<button class="row ${c.nw.length && loud(c) ? 'new' : ''} ${on ? 'on' : ''}" data-a="open" data-id="${esc(c.id)}">${face(c)}<span class="in"><span class="a"><b class="cut">${esc(c.n)}</b>${m ? `<time>${when(at(c))}</time>` : ''}</span><span class="z"><span class="pv cut">${text}</span>${c.nw.length ? `<span class="n ${loud(c) ? '' : 'calm'}" aria-label="${t('%d unread', c.nw.length)}">${c.nw.length > 99 ? '99+' : c.nw.length}</span>` : ''}</span></span></button>`
+  }
+  const hello = () => { const h = host.hello?.(); return h ? `<div class="card"><span>${esc(h.text)}</span><button class="btn" data-a="hello">${esc(h.button)}</button></div>` : '' }
+  function list() {
+    const box = $('.home .rows'); if (!box) return
+    const q = $('.home input')?.value.trim(), net = $('.home .net')
+    net.hidden = !off
+    if (q) return
+    const cs = [...chats.values()].sort((a, b) => at(b) - at(a)), before = phone ? null : new Map(all('.row', box).map((e) => [e.dataset.id, e.offsetTop]))
+    const h = hello(), alone = !cs.some((c) => c.k === 'person')
+    patch(box, [...(h ? [['hello', h]] : []), ...cs.map((c) => [c.id, row(c)]), ...(alone && !h ? [['alone', `<div class="none" style="min-height:260px"><b>${t('It’s only you here so far')}</b><span>${t('Once a colleague joins, you can write to each other and hand work over here.')}</span><button class="btn" data-a="page" data-id="invite">${t('Invite someone')}</button></div>`]] : [])])
+    before?.forEach((y, id) => { const e = all('.row', box).find((e) => e.dataset.id === id), d = y - e?.offsetTop; if (d) e.animate?.([{ transform: `translateY(${d}px)` }, { transform: 'none' }], { duration: 220, easing: 'cubic-bezier(.2,0,0,1)' }) })
+    host.count?.(count())
+  }
+  const home = () => {
+    const find = `<div class="find"><label>${icon.find}<input type="search" placeholder="${t('Search')}" aria-label="${t('Search')}" enterkeyhint="search" autocomplete="off"><button class="ib" data-a="clear" aria-label="${t('Clear')}" hidden>${icon.x}</button></label></div>`, more = `<button class="ib ${os === 'ios' ? 'glass' : ''}" data-a="more" aria-label="${t('More')}" aria-haspopup="menu">${icon.more}</button>`
+    return `<section class="page home" aria-label="Baton"><header class="bar top">${phone ? `<h1>Baton</h1>${more}` : find + more}</header>${phone ? find : ''}<p class="net" role="status" hidden>${icon.off}${t('No network')}</p><div class="scroll"><div class="rows"></div></div></section>`
+  }
+
+  // ---- Search
+  const marked = (s, q) => { const i = s.toLowerCase().indexOf(q.toLowerCase()); return i < 0 ? esc(s) : (i > 12 ? '…' + esc(s.slice(i - 8, i)) : esc(s.slice(0, i))) + `<mark>${esc(s.slice(i, i + q.length))}</mark>` + esc(s.slice(i + q.length)) }
+  let asked = 0
+  async function search() {
+    const input = $('.home input'), q = input.value.trim(), box = $('.home .rows'), mineNow = ++asked
+    $('[data-a=clear]').hidden = !input.value
+    if (!q) { box.replaceChildren(); return list() }
+    const cs = [...chats.values()].filter((c) => c.n.toLowerCase().includes(q.toLowerCase()))
+    const draw = (found) => patch(box, [
+      ...cs.map((c) => [c.id, row(c)]),
+      ...(found?.length ? [['sec', `<p class="sec">${t('Messages')}</p>`]] : []),
+      ...(found ?? []).map((m) => { const c = chats.get(m.c), hit = [flat(m), m.x, ...(m.files ?? []).map((f) => f.n)].find((s) => s?.toLowerCase().includes(q.toLowerCase())) ?? flat(m); return ['m' + m.id, `<button class="row" data-a="hit" data-id="${m.id}">${face(c)}<span class="in"><span class="a"><b class="cut">${esc(c.n)}</b><time>${when(m.t)}</time></span><span class="z"><span class="pv cut">${c.k === 'group' || mine(m) ? esc(name(m)) + t(': ') : ''}${marked(hit.replace(/\s+/g, ' '), q)}</span></span></span></button>`] }),
+      ...(found && !found.length && !cs.length ? [['none', `<div class="none" style="min-height:220px"><b>${t('Nothing found')}</b><span>${t('No person, project, message or file has “%s” in it.', esc(q))}</span></div>`]] : []),
+    ])
+    draw()
+    const found = await host.find(q).catch(() => [])
+    if (mineNow === asked && stack.length < 2 || wide) { take({ msgs: found }, true); draw(found.map((m) => msgs.get(m.id))) }
+  }
+
+  // ---- A conversation
+  const link = (s) => s.replace(/https?:\/\/[^\s<]+[^\s<.,;:!?，。；：！？、)）」”"']/g, (u) => `<a href="${u}" target="_blank" rel="noopener noreferrer">${u}</a>`)
+  const words = (m) => {
+    let h = m.h ?? link(esc(m.x))
+    for (const u of m.at ?? []) { const n = '@' + esc(people[u]?.n ?? u); h = h.split(n).join(`<span class="at">${n}</span>`) }
+    return h
+  }
+  const bytes = (n) => n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(n < 10485760 ? 1 : 0)} MB`
+  const badge = (n) => { const e = /\.([a-z0-9]{1,4})$/i.exec(n); return `<span class="ext">${e ? e[1].toUpperCase() : icon.doc}</span>` }
+  const file = (f, i, id) => { const dot = f.n.lastIndexOf('.'), cut = Math.max(0, (dot > 0 ? dot : f.n.length) - 3); return `<button type="button" class="fl" data-a="file" data-id="${id}" data-i="${i}">${badge(f.n)}<span class="in"><span class="nme"><span>${esc(f.n.slice(0, cut))}</span><span>${esc(f.n.slice(cut))}</span></span><small>${bytes(f.s)}</small></span></button>` }
+  const quote = (m, tag = 'button') => { const p = people[m.f]; return `<${tag} class="q ${mine(m) ? '' : 'c' + (p?.h ?? 7)}" ${tag === 'button' ? `data-a="jump" data-id="${m.id}"` : ''}><b class="cut">${esc(name(m))}</b><span class="cut">${esc(flat(m))}</span></${tag}>` }
+  function bubble(m, c, first, final) {
+    const my = mine(m), crowd = c.k === 'group' && !my, pics = (m.files ?? []).filter((f) => f.pic), docs = (m.files ?? []).filter((f) => !f.pic), re = m.re && msgs.get(m.re)
+    const foot = `<span class="ft ${docs.length || !m.x && !m.h || m.tail ? 'own' : ''}"><time>${clock(m.t)}</time>${my ? ticks(m) : ''}</span>`
+    const side = crowd ? (final ? face(people[m.f] ?? { n: name(m) }, m.ai) : '<span class="gap"></span>') : ''
+    if (m.gone) return `<div class="m gone ${my ? 'me' : ''} ${first ? 'a' : ''} ${final ? 'z' : ''}" data-id="${m.id}">${side}<div class="b">${esc(flat(m))}</div></div>`
+    const open = !my && c.k !== 'group' || m.hand ? choices(m, c) : ''
+    return `<div class="m ${my ? 'me' : ''} ${first ? 'a' : ''} ${final ? 'z' : ''}" data-id="${m.id}">${side}${m.fail ? `<button class="bad" data-a="again" data-id="${m.id}" aria-label="${t('Not sent. Send again')}" title="${t('Not sent. Send again')}">${icon.bad}</button>` : ''}<div class="b ${m.long && !m.wide ? 'long' : ''}"><div class="bd">${my ? `<span class="sr">${t('You')}${t(': ')}</span>` : ''}${crowd && first ? `<span class="nm c${people[m.f]?.h ?? 7} cut">${esc(name(m))}</span>` : ''}${re ? quote(re) : ''}${pics.map((f) => `<button class="pic" data-a="pic" data-id="${m.id}" data-i="${m.files.indexOf(f)}" aria-label="${t('See the picture')}">${f.svg ?? `<img src="${esc(f.url)}" alt="${esc(f.n)}" ${f.w ? `width="${f.w}" height="${f.h}"` : ''} loading="lazy">`}</button>`).join('')}${m.x || m.h ? `<div class="x ${m.h ? 'md' : ''}">${words(m)}</div>` : ''}${m.long && !m.wide ? `<button class="more" data-a="unfold" data-id="${m.id}">${t('Read more')}</button>` : ''}${docs.map((f) => file(f, m.files.indexOf(f), m.id)).join('')}${foot}</div>${open}</div><button class="mm" data-a="menu" data-id="${m.id}" aria-label="${t('More about this message')}" aria-haspopup="menu">${icon.down}</button></div>`
+  }
+  // Buttons only where the program does something for the person: hand the work to their AI, or tell a stopped AI how to go on
+  const choices = (m, c) => {
+    if (m.took || !m.opts?.length && !m.hand) return ''
+    const list = of(c.id); if (m.opts && list.slice(list.indexOf(m) + 1).some((x) => mine(x) || x.opts)) return ''
+    return `<div class="act">${m.hand ? `<button data-a="take" data-id="${m.id}">${t('Let my AI go on with it')}</button>` : m.opts.map((o, i) => `<button data-a="pick" data-id="${m.id}" data-i="${i}">${esc(o)}</button>`).join('')}</div>`
+  }
+  function talk(c) {
+    const box = $('.msgs'); if (!box) return
+    const l = of(c.id), days = []
+    const joined = (a, b) => a && b && a.f === b.f && !a.ai === !b.ai && b.t - a.t < 3e5 && day(a.t) === day(b.t) && !a.gone && !b.gone && b.id !== mark
+    l.forEach((m, i) => {
+      const d = day(m.t)
+      if (days.at(-1)?.[0] !== 'd' + d) days.push(['d' + d, '<section style="display:flex;flex-direction:column"></section>', [['day', `<p class="day">${dayName(m.t)}</p>`]]])
+      const its = days.at(-1)[2]
+      if (m.id === mark) its.push(['fresh', `<p class="fresh">${t('New messages')}</p>`])
+      its.push([m.id, bubble(m, c, !joined(l[i - 1], m), !joined(m, l[i + 1]))])
+    })
+    if (!l.length) days.push(['none', c.waiting ? ghosts() : `<div class="none">${face(c)}<b>${esc(c.n)}</b><span>${c.k === 'ai' ? t('Open Claude Code, Codex or Cursor once on a computer with Baton. It connects by itself and then writes here.') : c.k === 'group' ? t('%s and you see everything here.', esc(names(c))) : t('Only the two of you see what is written here.')}</span></div>`])
+    patch(box, days)
+    const net = $('.log .net'); if (net) net.hidden = !off
+    if (pin) bottom(); see()
+  }
+  const ghosts = () => `<div class="ghost" style="flex:1;display:flex;flex-direction:column;justify-content:flex-end">${[58, 74, 40, 66].map((w, i) => `<div class="m a ${i === 2 ? 'me' : ''}"><div class="b" style="width:${w}%"><i style="width:92%;margin:6px 0"></i><i style="width:60%;margin:6px 0"></i></div></div>`).join('')}</div>`
+  const names = (c) => new Intl.ListFormat(host.lang, { type: 'conjunction' }).format(c.who.filter((u) => u !== me).map((u) => people[u]?.n ?? u))
+  const conversation = (c) => `<section class="page log" aria-label="${esc(c.n)}"><header class="bar"><button class="ib glass" data-a="back" aria-label="${t('Back')}">${icon.back}</button><button class="who glass" data-a="page" data-id="info" data-of="${esc(c.id)}">${face(c)}<span><b class="cut">${esc(c.n)}</b>${c.k === 'group' ? `<small class="cut">${esc(c.who.filter((u) => u !== me).map((u) => people[u]?.n ?? u).concat(t('You')).join(t(', ')))}</small>` : ''}</span></button></header><p class="net" role="status" hidden>${icon.off}${t('No network')}</p><div class="scroll" tabindex="-1"><div class="msgs" role="log" aria-label="${t('Messages')}"></div></div><footer class="say"><button class="low" data-a="low" aria-label="${t('To the newest')}" hidden>${icon.down}<span class="n" hidden></span></button><div class="over2"></div><form><button type="button" class="ib add ${os === 'ios' ? 'glass' : ''}" data-a="attach" aria-label="${t('Add a photo or file')}">${icon.add}</button><textarea class="${os === 'ios' ? 'glass' : ''}" rows="1" placeholder="${t('Message')}" aria-label="${t('Message')}" enterkeyhint="${phone ? 'enter' : 'send'}"></textarea><button class="send" aria-label="${t('Send')}" disabled>${icon.send}</button></form><input type="file" multiple hidden></footer></section>`
+  const cur = () => { const p = stack.at(-1); return p?.kind === 'c' ? chats.get(p.arg) : null }
+  const scroller = () => stack.at(-1)?.kind === 'c' ? $('.scroll', stack.at(-1).el) : null
+  const bottom = (smooth) => { const s = scroller(); s?.scrollTo({ top: s.scrollHeight, behavior: smooth ? 'smooth' : 'instant' }) }
+  // Seen is what was in front of the person, not what was loaded
+  function see() {
+    const c = cur(), s = scroller(); if (!c || !s) return
+    const rest = s.scrollHeight - s.scrollTop - s.clientHeight
+    pin = rest < 30; stick(s)
+    const low = $('.low'); low.hidden = rest < 160; const n = $('.n', low); n.hidden = !c.nw.length; n.textContent = c.nw.length
+    if (!c.nw.length || !host.awake()) return
+    const end = s.getBoundingClientRect().bottom - ($('.say').offsetHeight * (os === 'ios')), was = c.nw.length
+    const now = c.nw.filter((id) => { const e = $(`.m[data-id="${CSS.escape(id)}"] .b`); return e && e.getBoundingClientRect().top + Math.min(e.offsetHeight, 60) <= end + 1 })
+    if (!now.length) return
+    c.nw = c.nw.filter((id) => !now.includes(id)); if (now.includes(c.hit)) { c.hit = null; c.hits = 0 }
+    host.seen(c.id, now); if (c.nw.length !== was) list()
+    n.hidden = !c.nw.length; n.textContent = c.nw.length
+  }
+  // A date that floats over the messages is only there while they move, as in WhatsApp
+  let still = 0
+  function stick(s) {
+    const top = s.getBoundingClientRect().top
+    all('.day', s).forEach((d) => { const y = d.getBoundingClientRect().top; d.classList.toggle('stuck', d.parentNode.getBoundingClientRect().top + 14 < y - 1 && y - top < 160) })
+    s.classList.add('scrolling'); clearTimeout(still); still = setTimeout(() => s.classList.remove('scrolling'), 900)
+  }
+  function jump(id) {
+    const e = $(`.m[data-id="${CSS.escape(id)}"]`), s = scroller(); if (!e) return
+    pin = false
+    s.scrollTo({ top: s.scrollTop + e.getBoundingClientRect().top - s.getBoundingClientRect().top - Math.max(90, (s.clientHeight - e.offsetHeight) / 3), behavior: 'smooth' })
+    e.classList.remove('look'); void e.offsetWidth; e.classList.add('look')
+  }
+
+  // ---- Writing
+  const draft = () => write[cur().id] ??= {}
+  const at0 = (el) => { const m = el.value.slice(0, el.selectionStart).match(/(^|[^\w])@([^\s@]*)$/); return m && cur().k === 'group' ? m[2].toLowerCase() : null }
+  let picked = 0
+  const pickable = (q) => cur().who.filter((u) => u !== me && ((people[u]?.n ?? u).toLowerCase().split(/\s+/).some((w) => w.startsWith(q)) || u.startsWith(q))).slice(0, 5)
+  function above() {
+    const el = $('.say textarea'), d = draft(), q = document.activeElement === el ? at0(el) : null, who = q === null ? [] : pickable(q), re = d.re && msgs.get(d.re)
+    picked = Math.min(picked, Math.max(0, who.length - 1))
+    $('.over2').innerHTML = who.length ? `<div class="up" role="listbox" aria-label="${t('Who do you mean?')}">${who.map((u, i) => `<button type="button" class="it ${i === picked ? 'on' : ''}" role="option" aria-selected="${i === picked}" data-a="name" data-id="${u}">${face(people[u])}<span class="cut">${esc(people[u].n)}</span></button>`).join('')}</div>` :
+      re || d.files?.length ? `<div class="up">${re ? `<div class="re">${quote(re, 'div')}<button type="button" class="ib" data-a="nore" aria-label="${t('Do not quote it')}">${icon.x}</button></div>` : ''}${d.files?.length ? `<div class="got">${d.files.map((f, i) => `<div class="fl">${f.url && f.pic ? `<img src="${f.url}" alt="">` : badge(f.n)}<span class="in"><span class="cut">${esc(f.n)}</span><small>${bytes(f.s)}</small></span><button type="button" class="ib" data-a="drop" data-i="${i}" aria-label="${t('Remove')}">${icon.x}</button></div>`).join('')}</div>` : ''}</div>` : ''
+  }
+  function typed() {
+    const el = $('.say textarea'), d = draft()
+    d.x = el.value; $('.send').disabled = !d.x.trim() && !d.files?.length
+    if (!CSS.supports('field-sizing', 'content')) { el.style.height = 'auto'; el.style.height = el.scrollHeight + 'px' }
+    host.keep?.(cur().id, d.x); above()
+  }
+  function add(files) {
+    const d = draft()
+    d.files = [...(d.files ?? []), ...[...files].map((f) => ({ n: f.name || 'image.png', s: f.size, pic: /^image\/(png|jpe?g|gif|webp)$/.test(f.type), raw: f, url: URL.createObjectURL(f) }))]
+    typed(); $('.say textarea').focus()
+  }
+  function send(c, x, o = {}) {
+    const m = { id: host.id(), c: c.id, f: me, t: host.now(), x, wait: true, ...o }
+    if (c.k === 'group') { const at = c.who.filter((u) => u !== me && x.includes('@' + people[u].n)); if (at.length) m.at = at }
+    pin = true; mark = null
+    take({ msgs: [m] }); $(`.m[data-id="${CSS.escape(m.id)}"]`)?.classList.add('sent')
+    host.send(m); return m
+  }
+  function submit() {
+    const c = cur(), d = draft(), x = (d.x ?? '').trim(); if (!x && !d.files?.length) return
+    const el = $('.say textarea')
+    delete write[c.id]; el.value = ''; typed()
+    send(c, x, { ...(d.re ? { re: d.re } : {}), ...(d.files?.length ? { files: d.files } : {}) })
+    el.focus()
+  }
+
+  // ---- Menus
+  let shut = null
+  function menu(items, from, m) {
+    shut?.()
+    const veil = make('<div class="veil" data-a="shut"></div>'), box = make(`<div class="menu" role="menu">${items.map(([a, i, s, id]) => `<button role="menuitem" data-a="${a}" data-id="${esc(id ?? m?.id)}">${i}<span>${s}</span></button>`).join('')}</div>`), was = document.activeElement
+    const page = root.getBoundingClientRect(), r = from.getBoundingClientRect(), own = m && mine(m)
+    if (m && os === 'ios') { const b = from.closest('.m') ?? from, y = b.cloneNode(true), at = $('.b', b).getBoundingClientRect(); y.style.cssText = `left:${at.left - page.left}px;top:${at.top - page.top}px;width:${at.width}px`; veil.append(y) }
+    veil.append(box); root.append(veil)
+    const w = box.offsetWidth, h = box.offsetHeight, right = own || !m, gap = m && os !== 'mac' && os !== 'win' ? 8 : 4
+    let x = right ? r.right - page.left - w : r.left - page.left, y = r.bottom - page.top + gap, top = 0
+    if (y + h > page.height - 12) { y = r.top - page.top - h - gap; top = 1 }
+    if (y < 12) { y = Math.max(12, page.height - h - 20); top = 1 }
+    x = Math.min(Math.max(8, x), page.width - w - 8)
+    box.style.cssText = `left:${x}px;top:${y}px;--ox:${right ? '100%' : '0'};--oy:${top ? '100%' : '0'}`
+    if (!phone || was?.matches(':focus-visible')) $('button', box).focus({ focusVisible: false })
+    shut = (quiet) => { veil.remove(); shut = null; if (!quiet) was?.focus?.({ preventScroll: true }) }
+  }
+  function about(id, from) {
+    const m = msgs.get(id), c = chats.get(m.c); if (m.gone) return
+    menu([['reply', icon.reply, t('Reply')], ...(m.x ? [['copy', icon.copy, t('Copy')]] : []), ...(mine(m) && !m.wait && !m.fail && c.k !== 'ai' ? [['seenby', icon.eye, c.k === 'group' ? t('Seen by') : t('When it was seen')]] : []), ...(mine(m) && c.k !== 'ai' ? [['unsay', icon.undo, t('Take back')]] : [])], from, m)
+  }
+
+  // ---- Pages about something
+  const bar = (title) => `<header class="bar"><button class="ib glass" data-a="back" aria-label="${t('Back')}">${icon.back}</button><h2 class="cut">${title}</h2></header>`
+  const page = (title, h) => `<section class="page" aria-label="${title}">${bar(title)}<div class="scroll"><div class="info">${h}</div></div></section>`
+  const person = (u, small = '', tag = 'button', more = '') => `<${tag} class="li" ${tag === 'button' ? `data-a="open" data-id="${u}"` : ''}>${face(people[u] ?? { n: u })}<span class="in"><span class="cut">${esc(people[u]?.n ?? u)}${more}</span>${small ? `<small>${small}</small>` : ''}</span></${tag}>`
+  const views = {
+    c: (id) => conversation(chats.get(id)),
+    info: (id) => {
+      const c = chats.get(id), fs = of(id).filter((m) => !m.gone).flatMap((m) => (m.files ?? []).map((f, i) => [f, i, m.id])).reverse()
+      return page(c.k === 'group' ? t('Project') : esc(c.n), `<div class="head">${face(c)}<b>${esc(c.n)}</b></div>${c.k === 'group' ? `<h3>${t('%d people', c.who.length)}</h3><div class="box">${c.who.filter((u) => u !== me).map((u) => person(u)).join('')}${person(me, '', 'div', t(' (you)'))}</div>` : ''}${fs.length ? `<h3>${t('Files')}</h3><div class="box">${fs.map(([f, i, m]) => `<div class="li nof">${file(f, i, m)}</div>`).join('')}</div>` : ''}`)
+    },
+    seenby: (id) => {
+      const m = msgs.get(id), box = page(t('Seen by'), `<div class="box">${chats.get(m.c).who.filter((u) => u !== me).map((u) => person(u, t('Looking…'), 'div')).join('')}</div>`)
+      host.who(id).then((all) => { const b = $('.page:last-of-type .box'); if (b) b.innerHTML = all.map((w) => person(w.u, w.seen ? t('Seen %s', `${ago(w.seen) ? dayName(w.seen) + ' ' : ''}${clock(w.seen)}`) : w.got ? t('Delivered') : t('Not there yet'), 'div')).join('') }).catch(() => {})
+      return box
+    },
+    project: () => page(t('New project'), `<input class="line" name="project" maxlength="80" placeholder="${t('What is the project called?')}" aria-label="${t('What is the project called?')}" autocomplete="off"><h3>${t('Who is in it')}</h3><div class="box">${Object.keys(people).filter((u) => u !== me).map((u) => `<label class="li">${face(people[u])}<span class="in cut">${esc(people[u].n)}</span><input type="checkbox" value="${u}" checked></label>`).join('')}</div><button class="btn wide" data-a="made" disabled>${t('Create')}</button>`),
+    invite: () => page(t('Invite someone'), `<p class="txt">${t('Send them this link. Whoever opens it joins %s. It works once, for 48 hours.', esc(host.team))}</p><div class="box"><div class="li nof"><span class="in cut" data-fill="link">…</span></div></div><button class="btn wide" data-a="share" disabled>${phone ? icon.share + t('Send the link') : icon.copy + t('Copy the link')}</button>`),
+    device: () => phone ? page(t('Use it on a computer too'), `<p class="txt">${t('Open this link on the computer and you are signed in there. It works once, for an hour.')}</p><div class="box"><div class="li nof"><span class="in cut" data-fill="link">…</span></div></div><button class="btn wide" data-a="share" disabled>${icon.share}${t('Send the link')}</button>`) :
+      page(t('Use it on a phone too'), `<div data-fill="qr" style="min-height:230px"></div><p class="txt" style="text-align:center">${t('Point the phone’s camera at it and you are signed in there. It works once, for an hour.')}</p>`),
+    ai: () => page(t('Connect my AI'), `<div class="head">${face({ k: 'ai' })}</div><p class="txt" style="text-align:center">${t('Open Claude Code, Codex or Cursor once on a computer with Baton. It connects by itself and then writes here.')}</p>`),
+    install: () => page(t('Put it on the Home Screen'), `<p class="txt">${t('iPhone only lets an app on the Home Screen show notifications.')}</p><ol class="steps"><li><span>${t('Tap Share at the bottom of the browser')}</span>${icon.share}</li><li>${t('Choose “Add to Home Screen”')}</li><li>${t('Open Baton from the Home Screen')}</li></ol>`),
+    pic: (id, i) => `<section class="page" style="background:#000" aria-label="${t('Picture')}"><header class="bar" style="background:none;box-shadow:none;color:#fff"><button class="ib" style="color:#fff" data-a="back" aria-label="${t('Back')}">${icon.back}</button></header><div style="flex:1;display:grid;place-items:center;padding:0 0 40px" data-a="back">${(() => { const f = msgs.get(id).files[i]; return f.svg ? `<div style="width:100%">${f.svg}</div>` : `<img src="${esc(f.url)}" alt="${esc(f.n)}" style="max-width:100%;max-height:100%">` })()}</div></section>`,
+  }
+  const kinds = { invite: 'teammate', device: phone ? 'computer' : 'phone' }
+
+  // ---- Going from page to page
+  const quiet = () => wide || matchMedia('(prefers-reduced-motion:reduce)').matches
+  const leave = () => { const c = cur(); if (c) { mark = null; asked++ } }
+  function go(kind, arg, o = {}) {
+    shut?.(true)
+    if (kind === 'c' && cur()?.id === arg) { if (o.m) jump(o.m); return }
+    leave()
+    if (wide || kind === 'c') while (stack.length > 1 && (kind === 'c')) stack.pop().el.remove()
+    const el = make(views[kind](arg, o.i)), under = stack.at(-1)
+    stack.push({ kind, arg, el, from: document.activeElement }); root.append(el)
+    if (!o.still) host.push?.(kind, arg)
+    if (!o.still && !quiet()) { el.classList.add('in'); under?.el.classList.add('away'); el.addEventListener('animationend', (e) => { if (e.target === el) { el.classList.remove('in'); under?.el.classList.remove('away'); cover() } }) } else cover()
+    if (kind === 'c') enter(chats.get(arg), o)
+    else { el.tabIndex = -1; (!phone && $('.line', el) || el).focus({ preventScroll: true }) }
+    if (kinds[kind]) host.link(kinds[kind]).then((l) => { const f = $('[data-fill=link]', el), b = $('[data-a=share]', el), q = $('[data-fill=qr]', el); if (f) { f.textContent = l.link; b.disabled = false; b.link = l } if (q) q.innerHTML = `<svg class="qr" viewBox="0 0 ${l.size} ${l.size}" role="img" aria-label="${t('QR code')}"><path d="${l.qr}"/></svg>` }).catch(() => tip(t('Could not reach the team server.')))
+    if (wide) list()
+  }
+  const cover = () => stack.forEach((p, i) => p.el.classList.toggle('under', i < stack.length - 1 && !(wide && i === 0)))
+  function pop(still) {
+    if (shut) shut()
+    if (stack.length < 2) return
+    leave()
+    const top = stack.pop(), under = stack.at(-1); cover()
+    if (still || quiet()) top.el.remove()
+    else { top.el.classList.add('out'); under.el.classList.add('back'); const end = () => { top.el.remove(); under.el.classList.remove('back') }; top.el.addEventListener('animationend', (e) => e.target === top.el && end()); setTimeout(end, 700) }
+    list(); if (under.kind === 'c') talk(chats.get(under.arg))
+    if (top.from?.isConnected) top.from.focus({ preventScroll: true, focusVisible: false })
+  }
+  const back = () => { if (host.back) host.back(); else pop() }
+  async function enter(c, o) {
+    const el = $('.say textarea'), d = write[c.id] ??= {}
+    d.x ??= host.kept?.(c.id) ?? ''; el.value = d.x; typed()
+    mark = c.nw.length > 1 ? c.nw[0] : null; pin = !mark && !o.m
+    c.waiting = !log.get(c.id)?.length && !!c.more; talk(c)
+    const place = () => { const f = $('.fresh'), s = scroller(); if (o.m) jump(o.m); else if (f) { s.scrollTop += f.getBoundingClientRect().top - s.getBoundingClientRect().top - (os === 'ios' ? 80 : 12) } else bottom(); see() }
+    place()
+    if (!phone) el.focus({ preventScroll: true })
+    if (c.more && !c.asked) { c.asked = true; await older(c, true); if (cur() === c) { mark = c.nw.length > 1 || mark ? mark ?? c.nw[0] : null; talk(c); place() } }
+  }
+  async function older(c, first) {
+    const s = scroller(), h = s?.scrollHeight, y = s?.scrollTop
+    try { const d = await host.older(c.id, first ? null : of(c.id)[0]?.id); c.waiting = false; pin = pin && first; take(d, true); if (cur() === c) { talk(c); if (!first) s.scrollTop = y + s.scrollHeight - h } } catch { c.waiting = c.asked = false }
+  }
+
+  // ---- What comes in. Messages are never taken away by it, only changed.
+  function take(d, still) {
+    for (const p of d.people ?? []) people[p.u] = p
+    for (const x of d.chats ?? []) chats.set(x.id, { ...chats.get(x.id), nw: [], ...x })
+    for (const id of d.drop ?? []) { const m = msgs.get(id); if (m) { msgs.delete(id); log.set(m.c, log.get(m.c).filter((x) => x !== id)) } }
+    const touched = new Set((d.chats ?? []).map((c) => c.id)), fresh = []
+    for (const n of d.msgs ?? []) {
+      if (!chats.has(n.c)) continue
+      const had = msgs.get(n.id), m = { ...had, ...n }
+      if (n.wait === undefined) delete m.wait
+      if (n.fail === undefined) delete m.fail
+      msgs.set(n.id, m); touched.add(n.c)
+      const l = log.get(n.c) ?? []
+      // An AI's progress takes the place of what it said before about the same work
+      const same = n.job && l.map((id) => msgs.get(id)).filter((x) => x.job === n.job && x.id !== n.id && x.t < n.t && x.step)
+      if (!had) { l.push(n.id); fresh.push(n.id) }
+      log.set(n.c, l.filter((id) => !same || !same.some((x) => x.id === id)).sort((a, b) => msgs.get(a).t - msgs.get(b).t || (a < b ? -1 : 1)))
+    }
+    if (still) return
+    const c = cur()
+    if (c && touched.has(c.id)) { talk(c); fresh.forEach((id) => { const m = msgs.get(id); if (!mine(m)) $(`.m[data-id="${CSS.escape(id)}"]`)?.classList.add('came') }) }
+    list()
+  }
+  const tip = (s) => { $('.tip')?.remove(); const e = make(`<div class="tip" role="status">${esc(s)}</div>`); root.append(e); clearTimeout(wrote); wrote = setTimeout(() => e.remove(), 2200) }
+
+  // ---- What the person does
+  const act = {
+    open: (e) => { const id = e.dataset.id; if (!chats.has(id) && people[id]) chats.set(id, { id, k: 'person', nw: [], ...people[id], who: [id] }); go('c', id) },
+    hit: (e) => { const m = msgs.get(e.dataset.id); go('c', m.c, { m: m.id }) },
+    back, shut: () => shut(), low: () => { pin = true; mark = null; bottom(true) },
+    more: (e) => menu([['page', icon.group, t('New project'), 'project'], ['page', icon.invite, t('Invite someone'), 'invite'], ['page', phone ? icon.desk : icon.phone, phone ? t('Use it on a computer too') : t('Use it on a phone too'), 'device'], ['page', icon.star, t('Connect my AI'), 'ai'], ...(host.team2 ? [['team', icon.team, t('Team and devices')]] : [])], e),
+    page: (e) => { shut?.(true); go(e.dataset.id, e.dataset.of) }, team: () => host.team2(), hello: () => host.hello().go(),
+    clear: () => { const i = $('.home input'); i.value = ''; i.focus(); search() },
+    jump: (e) => jump(e.dataset.id), menu: (e) => about(e.dataset.id, os === 'mac' || os === 'win' ? e : $('.b', e.parentNode)),
+    unfold: (e) => { pin = false; msgs.get(e.dataset.id).wide = true; talk(cur()) },
+    reply: (e) => { shut(true); draft().re = e.dataset.id; above(); $('.say textarea').focus() }, nore: () => { delete draft().re; above(); $('.say textarea').focus() },
+    copy: (e) => { const m = msgs.get(e.dataset.id); shut(); host.copy(m.x); tip(t('Copied')) },
+    seenby: (e) => { shut(true); go('seenby', e.dataset.id) },
+    unsay: (e) => { const m = msgs.get(e.dataset.id); shut(); if (m.wait || m.fail) { take({ drop: [m.id] }); host.drop(m.id); return } take({ msgs: [{ ...m, gone: true }] }); host.unsay(m) },
+    again: (e) => { const m = msgs.get(e.dataset.id); take({ msgs: [{ ...m, fail: undefined, wait: true }] }); host.send(msgs.get(m.id)) },
+    take: (e) => { const m = msgs.get(e.dataset.id); m.took = true; send(chats.get(m.c), t('I’ll take it. My AI goes on with it.'), { re: m.id, takes: m.id }) },
+    pick: (e) => { const m = msgs.get(e.dataset.id); send(chats.get(m.c), m.opts[e.dataset.i], { picks: m.id }) },
+    name: (e) => { const el = $('.say textarea'), i = el.selectionStart, head = el.value.slice(0, i).replace(/@[^\s@]*$/, '@' + people[e.dataset.id].n + ' '); el.value = head + el.value.slice(i); el.focus(); el.setSelectionRange(head.length, head.length); typed() },
+    attach: () => $('.say input[type=file]').click(), drop: (e) => { draft().files.splice(e.dataset.i, 1); typed() },
+    file: (e) => host.file(msgs.get(e.dataset.id).files[e.dataset.i]), pic: (e) => go('pic', e.dataset.id, { i: e.dataset.i }),
+    share: async (e) => { if (await host.share(e.link, phone) === 'copied') tip(t('Copied')) },
+    made: async (e) => { const p = e.closest('.page'); e.disabled = true; try { const id = await host.project($('.line', p).value.trim(), all('input:checked', p).map((x) => x.value)); go('c', id) } catch (err) { e.disabled = false; tip(err.message) } },
+  }
+  root.addEventListener('click', (ev) => { const e = ev.target.closest('[data-a]'); if (!e || held) return; if (ev.target.closest('a')) return; act[e.dataset.a]?.(e); if (!phone && !root.contains(document.activeElement)) (cur() ? $('.say textarea') : stack.at(-1).el).focus({ preventScroll: true }) })
+  root.addEventListener('contextmenu', (ev) => { const b = ev.target.closest('.b'), m = b?.closest('.m[data-id]'); if (!m || ev.target.closest('a') || String(getSelection())) return; ev.preventDefault(); if (!phone) about(m.dataset.id, phone ? b : { getBoundingClientRect: () => new DOMRect(ev.clientX, ev.clientY, 0, 0), closest: () => m }) })
+  root.addEventListener('submit', (ev) => { ev.preventDefault(); submit() })
+  root.addEventListener('input', (ev) => { const e = ev.target; if (e.matches('.say textarea')) { picked = 0; typed() } else if (e.type === 'search') search(); else if (e.closest('.info')) { const p = e.closest('.page'); $('[data-a=made]', p).disabled = !$('.line', p).value.trim() || !$('input:checked', p) } })
+  root.addEventListener('change', (ev) => { if (ev.target.type === 'file') { add(ev.target.files); ev.target.value = '' } })
+  root.addEventListener('paste', (ev) => { const f = ev.clipboardData?.files; if (f?.length && cur()) { ev.preventDefault(); add(f) } })
+  root.addEventListener('dragover', (ev) => { if (!cur() || !ev.dataTransfer.types.includes('Files')) return; ev.preventDefault(); if (!$('.over')) stack.at(-1).el.append(make(`<div class="over">${t('Drop it to add it')}</div>`)) })
+  root.addEventListener('dragleave', (ev) => { if (!ev.relatedTarget || !root.contains(ev.relatedTarget)) $('.over')?.remove() })
+  root.addEventListener('drop', (ev) => { $('.over')?.remove(); if (!cur() || !ev.dataTransfer.files.length) return; ev.preventDefault(); add(ev.dataTransfer.files) })
+  root.addEventListener('scroll', (ev) => { const s = ev.target; if (s !== scroller()) return; see(); const c = cur(); if (s.scrollTop < 300 && c.more && c.asked && !c.busy) { c.busy = true; older(c).finally(() => { c.busy = false }) } }, true)
+  root.addEventListener('load', () => { if (pin) bottom() }, true)
+  root.addEventListener('keydown', (ev) => {
+    if (ev.isComposing || ev.keyCode === 229) return
+    const k = ev.key, e = ev.target, box = e.closest('.menu,.rows'), names = $('.up [role=option]')
+    if (k === 'Escape') { ev.preventDefault(); if (shut) shut(); else if (names) { $('.over2').innerHTML = '' } else if (cur() && draft().re) act.nore(); else if (e.type === 'search' && e.value) act.clear(); else if (stack.length > 1 && !wide) back(); else host.hide?.(); return }
+    if ((ev.metaKey || ev.ctrlKey) && ['f', 'k'].includes(k)) { ev.preventDefault(); if (stack.length > 1 && !wide) back(); $('.home input').focus(); return }
+    if (names && e.matches('textarea')) { const n = all('.up [role=option]').length; if (k === 'ArrowDown' || k === 'ArrowUp') { ev.preventDefault(); picked = (picked + (k === 'ArrowDown' ? 1 : n - 1)) % n; above(); return } if (k === 'Enter' || k === 'Tab') { ev.preventDefault(); act.name(all('.up [role=option]')[picked]); return } }
+    if (k === 'Enter' && e.matches('.say textarea') && !ev.shiftKey && !phone) { ev.preventDefault(); submit(); return }
+    if (k === 'Enter' && e.matches('.line')) $('[data-a=made]:not([disabled])')?.click()
+    if (k === 'ArrowDown' && e.type === 'search') { ev.preventDefault(); $('.rows .row')?.focus(); return }
+    if (box && (k === 'ArrowDown' || k === 'ArrowUp')) { ev.preventDefault(); const l = all('button:not([hidden])', box), i = l.indexOf(document.activeElement) + (k === 'ArrowDown' ? 1 : -1); if (i < 0 && box.matches('.rows')) $('.home input').focus(); else l[(i + l.length) % l.length].focus() }
+  })
+
+  // A finger that stays on a message opens its menu; one that pulls it to the side quotes it
+  let held = false, touch = null
+  root.addEventListener('pointerdown', (ev) => {
+    held = false
+    const b = phone && ev.isPrimary && ev.target.closest('.m[data-id] .b'), m = b && b.closest('.m')
+    touch = b && !shut ? { b, m, x: ev.clientX, y: ev.clientY, timer: setTimeout(() => { held = true; navigator.vibrate?.(12); about(m.dataset.id, b); touch = null }, 420) } : null
+  })
+  root.addEventListener('pointermove', (ev) => {
+    if (!touch) return
+    const dx = ev.clientX - touch.x, dy = ev.clientY - touch.y
+    if (Math.hypot(dx, dy) > 8) clearTimeout(touch.timer)
+    if (!touch.pull && (Math.abs(dy) > 10 || dx < -8)) { touch = null; return }
+    if (dx > 12) { touch.pull = Math.min(64, (dx - 12) * .6); touch.b.style.transform = `translateX(${touch.pull}px)` }
+  })
+  const lift = () => { if (!touch) return; clearTimeout(touch.timer); const { b, m, pull } = touch; touch = null; if (!pull) return; b.style.transition = 'transform .2s'; b.style.transform = ''; setTimeout(() => { b.style.transition = '' }, 220); if (pull > 38) { held = true; navigator.vibrate?.(8); draft().re = m.dataset.id; above(); $('.say textarea').focus() } }
+  root.addEventListener('pointerup', lift); root.addEventListener('pointercancel', lift)
+
+  // ---- Start
+  root.classList.add('app'); root.dataset.os = os; root.lang = host.lang
+  root.append(make(home())); stack = [{ kind: 'home', el: $('.home') }]; stack[0].el.tabIndex = -1
+  new ResizeObserver(() => {
+    const w = root.clientWidth >= 760; if (w !== wide) { wide = w; root.classList.toggle('wide', w); cover(); list() }
+    const s = $('.say'); if (s && os === 'ios') s.parentNode.style.setProperty('--foot', s.offsetHeight + 4 + 'px')
+    if (pin) bottom()
+  }).observe(root)
+  const grow = new ResizeObserver(() => { const s = $('.say'); if (s && os === 'ios') s.parentNode.style.setProperty('--foot', s.offsetHeight + 4 + 'px'); if (pin) bottom() })
+  new MutationObserver(() => { const s = $('.say'); if (s && !s.watched) { s.watched = true; grow.observe(s) } }).observe(root, { childList: true })
+  return { take, go, pop, tip, list, count, menu, see: () => { if (cur()) talk(cur()) }, line: (on) => { off = !on; list(); if (cur()) talk(cur()) }, get at() { const p = stack.at(-1); return { kind: p.kind, arg: p.arg } }, get unsent() { return [...msgs.values()].filter((m) => m.wait || m.fail) }, msg: (id) => msgs.get(id) }
+}
