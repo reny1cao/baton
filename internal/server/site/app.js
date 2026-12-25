@@ -496,7 +496,7 @@ const Baton = (root, host) => {
     },
     low: () => { const to = cur().named?.[0]; if (to) return jump(to); pin = true; mark = null; bottom(true) },
     more: (e) => menu([...(Object.keys(people).length > 1 ? [['page', icon.group, t('New project'), 'project']] : []), ...(host.invites === false ? [] : [['page', icon.invite, t('Invite someone'), 'invite']]), ['page', phone ? icon.desk : icon.phone, phone ? t('Add a computer') : t('Add a phone'), 'device'], ...(host.computer ? [] : [['page', icon.star, t('Connect my AI'), 'ai']]), ...(host.about ? [['page', icon.team, t('Team and devices'), 'team']] : [])], e),
-    page: (e) => { shut?.(true); if (e.dataset.id === 'ai' && host.start) host.start(); else go(e.dataset.id, e.dataset.of) }, hello: () => host.hello().go(),
+    page: (e) => { shut?.(true); if (e.dataset.id === 'ai' && host.start) host.start(); else go(e.dataset.id, e.dataset.of) }, hello: async (e) => { e.disabled = true; await host.hello().go(); e.disabled = false },
     clear: () => { const i = $('.home input'); i.value = ''; i.focus(); search() },
     jump: (e) => jump(e.dataset.id), menu: (e) => about(e.dataset.id, os === 'mac' || os === 'win' ? e : $('.b', e.parentNode)),
     unfold: (e) => { pin = false; msgs.get(e.dataset.id).wide = true; talk(cur()) },

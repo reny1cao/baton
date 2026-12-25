@@ -51,7 +51,10 @@ const shade = (open) => sh('cmd statusbar ' + (open ? 'expand-notifications' : '
 
   const card = page.locator('.card button')
   if (await card.count()) { await card.first().click(); await wait(1500); await picture('2-may-it-ring'); await tap(/^(Allow|允许)$/, 8) }
-  ok('it may ring', await soon(() => page.evaluate(async () => Notification.permission === 'granted' && !!await (await navigator.serviceWorker.ready).pushManager.getSubscription())), await page.evaluate(() => Notification.permission + ' ' + document.querySelector('.tip')?.textContent))
+  // The browser gets its address from Google, and a phone that was just made may wait for that
+  const asked = Date.now(); let told
+  ok('it may ring', await soon(async () => { const [on, tip] = await page.evaluate(async () => [Notification.permission === 'granted' && !!await (await navigator.serviceWorker.getRegistration())?.pushManager.getSubscription(), document.querySelector('.tip')?.textContent]); told = tip ?? told; return on }, 180), await page.evaluate(() => Notification.permission) + ' ' + told)
+  console.log(`   after ${Math.round((Date.now() - asked) / 1000)} s`)
 
   await page.locator('.row').filter({ hasText: '结账改版' }).click(); await page.waitForSelector('.log .m')
   await picture('3-conversation', 1500)

@@ -9,5 +9,5 @@ sleep 5; until [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ] &&
 adb reverse tcp:7999 tcp:7999
 adb shell settings put global window_animation_scale 0; adb shell settings put global transition_animation_scale 0
 OUT=$out node test/android.js; bad=$?
-adb logcat -d | grep -iE 'chromium|gcm|FirebaseInstance' | tail -60 | cut -c1-300 >$out/logcat.log
+adb logcat -d | grep -iE 'cr_|push|FirebaseInstance|GCM' | tail -400 | cut -c1-300 >$out/logcat.log
 exit $bad
