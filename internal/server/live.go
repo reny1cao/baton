@@ -11,11 +11,14 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/reny1cao/baton/internal/wire"
 )
 
 // Who has got what, and has seen it. A message says "delivered" once a device of
-// the other person was here after it was sent, and "seen" once they had it in
-// front of them. Both are only ever said when they are certain.
+// the other person has it, and "seen" once they had it in front of them. Both are
+// only ever said when they are certain: a connection that is open may be dead, so
+// a page says itself what it got.
 //
 // Everything else is in people's mailboxes. This cannot be, for nobody can look
 // into another's. It is small, and when it is lost the marks start over.
@@ -34,8 +37,10 @@ type live struct {
 	saved struct {
 		// By conversation and then by person, oldest first.
 		Seen map[string]map[string][]mark `json:"seen"`
-		// When a device of this person was here last.
+		// When a program of this person asked for their mail last.
 		Got map[string]time.Time `json:"got"`
+		// And up to which message a page of theirs has said that it has all, a Msg.Place.
+		Had map[string]string `json:"had"`
 	}
 	here   map[string]int // open pages and tools, by person
 	stir   chan struct{}  // closes when any of this changes
@@ -49,6 +54,8 @@ type tab struct {
 	user string
 	used time.Time
 	stop func() // ends the connection that it has
+	// The portions of which it has not said yet that they arrived.
+	places []portion
 
 	busy sync.Mutex        // guards what follows
 	told map[string]string // by what it is about, a fingerprint of what was said
@@ -62,6 +69,7 @@ type tab struct {
 type portion struct {
 	n   int
 	was map[string]string
+	to  string // the Msg.Place up to which a page has all with it
 }
 
 const (
@@ -83,6 +91,9 @@ func newLive(path string) (*live, error) {
 	}
 	if l.saved.Got == nil {
 		l.saved.Got = map[string]time.Time{}
+	}
+	if l.saved.Had == nil {
+		l.saved.Had = map[string]string{}
 	}
 	return l, nil
 }
@@ -142,22 +153,17 @@ func (l *live) stirred() <-chan struct{} {
 	return l.stir
 }
 
-// enter is a device that stays: whatever comes, it gets at once.
+// enter is a device that stays, and waits for news.
 func (l *live) enter(user string) (leave func()) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.here[user]++; l.here[user] == 1 {
-		l.saved.Got[user] = time.Now()
-		l.changed()
-	}
+	l.here[user]++
 	return func() {
 		l.mu.Lock()
 		defer l.mu.Unlock()
-		l.saved.Got[user] = time.Now()
 		if l.here[user]--; l.here[user] <= 0 {
 			delete(l.here, user)
 		}
-		l.save()
 	}
 }
 
@@ -168,22 +174,57 @@ func (l *live) watching(user string) bool {
 	return l.here[user] > 0
 }
 
-// visited is a device that asked for something, and so got what there was.
+// visited is a program that asked for the mail itself, and so got what there was.
 func (l *live) visited(user string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	before := l.saved.Got[user]
-	if l.saved.Got[user] = time.Now(); l.here[user] == 0 && time.Since(before) > 20*time.Second {
+	if l.saved.Got[user] = time.Now(); time.Since(before) > time.Second {
 		l.changed()
 	}
 }
 
-// has says whether somebody has got what was sent at that time. The mail server
-// counts in whole seconds, so what came within the same one is not certain.
-func (l *live) has(user string, sent time.Time) bool {
+// got is a device that has everything up to a place.
+func (l *live) got(user, place string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.here[user] > 0 || !l.saved.Got[user].Before(sent.Add(time.Second))
+	if place > l.saved.Had[user] {
+		l.saved.Had[user] = place
+		l.changed()
+	}
+}
+
+// gave is a portion that was sent to an open page, and need not arrive.
+func (l *live) gave(t *tab, n int, place string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	t.places = append(t.places[max(0, len(t.places)-50):], portion{n: n, to: place})
+}
+
+// took is an open page that says up to which portion it was told everything.
+func (l *live) took(id, user string, n int) {
+	t := l.tab(id, user)
+	if t == nil {
+		return
+	}
+	l.mu.Lock()
+	place := ""
+	for _, p := range t.places {
+		if p.n <= n {
+			place = max(place, p.to)
+		}
+	}
+	t.places = slices.DeleteFunc(t.places, func(p portion) bool { return p.n <= n })
+	l.mu.Unlock()
+	l.got(user, place)
+}
+
+// has says whether somebody has got a message. The mail server counts in whole seconds,
+// and whoever asked for their mail within the same one is just about to have it.
+func (l *live) has(user string, m *wire.Msg) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.saved.Had[user] >= m.Place() || !l.saved.Got[user].Before(m.Time())
 }
 
 // saw notes how far somebody has read. now is false when that was not seen to happen.
@@ -227,7 +268,8 @@ func between(a, b string) string { return min(a, b) + "+" + max(a, b) }
 
 // ---- Open pages
 
-func (l *live) open(user string, told map[string]string) (id string) {
+// open keeps what a page was told at first, and up to which message that was all.
+func (l *live) open(user string, told map[string]string, to string) (id string) {
 	b := make([]byte, 12)
 	_, _ = rand.Read(b)
 	id = base64.RawURLEncoding.EncodeToString(b)
@@ -238,7 +280,7 @@ func (l *live) open(user string, told map[string]string) (id string) {
 			delete(l.tabs, k)
 		}
 	}
-	l.tabs[id] = &tab{user: user, used: time.Now(), told: told}
+	l.tabs[id] = &tab{user: user, used: time.Now(), told: told, places: []portion{{to: to}}}
 	return id
 }
 

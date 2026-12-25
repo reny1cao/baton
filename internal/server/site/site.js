@@ -2,15 +2,19 @@
 // what goes to it (chat.go), what was written and is not sent yet, the address,
 // and notifications.
 'use strict'
-;(() => {
+;(async () => {
   const at = JSON.parse(document.getElementById('state').textContent), root = document.getElementById('app'), ua = navigator.userAgent
   const os = /iPhone|iPad|iPod/.test(ua) || /Mac/.test(ua) && navigator.maxTouchPoints > 1 ? 'ios' : /Android/.test(ua) ? 'android' : /Mac/.test(ua) ? 'mac' : 'win'
-  const phone = os === 'ios' || os === 'android', shell = /BatonDesk/.test(ua), skew = at.now - Date.now()
+  const phone = os === 'ios' || os === 'android', shell = /BatonDesk/.test(ua)
+  const old = 'kept' in document.documentElement.dataset // from the last time, because there is no connection now (sw.js)
+  const skew = old ? 0 : at.now - Date.now()
   const t = (s, ...a) => { let i = 0; return (at.words[s] ?? s).replace(/%[sd]/g, () => a[i++]) }
   let app
 
   const ask = async (path, body) => {
-    const r = await fetch(path, body === undefined ? { cache: 'no-store' } : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), keepalive: path === '/api/seen' })
+    // Somebody else may have signed in with this browser since. What is done here is only ever done as who the page is for.
+    const as = { 'Baton-Me': at.me }, data = JSON.stringify(body), away = path === '/api/seen' || document.visibilityState === 'hidden' && data?.length < 2e4
+    const r = await fetch(path, body === undefined ? { cache: 'no-store', headers: as } : { method: 'POST', headers: { ...as, 'Content-Type': 'application/json' }, body: data, keepalive: away })
     if (r.status === 401) location.replace('/')
     const d = await r.json().catch(() => ({}))
     if (!r.ok) throw Object.assign(new Error(d.error || r.statusText), { status: r.status })
@@ -21,7 +25,7 @@
   // ---- What is new
   const saw = new Set(), local = new Map() // what was looked at here, and pictures that are on this device anyway
   const took = (d) => {
-    for (const c of d.chats ?? []) { c.nw = c.nw.filter((id) => !saw.has(id)); if (saw.has(c.hit)) Object.assign(c, { hit: '', hits: 0, named: false }) }
+    for (const c of d.chats ?? []) { for (const k of ['nw', 'hits', 'named']) c[k] = c[k].filter((id) => !saw.has(id)) }
     for (const m of d.msgs ?? []) m.files?.forEach((f, i) => { if (f.pic) f.url = local.get(m.id)?.[i] ?? f.url })
     return d
   }
@@ -33,14 +37,14 @@
     es.onopen = () => { here(); flush(); look() }
     es.addEventListener('here', here)
     es.addEventListener('again', fresh)
-    es.onmessage = (e) => { here(); last = +e.lastEventId; app.take(took(JSON.parse(e.data))); tidy(); waiting.splice(0).forEach((f) => f()) }
+    es.onmessage = (e) => { here(); last = +e.lastEventId; const d = JSON.parse(e.data); app.take(took(d)); remember(); if (d.msgs.some((m) => m.f !== at.me)) ask('/api/got', { tab: at.tab, n: last }).catch(() => {}); tidy(); waiting.splice(0).forEach((f) => f()) }
     es.onerror = () => {
       lost ||= setTimeout(() => app.line(false), 3000)
       if (es.readyState === 2) setTimeout(() => ask('/api/chat?id=@ai').then(listen, (e) => e.status || listen()), 4000)
     }
   }
   // The hub does not know this page any more. What is being written is kept, except for files.
-  const fresh = () => { es.close(); if (app.busy) setTimeout(fresh, 2000); else location.reload() }
+  const fresh = async () => { es.close(); if (app.busy) return setTimeout(fresh, 2000); await tell(); location.reload() }
   const alive = () => { if (es && document.visibilityState === 'visible' && (es.readyState === 2 || Date.now() - beat > 40000)) listen() }
   setInterval(alive, 10000)
   addEventListener('online', () => listen()); addEventListener('offline', () => app.line(false))
@@ -49,39 +53,70 @@
   // ---- What was seen
   const seen = new Map()
   let soon = 0
-  const look = () => { soon ||= setTimeout(async () => { soon = 0; for (const [c, ids] of [...seen]) { seen.delete(c); await ask('/api/seen', { c, ids: [...ids] }).catch((e) => { if (!e.status) seen.set(c, new Set([...ids, ...seen.get(c) ?? []])) }) } }, 150) }
+  const tell = async () => { soon = 0; for (const [c, ids] of [...seen]) { seen.delete(c); await ask('/api/seen', { c, ids: [...ids] }).catch((e) => { if (!e.status) seen.set(c, new Set([...ids, ...seen.get(c) ?? []])) }) } }
+  const look = () => { soon ||= setTimeout(tell, 150) }
 
   // ---- What was written. It is kept on the device until the hub has it, also when the page is closed.
-  const db = new Promise((yes, no) => { const r = indexedDB.open('baton', 1); r.onupgradeneeded = () => r.result.createObjectStore('out', { keyPath: 'id' }); r.onsuccess = () => yes(r.result); r.onerror = () => no(r.error) })
+  const db = new Promise((yes, no) => { const r = indexedDB.open('baton', 1); r.onupgradeneeded = () => r.result.createObjectStore('out', { keyPath: 'id' }); r.onsuccess = () => yes(r.result); r.onerror = () => no(r.error); setTimeout(no, 2000) })
   db.catch(() => {})
-  const store = async (f) => { try { const s = (await db).transaction('out', 'readwrite').objectStore('out'), r = f(s); return await new Promise((yes) => { r.onsuccess = () => yes(r.result); r.onerror = () => yes() }) } catch { /* a private window keeps nothing */ } }
-  const keep = (m, fail) => store((s) => s.put({ id: m.id, me: at.me, fail, m: { ...m, files: m.files?.map(({ n, s, pic, raw, up }) => ({ n, s, pic, raw, up })) } }))
-  const out = []
+  // null: this browser keeps nothing, as in a private window
+  const store = async (f) => { try { const s = (await db).transaction('out', 'readwrite').objectStore('out'), r = f(s); return await new Promise((yes) => { r.onsuccess = () => yes(r.result); r.onerror = () => yes(null) }) } catch { return null } }
+  const keep = (m, more) => store((s) => s.put({ id: m.id, me: at.me, ...more, m: { ...m, files: m.files?.map(({ n, s, pic, raw, up }) => ({ n, s, pic, raw, up })) } }))
+  const out = [], held = new Map() // what waits to be sent, and until when it can be called back without a trace
   let busy = false, wait = 1000, again = 0
   const upload = async (f) => {
-    const r = await fetch('/api/upload?name=' + encodeURIComponent(f.n), { method: 'POST', body: f.raw }), d = await r.json().catch(() => ({}))
+    const r = await fetch('/api/upload?name=' + encodeURIComponent(f.n), { method: 'POST', headers: { 'Baton-Me': at.me }, body: f.raw }).catch(async (e) => {
+      // Either there is no network, or the file is not what it was when it was chosen
+      if (await f.raw.arrayBuffer().then(() => true, () => false)) throw e
+      throw Object.assign(new Error(t('%s was changed or is gone. Add it again.', f.n)), { status: 1 })
+    }), d = await r.json().catch(() => ({}))
     if (!r.ok) throw Object.assign(new Error(d.error || r.statusText), { status: r.status })
     return d
   }
+  const gone = (m) => { const i = out.indexOf(m); if (i >= 0) out.splice(i, 1); held.delete(m.id) }
   async function flush() {
     if (busy) return
     busy = true; clearTimeout(again)
-    while (out.length) {
-      const m = out[0]
+    for (let m; (m = out.find((m) => !(held.get(m.id) > Date.now())));) {
       try {
-        for (const f of m.files ?? []) if (!f.up) { f.up = await upload(f); keep(m) }
-        const d = await ask('/api/send', { id: m.id, c: m.c, x: m.x, re: m.re, at: m.at, files: m.files?.map((f) => f.up), takes: m.takes, picks: m.picks })
-        app.take(took(d)); wait = 1000
+        // Another page of this browser may have sent it, or taken it back
+        const kept = await store((s) => s.get(m.id))
+        if (kept === undefined) { gone(m); if (app.msg(m.id)?.wait) app.take({ drop: [m.id] }); continue }
+        if (kept?.off) m.off = true
+        if (!m.off) {
+          for (const f of m.files ?? []) if (!f.up) { f.up = await upload(f); if (out.includes(m)) keep(m) }
+          if (!out.includes(m)) continue
+          m.tried = true
+          const d = await ask('/api/send', { id: m.id, c: m.c, x: m.x, re: m.re, at: m.at, files: m.files?.map((f) => f.up), takes: m.takes, picks: m.picks })
+          wait = 1000
+          if (!m.off) {
+            gone(m); store((s) => s.delete(m.id)); app.take(took(d))
+            if (d.msgs.length && d.msgs[0].id !== m.id) app.take({ drop: [m.id] }) // another device had pressed the same button
+            continue
+          }
+        }
+        await ask('/api/unsay', { id: m.id }).catch((e) => { if (!e.status) throw e }) // if it is not there, it never arrived
+        gone(m); store((s) => s.delete(m.id))
       } catch (e) {
+        if (e.status === 401) break // the page is on its way to where one signs in, and this goes out after that
         if (!e.status || e.status >= 502 && e.status <= 504) { again = setTimeout(flush, wait = Math.min(wait * 2, 30000)); break }
-        app.take({ msgs: [{ ...app.msg(m.id), wait: undefined, fail: true }] }); why(e)
-        keep(m, true); out.shift(); continue
+        gone(m)
+        if (m.off) { store((s) => s.delete(m.id)); continue }
+        app.take({ msgs: [{ ...app.msg(m.id), wait: undefined, fail: true }] }); why(e); keep(m, { fail: true })
       }
-      out.shift(); store((s) => s.delete(m.id))
     }
     busy = false
+    const next = Math.min(...held.values())
+    if (next < Infinity && next > Date.now()) setTimeout(flush, next - Date.now() + 10)
   }
+  // Whoever leaves does not call it back any more
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && held.size) { held.clear(); flush() } })
   const pictures = (m) => local.set(m.id, m.files?.map((f) => f.pic && (f.url ??= URL.createObjectURL(f.raw))))
+
+  // ---- What was said last can be read without a connection too
+  const shelf = 'caches' in window && !shell && (() => caches.open('baton-kept'))
+  let later = 0
+  const remember = () => { if (shelf) later ||= setTimeout(() => { later = 0; shelf().then((c) => c.put('/messages', new Response(JSON.stringify({ me: at.me, ...app.known })))).catch(() => {}) }, 3000) }
 
   // ---- The address. The list is at the bottom of the history, a conversation on it, and what belongs to one on that.
   const where = (kind, arg) => kind === 'c' ? '/c/' + arg.split('/').map(encodeURIComponent).join('/') : location.pathname
@@ -157,12 +192,17 @@
     id: () => 'n-' + Array.from(crypto.getRandomValues(new Uint8Array(10)), (x) => 'abcdefghijklmnopqrstuvwxyz234567'[x & 31]).join(''),
     hello, push, back: () => { mine = true; history.back() }, hide: () => say('hide'),
     count: (n, open) => { document.title = n ? `(${n}) Baton` : 'Baton'; navigator[n ? 'setAppBadge' : 'clearAppBadge']?.(n).catch(() => {}); say('count', n); unseen = open },
-    keep: (c, x) => { try { if (x) localStorage.setItem(draft(c), x); else localStorage.removeItem(draft(c)) } catch { /* nothing is kept */ } }, kept: (c) => { try { return localStorage.getItem(draft(c)) } catch { return '' } },
-    send: (m) => { pictures(m); if (!out.some((x) => x.id === m.id)) out.push(m); keep(m); flush() },
-    drop: (id) => { const i = out.findIndex((m) => m.id === id); if (i >= 0) out.splice(i, 1); store((s) => s.delete(id)) },
+    keep: (c, { x, re }) => { try { if (x || re) localStorage.setItem(draft(c), JSON.stringify({ x, re })); else localStorage.removeItem(draft(c)) } catch { /* nothing is kept */ } }, kept: (c) => { try { return JSON.parse(localStorage.getItem(draft(c))) } catch { return null } },
+    undo: true, send: (m, button) => { pictures(m); if (button && !m.fail) held.set(m.id, Date.now() + 5000); if (!out.some((x) => x.id === m.id)) out.push(m); keep(m); flush() },
+    drop: (id) => {
+      const m = out.find((m) => m.id === id)
+      if (m?.tried) { m.off = true; keep(m, { off: true }); return flush() } // it may have arrived
+      if (m) gone(m)
+      store((s) => s.delete(id))
+    },
     unsay: (m) => ask('/api/unsay', { id: m.id }).catch((e) => { app.take({ msgs: [m] }); why(e) }),
     seen: (c, ids) => { const all = seen.get(c) ?? new Set(); seen.set(c, all); ids.forEach((id) => { all.add(id); saw.add(id) }); look(); tidy(unseen.filter((id) => id !== c)) },
-    older: async (id, before, to) => took(await ask('/api/chat?' + new URLSearchParams({ id, before: before ?? '', to: to ?? '' }))),
+    older: async (id, before, to) => { const d = took(await ask('/api/chat?' + new URLSearchParams({ id, before: before ?? '', to: to ?? '' }))); remember(); return d },
     files: async (id) => (await ask('/api/files?' + new URLSearchParams({ id }))).msgs,
     find: async (q) => { asked = q; await new Promise((yes) => setTimeout(yes, 140)); return asked === q ? (await ask('/api/find?' + new URLSearchParams({ q }))).msgs : [] },
     who: async (id) => (await ask('/api/who?' + new URLSearchParams({ id }))).who,
@@ -177,12 +217,20 @@
   if (shell) addEventListener('contextmenu', (e) => { if (!e.target.closest('input,textarea') && getSelection().isCollapsed) e.preventDefault() }) // it says “Reload”
   app = window.baton = Object.assign(Baton(root, host), { open })
   app.take(took(at.news))
+  if (old) {
+    const d = await shelf().then((c) => c.match('/messages')).then((r) => r?.json()).catch(() => null)
+    if (d?.me === at.me) app.take(d)
+    const [, kind, id] = /^\/([cm])\/(.+)/.exec(location.pathname) ?? [], what = id && decodeURIComponent(id)
+    at.open = kind === 'c' && app.has(what) ? { c: what } : kind === 'm' && app.msg(what) ? { c: app.msg(what).c, m: what } : {}
+    app.line(false)
+  }
   if (location.pathname !== '/') history.replaceState(null, '', '/')
   if (at.open.c) { app.go('c', at.open.c, { m: at.open.m, still: true }); push('c', at.open.c) }
   store((s) => s.getAll()).then((all) => {
-    for (const { m, me, fail } of (all ?? []).sort((a, b) => a.m.t - b.m.t)) {
+    for (const { m, me, fail, off } of (all ?? []).sort((a, b) => a.m.t - b.m.t)) {
       if (me !== at.me || out.some((x) => x.id === m.id) || app.msg(m.id)) continue
-      pictures(m); app.take({ msgs: [{ ...m, wait: fail ? undefined : true, fail }] }); if (!fail) out.push(m)
+      if (!fail) out.push(Object.assign(m, { tried: true, off }))
+      if (!off) { pictures(m); app.take({ msgs: [{ ...m, wait: fail ? undefined : true, fail }] }) }
     }
     flush()
   })

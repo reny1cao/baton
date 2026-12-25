@@ -80,7 +80,7 @@ font:400 var(--t)/var(--lh) var(--font);color:var(--ink);background:var(--bg);po
 .app[data-os=ios] .glass{background:color-mix(in srgb,var(--raise) 86%,transparent);-webkit-backdrop-filter:blur(20px) saturate(1.8);backdrop-filter:blur(20px) saturate(1.8);box-shadow:0 0 0 .5px var(--line),0 4px 18px #00000014,inset 0 .5px 0 #ffffff59}
 @media (prefers-color-scheme:dark){.app[data-os=ios] .glass{box-shadow:0 0 0 .5px var(--line),0 4px 18px #00000059,inset 0 .5px 0 #ffffff1f}}
 .app[data-os=ios] .who{flex:0 1 auto;height:44px;min-height:0;border-radius:22px;padding:0 16px 0 5px;margin-right:auto;line-height:1.2}.app[data-os=ios] .who .av{--av:34px}.app[data-os=ios] .who b{line-height:1.2}.app[data-os=ios] .who small{line-height:1.15}
-.app[data-os=ios] .bar h2{flex:1;text-align:center;padding:0 var(--tap) 0 0}
+.app[data-os=ios] .bar h2,.alone [data-os=ios] .bar h1{flex:1;text-align:center;padding:0 calc(var(--tap) + 8px) 0 0}
 .app[data-os=ios] .bar~.scroll{padding-top:calc(var(--bar) + 10px + var(--st))}
 .app[data-os=ios] .top~.scroll{padding-top:calc(var(--bar) + var(--st))}
 
@@ -131,7 +131,7 @@ font:400 var(--t)/var(--lh) var(--font);color:var(--ink);background:var(--bg);po
 .app .m.me .b{background:var(--out)}.app .m.me:not(.a) .b{border-top-right-radius:var(--rs)}.app .m.me:not(.z) .b{border-bottom-right-radius:var(--rs)}
 .app .nm{display:block;font-size:var(--s);line-height:1.3;font-weight:600;margin-bottom:1px}
 .app .c0{color:var(--n0)}.app .c1{color:var(--n1)}.app .c2{color:var(--n2)}.app .c3{color:var(--n3)}.app .c4{color:var(--n4)}.app .c5{color:var(--n5)}.app .c6{color:var(--n6)}.app .c7{color:var(--n7)}
-.app .x{white-space:pre-line;-webkit-user-select:text;user-select:text}.app .x.md{white-space:normal}
+.app .x{white-space:pre-wrap;-webkit-user-select:text;user-select:text}.app .x.md{white-space:normal}
 .app .x a{color:var(--tint);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:2px;word-break:break-all}.app .at{text-autospace:no-autospace;font-weight:600;color:var(--tint)}
 /* The time sits on the last line when there is room for it. With AM and PM it needs more */
 .app.ampm{--ck:4.5}
@@ -154,7 +154,7 @@ font:400 var(--t)/var(--lh) var(--font);color:var(--ink);background:var(--bg);po
 /* What only an AI at work needs: a button that hands the work on, or the choices it waits for */
 .app .act button{display:block;width:100%;min-height:calc(var(--tap) + 2px);padding:8px 14px;border-top:.5px solid var(--line);color:var(--tint);font-weight:600;text-align:center}.app:is([data-os=mac],[data-os=win]) .act button{min-height:36px}
 .app .act button:last-child{border-radius:0 0 var(--r) var(--r)}@media (hover:hover){.app .act button:hover{background:var(--press)}}.app .act button:active{background:var(--hold)}
-.app .long .x{max-height:calc(var(--t)*var(--lh)*16);overflow:hidden;-webkit-mask:linear-gradient(#000 80%,transparent);mask:linear-gradient(#000 80%,transparent)}.app .more{display:block;color:var(--tint);font-weight:600;min-height:28px}
+.app .long .x{max-height:calc(var(--t)*var(--lh)*16);overflow:hidden;-webkit-mask:linear-gradient(#000 80%,transparent);mask:linear-gradient(#000 80%,transparent)}.app .more{display:block;color:var(--tint);font-weight:600;min-height:28px;padding-right:calc(var(--xs)*var(--ck,2.75) + 34px)}
 .app .mm{flex:none;align-self:center;opacity:0;width:26px;height:26px;border-radius:50%;display:grid;place-items:center;color:var(--soft)}.app .mm .i{width:16px;height:16px}.app .m.me .mm{order:-1}.app .m:not(.me) .mm{margin-right:-33px}
 @media (hover:hover){.app .m:hover .mm{opacity:1}.app .mm:hover{background:var(--hold)}}.app .mm:focus-visible{opacity:1}@media (hover:none){.app .mm{display:none}}
 .app .m.sent .b{animation:sent .28s cubic-bezier(.2,.9,.3,1.15);transform-origin:100% 100%}@keyframes sent{from{transform:translateY(22px) scale(.94);opacity:.3}}
@@ -162,7 +162,7 @@ font:400 var(--t)/var(--lh) var(--font);color:var(--ink);background:var(--bg);po
 .app .m.look .b{animation:look 1.5s}@keyframes look{0%,55%{box-shadow:0 0 0 2.5px var(--tint)}}
 
 /* Text that an AI wrote has headings, lists and code */
-.app .md>*+*{margin-top:.5em}.app .md :is(h1,h2,h3,h4){font-size:1em;font-weight:650;margin-top:.7em}.app .md>:first-child{margin-top:0}.app .md :is(h1,h2,h3,h4)+*{margin-top:.1em}
+.app .md>*+*{margin-top:.5em}.app .md>h1:first-child{font-size:var(--l);line-height:1.3}.app .md :is(h1,h2,h3,h4){font-size:1em;font-weight:650;margin-top:.7em}.app .md>:first-child{margin-top:0}.app .md :is(h1,h2,h3,h4)+*{margin-top:.1em}
 .app .md :is(ul,ol){padding-left:1.35em}.app .md li+li{margin-top:.15em}.app .md strong{font-weight:650}
 .app .md code{font:.88em/1.4 ui-monospace,"SF Mono",Consolas,"Roboto Mono",monospace;background:var(--press);border-radius:4px;padding:.1em .3em}.app .md pre{background:var(--press);border-radius:8px;padding:8px 10px;overflow:auto;-webkit-overflow-scrolling:touch}.app .md pre code{background:none;padding:0}
 .app .md table{display:block;overflow:auto;border-collapse:collapse;font-size:var(--s)}.app .md :is(td,th){border:.5px solid var(--line);padding:4px 8px;text-align:left;min-width:5em;overflow-wrap:normal}.app .md blockquote{border-left:3px solid var(--line);padding-left:10px;color:var(--soft)}.app .md hr{border:0;border-top:.5px solid var(--line)}
@@ -175,18 +175,19 @@ font:400 var(--t)/var(--lh) var(--font);color:var(--ink);background:var(--bg);po
 .app .say form{display:flex;align-items:flex-end;gap:6px}
 .app .say .add{color:var(--ink)}.app[data-os=android] .say .add{position:absolute;right:10px;transition:right .18s var(--ease);bottom:calc(7px + var(--sb));height:48px;color:var(--soft);z-index:1}
 .app[data-os=android] .say form:has(.send:enabled) .add{right:64px}
-.app .say textarea{flex:1;display:block;resize:none;border:0;border-radius:calc(var(--tap)/2);background:var(--in);min-height:var(--tap);max-height:calc(var(--t)*8);padding:calc((var(--tap) - var(--t)*var(--lh))/2) 15px;line-height:var(--lh);box-shadow:inset 0 0 0 .5px var(--line);field-sizing:content;overscroll-behavior:contain}
+.app .tx{flex:1;display:block;border-radius:calc(var(--tap)/2);background:var(--in);padding:calc((var(--tap) - var(--t)*var(--lh))/2) 15px;box-shadow:inset 0 0 0 .5px var(--line);cursor:text}
+.app .tx textarea{display:block;width:100%;resize:none;border:0;border-radius:0;padding:0;background:none;line-height:var(--lh);min-height:calc(var(--t)*var(--lh));max-height:calc(var(--t)*var(--lh)*5);field-sizing:content;overscroll-behavior:contain}
 .app .say textarea:focus-visible{outline:0}
-.app[data-os=android] .say textarea{--tap:48px;padding-right:52px;box-shadow:0 1px 2px #0000001f}
-.app:is([data-os=mac],[data-os=win]) .say{padding:8px}.app:is([data-os=mac],[data-os=win]) .say textarea{border-radius:15px;padding-inline:12px;background:var(--bg)}
-.app[data-os=win] .say textarea{border-radius:4px;box-shadow:inset 0 0 0 1px var(--hair),inset 0 -1px 0 #0000004d}.app[data-os=win] .say textarea:focus{box-shadow:inset 0 0 0 1px var(--hair),inset 0 -2px 0 var(--tint)}
+.app[data-os=android] .tx{--tap:48px;padding-right:52px;box-shadow:0 1px 2px #0000001f}
+.app:is([data-os=mac],[data-os=win]) .say{padding:8px}.app:is([data-os=mac],[data-os=win]) .tx{border-radius:15px;padding-inline:12px;background:var(--bg)}
+.app[data-os=win] .tx{border-radius:4px;box-shadow:inset 0 0 0 1px var(--hair),inset 0 -1px 0 #0000004d}.app[data-os=win] .tx:focus-within{box-shadow:inset 0 0 0 1px var(--hair),inset 0 -2px 0 var(--tint)}
 .app .send{flex:none;width:var(--tap);height:var(--tap);border-radius:50%;display:grid;place-items:center;background:var(--red);color:#fff;transition:transform .18s var(--ease),opacity .18s,width .18s var(--ease),margin .18s}.app .send .i{stroke-width:2.3}.app .send:active{filter:brightness(.92)}
 .app .send[disabled]{width:0;margin-left:-6px;opacity:0;transform:scale(.4)}.app[data-os=android] .send{height:48px}.app[data-os=android] .send:enabled{width:48px}.app[data-os=win] .send{border-radius:4px}
-.app .up{margin:0 0 7px;border-radius:14px;background:var(--in);box-shadow:0 0 0 .5px var(--line),0 6px 24px #0000001a;overflow:hidden}
+.app[data-os=win] .up{border-radius:8px}.app[data-os=mac] .up{border-radius:10px}.app .up{margin:0 0 7px;border-radius:14px;background:var(--in);box-shadow:0 0 0 .5px var(--line),0 6px 24px #0000001a;overflow:hidden}
 .app .up .it{display:flex;align-items:center;gap:10px;width:100%;min-height:var(--tap);padding:5px 12px;text-align:left}.app .up .it .av{--av:28px}.app .up .on{background:var(--hold)}
 .app .re{display:flex;align-items:center;padding:6px 4px 6px 8px;animation:came .16s var(--ease)}.app .re .q{margin:0;flex:1}
 .app .got{display:flex;gap:8px;overflow:auto;padding:8px}.app .got .fl{flex:none;width:200px;margin:0}.app .got .fl .ib{width:28px;height:28px;margin-right:-4px}.app .got img{width:34px;height:34px;object-fit:cover;border-radius:8px}
-.app .low{position:absolute;right:12px;bottom:calc(100% + 10px);width:40px;height:40px;border-radius:50%;display:grid;place-items:center;background:var(--raise);color:var(--soft);box-shadow:0 0 0 .5px var(--line),0 3px 12px #00000026;animation:came .16s}.app .low .n{position:absolute;top:-8px;left:50%;transform:translateX(-50%)}
+.app .low{position:absolute;right:12px;bottom:calc(100% + 10px);width:40px;height:40px;border-radius:50%;display:grid;place-items:center;background:var(--raise);color:var(--soft);box-shadow:0 0 0 .5px var(--line),0 3px 12px #00000026;animation:came .16s}.app .low .n{position:absolute;top:-8px;left:50%;transform:translateX(-50%);width:max-content}
 
 /* ---- States */
 .app .net{flex:none;display:flex;align-items:center;justify-content:center;gap:7px;min-height:30px;padding:4px var(--pad);font-size:var(--s);color:var(--soft);background:var(--fill)}.app .net .i{width:15px;height:15px}
@@ -231,7 +232,7 @@ font:400 var(--t)/var(--lh) var(--font);color:var(--ink);background:var(--bg);po
 
 /* In a wide window the list stays on the left */
 .app.wide .home{z-index:1;right:auto;width:clamp(290px,34%,390px);visibility:visible!important;animation:none!important;box-shadow:.5px 0 0 var(--line)}.app.wide .page:not(.home){left:clamp(290px,34%,390px)}.app.wide .page:not(.home){animation:none!important}
-.app.wide .page:nth-of-type(2) .bar [data-a=back]{display:none}.app.wide .page:nth-of-type(2) .who{margin-left:4px}
+.app.wide .page.log [data-a=back]{display:none}.app.wide .page.log .who{margin-left:4px}.app.wide .info{max-width:560px;margin:auto}
 .app.wide .home~.empty{background:var(--wall)}
 @media (prefers-reduced-motion:reduce){.app *,.app{animation-duration:.01s!important;transition:none!important}}
 @media (forced-colors:active){.app .b,.app .n,.app .btn{border:1px solid}}
@@ -242,16 +243,16 @@ font:400 var(--t)/var(--lh) var(--font);color:var(--ink);background:var(--bg);po
 .alone{margin:0;background:#fff}
 .alone .app{height:auto;min-height:100dvh;overflow:visible;padding-bottom:var(--sb);box-sizing:border-box;line-height:1.45}
 .app h1,.app h2{font-weight:600;text-wrap:balance}
-.app .bar h1{font-size:var(--l);padding-left:4px}.alone .bar{position:sticky;top:0;box-shadow:0 .5px 0 var(--line)}
+.alone .bar h1{flex:1;font-size:var(--l);padding-left:4px}.alone .bar{position:sticky;top:0;box-shadow:0 .5px 0 var(--line)}.alone [data-os=ios] .bar{padding-inline:12px;gap:8px;box-shadow:none;background:linear-gradient(var(--bg) 72%,transparent);min-height:calc(var(--bar) + 6px + var(--st))}
 .alone .bar~.info{max-width:560px;margin:auto}.alone .info h2{font-size:var(--s);color:var(--soft);padding:10px 4px 7px}
 .app .sheet{max-width:380px;min-height:calc(100dvh - var(--sb));margin:auto;padding:calc(40px + var(--st)) 24px 32px;display:flex;flex-direction:column;justify-content:center;gap:14px;text-align:center}
 .app .sheet h1{font-size:calc(var(--t)*1.6);line-height:1.25;letter-spacing:-.01em;margin-bottom:-4px}
 .app .sheet p{color:var(--soft);text-wrap:balance}.app .sheet .logo{margin:0 auto 8px;border-radius:15px}
 .app .sheet [data-state],.app .sheet form,.app .sheet [data-pane]{display:grid;gap:14px}.app .sheet .btn{width:100%;margin-top:4px}
-.app label{display:block;text-align:left;font-size:var(--s);color:var(--soft)}.app label .line{font-size:var(--t);color:var(--ink);margin:6px 0 14px}.app .sheet label .line{margin-bottom:0}
+.alone label{display:block;text-align:left;font-size:var(--s);color:var(--soft)}.alone label .line{font-size:var(--t);color:var(--ink);margin:6px 0 14px}.app .sheet label .line{margin-bottom:0}
 .app .sheet .box{text-align:left;list-style:none;margin:4px 0}.app .li b{font-weight:600}.app .sheet .li:before{left:14px!important}
 .app .crew{display:flex;justify-content:center;gap:6px}.app .crew .av{--av:38px}
-.app .fine{font-size:var(--s)}.app a.btn{text-decoration:none}.app .info label{padding:0 4px}.app .info label .line{width:calc(100% + 8px);margin-inline:-4px}.app .fine a,.app .link{color:var(--tint);text-decoration:none}.app .link{padding:6px 4px;font-weight:500}
+.app .fine{font-size:var(--s)}.app a.btn{text-decoration:none}.alone .info label{padding:0 4px}.alone .info label .line{width:calc(100% + 8px);margin-inline:-4px}.app .fine a,.app .link{color:var(--tint);text-decoration:none}.app .link{padding:6px 4px;font-weight:500}
 .app .wrong{color:var(--warn)!important;font-size:var(--s)}
 .app .tabs{display:flex;padding:3px;border-radius:11px;background:var(--fill)}.app .tabs button{flex:1;padding:7px 8px;border-radius:8px;text-align:center;font-weight:500;color:var(--soft)}.app .tabs [aria-pressed=true]{background:var(--raise);color:var(--ink);box-shadow:0 1px 3px #0000001f}
 .app .code{border-radius:12px;background:var(--fill);text-align:left}.app .code pre,.app code{font:500 13px/1.5 ui-monospace,"SF Mono",Consolas,monospace}.app .code pre{padding:14px 16px;max-height:220px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;-webkit-user-select:all;user-select:all}

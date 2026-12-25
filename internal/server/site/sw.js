@@ -1,13 +1,27 @@
 // Runs when the page is closed: shows notifications, sends what is answered in one,
-// and has a page of our own without a connection.
-const keep = 'baton-@S@'
-self.addEventListener('install', (e) => e.waitUntil(caches.open(keep).then((c) => c.addAll(['/offline', '@S@/app.css', '@S@/baton.js', '@S@/icon.svg'])).then(() => self.skipWaiting())))
-self.addEventListener('activate', (e) => e.waitUntil(caches.keys().then((all) => Promise.all(all.filter((k) => k !== keep).map((k) => caches.delete(k)))).then(() => self.clients.claim())))
+// and has the conversations as they were last when there is no connection.
+const keep = 'baton-@S@', kept = 'baton-kept'
+self.addEventListener('install', (e) => e.waitUntil(caches.open(keep).then((c) => c.addAll(['/offline', '@S@/app.css', '@S@/app.js', '@S@/site.js', '@S@/baton.js', '@S@/icon.svg'])).then(() => self.skipWaiting())))
+self.addEventListener('activate', (e) => e.waitUntil(caches.keys().then((all) => Promise.all(all.filter((k) => k !== keep && k !== kept).map((k) => caches.delete(k)))).then(() => self.clients.claim())))
 self.addEventListener('fetch', (e) => {
   const u = new URL(e.request.url)
-  if (e.request.mode === 'navigate' && e.request.method === 'GET') e.respondWith(fetch(e.request).catch(() => caches.match('/offline')))
+  if (e.request.mode === 'navigate' && e.request.method === 'GET') e.respondWith(page(e, u.pathname))
   else if (u.origin === location.origin && u.pathname.startsWith('@S@/')) e.respondWith(caches.match(e.request).then((r) => r ?? fetch(e.request)))
 })
+const page = async (e, path) => {
+  const talks = /^\/(c\/.*|m\/[^/]+)?$/.test(path)
+  try {
+    const r = await fetch(e.request)
+    // Whoever is not signed in any more leaves nothing here.
+    if (talks && r.headers.get('Baton-App')) { const copy = r.clone(); e.waitUntil(caches.open(kept).then((c) => c.put('/', copy))) } else if (path === '/') e.waitUntil(caches.delete(kept))
+    return r
+  } catch {
+    const r = talks && await (await caches.open(kept)).match('/')
+    if (!r) return caches.match('/offline')
+    const head = new Headers(r.headers); head.delete('Content-Encoding'); head.delete('Content-Length')
+    return new Response((await r.text()).replace('<html ', '<html data-kept '), { headers: head })
+  }
+}
 self.addEventListener('push', (e) => {
   const d = e.data.json(), n = d.notification, x = n.data ?? {}
   // A notification takes the place of the last one about the same conversation, and still makes itself heard.
@@ -15,6 +29,7 @@ self.addEventListener('push', (e) => {
   e.waitUntil(Promise.all([
     self.registration.showNotification(n.title, { body: n.body, tag: n.tag, renotify: !!n.tag, lang: n.lang, icon: '@S@/icon-192.png', badge: '@S@/badge.png', data: { ...x, to: n.navigate }, actions }),
     d.app_badge && self.navigator.setAppBadge?.(+d.app_badge).catch(() => {}),
+    x.id && fetch('/api/got', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Baton-Me': x.me }, body: JSON.stringify({ id: x.id }) }).catch(() => {}),
   ]))
 })
 const open = async (to) => {
@@ -27,7 +42,7 @@ const open = async (to) => {
 const send = async (n, x, picks) => {
   const id = 'n-' + Array.from(crypto.getRandomValues(new Uint8Array(10)), (x) => 'abcdefghijklmnopqrstuvwxyz234567'[x & 31]).join(''), d = n.data
   try {
-    const r = await fetch('/api/send', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, c: d.talk, x, picks, seen: d.id }) })
+    const r = await fetch('/api/send', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Baton-Me': d.me }, body: JSON.stringify({ id, c: d.talk, x, picks, seen: d.id }) })
     if (!r.ok) throw r
   } catch { return self.registration.showNotification(n.title, { body: `${d.failed}\n${x}`, tag: n.tag, icon: n.icon, badge: n.badge, data: d }) }
 }

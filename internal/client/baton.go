@@ -285,7 +285,10 @@ func (b *Baton) send(ctx context.Context, env Envelope, f From) (*Envelope, erro
 		files = append(files, attachment{name: x.Name, kind: x.Type, blob: x.BlobID})
 		total += x.Size
 	}
-	if len(files) > maxFiles || total > maxBytes {
+	if len(files) > maxFiles {
+		return nil, &Plain{"At most %d files fit in one message.", []any{maxFiles}}
+	}
+	if total > maxBytes {
 		return nil, errors.New("The files are over 20 MB together. Share a link instead. Nothing was sent.")
 	}
 	var left []string

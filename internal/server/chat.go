@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/reny1cao/baton/internal/client"
@@ -42,12 +43,10 @@ type chat struct {
 	Who []string `json:"who"`
 	// What this person has not seen.
 	New []string `json:"nw"`
-	// In a group: the newest of these that is meant for them, how many of them are, and
-	// whether one calls them by name.
-	Hit   string `json:"hit"`
-	Hits  int    `json:"hits"`
-	Named bool   `json:"named"`
-	T     int64  `json:"t"`
+	// In a group: which of these are meant for them, and which call them by name.
+	Hits  []string `json:"hits"`
+	Named []string `json:"named"`
+	T     int64    `json:"t"`
 	// There is more than the page has. Only said together with messages.
 	More *bool `json:"more,omitempty"`
 	// With this it has all from the oldest of these messages on.
@@ -82,6 +81,7 @@ type line struct {
 	Opts  []string   `json:"opts,omitempty"`
 	Hand  bool       `json:"hand"` // work for this person, that nobody has taken
 	Takes string     `json:"takes,omitempty"`
+	Picks string     `json:"picks,omitempty"` // whose way to go on this is
 	Job   string     `json:"job,omitempty"`
 	Step  bool       `json:"step,omitempty"`
 	Long  bool       `json:"long,omitempty"`
@@ -174,7 +174,7 @@ func hue(s string) int {
 }
 
 func (l *looking) chat(x *client.Talk) chat {
-	c := chat{ID: x.ID, K: string(x.Kind), N: x.Title(l.team, l.me(), l.v.say), H: hue(x.ID), Who: x.Who, New: []string{}}
+	c := chat{ID: x.ID, K: string(x.Kind), N: x.Title(l.team, l.me(), l.v.say), H: hue(x.ID), Who: x.Who, New: []string{}, Hits: []string{}, Named: []string{}}
 	switch x.Kind {
 	case client.Person:
 		c.Who, c.H = []string{x.ID}, l.v.color(x.ID)%7
@@ -194,20 +194,21 @@ func (l *looking) chat(x *client.Talk) chat {
 		}
 		c.New = append(c.New, m.Env.ID)
 		if x.Kind == client.Group && (small || l.b.Calls(m, l.me())) {
-			c.Hit = m.Env.ID
-			c.Hits++
-			c.Named = c.Named || slices.Contains(m.Env.Mentions, l.me()) || slices.Contains(m.Env.To, l.me()) && (m.Env.Kind == wire.Question || m.Env.Kind == wire.Handoff)
+			c.Hits = append(c.Hits, m.Env.ID)
+			if slices.Contains(m.Env.Mentions, l.me()) || slices.Contains(m.Env.To, l.me()) && (m.Env.Kind == wire.Question || m.Env.Kind == wire.Handoff) {
+				c.Named = append(c.Named, m.Env.ID)
+			}
 		}
 	}
 	c.New = c.New[max(0, len(c.New)-most):]
 	return c
 }
 
-// lines are the messages of a conversation from one on, as the page shows them.
-func (l *looking) lines(x *client.Talk, from int) []line {
-	out := make([]line, 0, len(x.Msgs)-from)
+// lines are some messages of a conversation, as the page shows them.
+func (l *looking) lines(x *client.Talk, from, to int) []line {
+	out := make([]line, 0, to-from)
 	key, last := l.canon(x), int64(0)
-	for i, m := range x.Msgs {
+	for i, m := range x.Msgs[:to] {
 		// The mail server counts in seconds, and what was said within one still has an order.
 		at := m.Time().UnixMilli()
 		if wrote, err := time.Parse(time.RFC3339, m.Env.At); err == nil && wrote.Truncate(time.Second).Equal(m.Time()) {
@@ -266,7 +267,7 @@ func (l *looking) reached(m *wire.Msg, key string) (out []reach) {
 		if u == l.me() || l.v.color(u) == 8 {
 			continue // they left the team, and nobody will look any more
 		}
-		r := reach{U: u, Got: l.live.has(u, m.Time())}
+		r := reach{U: u, Got: l.live.has(u, m)}
 		if at, yes := l.live.seen(key, u, m.Place()); yes {
 			when := int64(0)
 			if t, err := time.Parse(time.RFC3339, at); err == nil {
@@ -304,6 +305,9 @@ func (l *looking) line(m, before *wire.Msg, x *client.Talk) line {
 	}
 	if e.Kind == wire.Claim && strings.HasPrefix(e.Re, "h-") {
 		y.Takes = e.Re
+	}
+	if e.In == wire.OwnAI && e.Origin == nil && !e.Quote {
+		y.Picks = e.Re
 	}
 	if l.quotes(m, before, x) {
 		y.Re = e.Re
@@ -361,7 +365,7 @@ func (l *looking) words(m *wire.Msg) (title, text string) {
 	case wire.Handoff, wire.Share:
 		title = head
 		if e.Packet != nil {
-			parts = append(parts, "**"+strings.TrimSpace(e.Packet.Title)+"**")
+			parts = append(parts, "# "+strings.Join(strings.Fields(e.Packet.Title), " "))
 		}
 		parts = append(parts, e.Body)
 	case wire.Assign:
@@ -390,7 +394,7 @@ func (l *looking) words(m *wire.Msg) (title, text string) {
 				if s.Until == "" {
 					return s.Stop
 				}
-				return say("%s. Until: %s", strings.TrimRight(s.Stop, ".。"), s.Until)
+				return say("%s (until %s)", strings.TrimRight(s.Stop, ".。"), strings.TrimRight(s.Until, ".。"))
 			}))),
 			part(say("Where it stands"), context),
 			part(say("What comes next"), list(p.NextSteps)),
@@ -448,18 +452,19 @@ const (
 	most   = 300 // and so many when all of that is new to them
 )
 
-// note passes on how far this person has read. now is true when they are reading at this moment.
-func (l *looking) note(now bool, only string) {
+// note passes on how far this person has read. now is true when they are reading at this moment,
+// and what they have before them is then not marked yet.
+func (l *looking) note(now bool, only string, before ...*wire.Msg) {
 	for _, x := range l.talks {
 		if x.Kind == client.MyAI || only != "" && x.ID != only {
 			continue
 		}
 		to := ""
 		for _, m := range x.Msgs {
-			if l.b.Unread(m, l.me()) {
+			if l.b.Unread(m, l.me()) && !slices.Contains(before, m) {
 				break // more than this is not certain
 			}
-			to = m.Place()
+			to = max(to, m.Place())
 		}
 		if to != "" {
 			l.live.saw(l.canon(x), l.me(), to, now)
@@ -478,7 +483,9 @@ func (l *looking) start() (string, news) {
 		more := len(x.Msgs) > 1
 		c.More = &more
 		n.Chats = append(n.Chats, c)
-		all := l.lines(x, max(0, len(x.Msgs)-recent))
+		from := max(0, len(x.Msgs)-recent)
+		l.past(x, from, func(_ int, key, still string) { t.news(key, still) })
+		all := l.lines(x, from, len(x.Msgs))
 		for i, y := range all {
 			t.news(y.ID, y)
 			if i == len(all)-1 {
@@ -486,23 +493,69 @@ func (l *looking) start() (string, news) {
 			}
 		}
 	}
-	return l.live.open(l.me(), t.told), n
+	return l.live.open(l.me(), t.told, l.newest()), n
+}
+
+// newest is the place up to which whoever is told now has everything.
+func (l *looking) newest() string {
+	if len(l.b.Msgs) == 0 {
+		return ""
+	}
+	return l.b.Msgs[len(l.b.Msgs)-1].Place()
+}
+
+// still is what can change about a message long after it was said: that it was taken
+// back, and who has seen it. It is all that is looked at in what is no longer recent.
+func (l *looking) still(m *wire.Msg, key string, x *client.Talk) string {
+	y := line{Gone: l.b.TakenBack(m.Env.ID) != nil}
+	if m.Mine && x.Kind != client.MyAI && !y.Gone {
+		l.marks(&y, m, key, x)
+	}
+	return strconv.FormatBool(y.Gone) + strconv.Itoa(y.Got) + "/" + strconv.Itoa(y.Seen)
+}
+
+// past goes through what is no longer recent in a conversation, as far as a page may show it.
+func (l *looking) past(x *client.Talk, from int, do func(i int, key, still string)) {
+	canon := l.canon(x)
+	for i := max(0, from-most); i < from; i++ {
+		do(i, "still "+x.Msgs[i].Env.ID, l.still(x.Msgs[i], canon, x))
+	}
 }
 
 // since is what changed for this page after it was told the last time, and the
 // number of this portion. There is nothing when that is 0.
 func (l *looking) since(t *tab) (n news, id int) {
 	n.Msgs = []line{}
-	t.sent = append(t.sent, portion{t.n + 1, map[string]string{}})
+	t.sent = append(t.sent, portion{n: t.n + 1, was: map[string]string{}})
 	if _, _, changed := t.news("people", l.people()); changed {
 		n.People = l.people()
 	}
 	for _, x := range l.talks {
-		c := l.chat(x)
-		if _, _, changed := t.news("c "+x.ID, c); changed {
+		c, from := l.chat(x), max(0, len(x.Msgs)-recent)
+		_, known, changed := t.news("c "+x.ID, c)
+		if known {
+			// Much may have been said while the page was away, and it must have no gap.
+			for from > 0 && t.told[x.Msgs[from].Env.ID] == "" {
+				from--
+			}
+		} else {
+			more := from > 0
+			c.More = &more
+		}
+		if changed {
 			n.Chats = append(n.Chats, c)
 		}
-		for _, y := range l.lines(x, max(0, len(x.Msgs)-recent)) {
+		l.past(x, from, func(i int, key, still string) {
+			// What was recent when the page heard of it last is news here only when it differs.
+			if _, before, changed := t.news(key, still); changed && (before || t.told[x.Msgs[i].Env.ID] != "") {
+				y := l.lines(x, i, i+1)[0]
+				if _, _, changed := t.news(y.ID, y); changed {
+					y.Old = true
+					n.Msgs = append(n.Msgs, y)
+				}
+			}
+		})
+		for _, y := range l.lines(x, from, len(x.Msgs)) {
 			if _, before, changed := t.news(y.ID, y); changed {
 				y.Old = before
 				n.Msgs = append(n.Msgs, y)
@@ -538,7 +591,7 @@ func (l *looking) part(x *client.Talk, before, reach string) news {
 	}
 	c, more := l.chat(x), from > 0
 	c.More, c.Asked = &more, true
-	return news{Chats: []chat{c}, Msgs: l.lines(x, from)[:to-from]}
+	return news{Chats: []chat{c}, Msgs: l.lines(x, from, to)}
 }
 
 func (h *Hub) board(ctx context.Context, b *client.Baton) (*client.Board, error) {
@@ -591,6 +644,7 @@ func (h *Hub) events(w http.ResponseWriter, r *http.Request, v *view, b *client.
 		return nil
 	}
 	defer t.busy.Unlock()
+	h.live.took(id, v.Me.User, last)
 	defer h.live.enter(v.Me.User)()
 	for ctx.Err() == nil {
 		stir := h.live.stirred()
@@ -610,6 +664,7 @@ func (h *Hub) events(w http.ResponseWriter, r *http.Request, v *view, b *client.
 			if err != nil {
 				return nil
 			}
+			h.live.gave(t, number, l.newest())
 			say = "id: " + strconv.Itoa(number) + "\ndata: " + string(data) + "\n\n"
 		}
 		if !write(say) {
@@ -650,7 +705,7 @@ type saying struct {
 // chatAPI answers what the page asks for a person's conversations. It is nil, nil when this is something else.
 func (h *Hub) chatAPI(r *http.Request, me *client.Member, readBody func(any) error) (any, error) {
 	route, q := r.Method+" "+r.URL.Path, r.URL.Query()
-	if !slices.Contains([]string{"GET /api/chat", "POST /api/send", "POST /api/seen", "POST /api/unsay", "GET /api/files", "GET /api/find", "GET /api/who", "POST /api/project"}, route) {
+	if !slices.Contains([]string{"GET /api/chat", "POST /api/send", "POST /api/seen", "POST /api/unsay", "GET /api/files", "GET /api/find", "GET /api/who", "POST /api/got", "POST /api/project"}, route) {
 		return nil, nil
 	}
 	ctx, v := r.Context(), h.view(r, me)
@@ -675,14 +730,8 @@ func (h *Hub) chatAPI(r *http.Request, me *client.Member, readBody func(any) err
 		if x == nil {
 			return refuse(404, "Not found.")
 		}
-		if err := refused(b.Saw(ctx, which(x.Msgs))); err != nil {
-			return err
-		}
-		if l, err = now(); err != nil {
-			return err
-		}
-		l.note(true, talk)
-		return nil
+		l.note(true, talk, which(x.Msgs)...)
+		return refused(b.Saw(ctx, which(x.Msgs)))
 	}
 	// told is a message that was just sent, as everybody sees it.
 	told := func(e *wire.Envelope, err error) (any, error) {
@@ -695,7 +744,7 @@ func (h *Hub) chatAPI(r *http.Request, me *client.Member, readBody func(any) err
 		}
 		for _, x := range l.talks {
 			if i := slices.IndexFunc(x.Msgs, func(m *wire.Msg) bool { return m.Env.ID == e.ID }); i >= 0 {
-				return news{Msgs: l.lines(x, i)[:1]}, nil
+				return news{Msgs: l.lines(x, i, i+1)}, nil
 			}
 		}
 		return news{Msgs: []line{}}, nil
@@ -720,7 +769,7 @@ func (h *Hub) chatAPI(r *http.Request, me *client.Member, readBody func(any) err
 		if x == nil {
 			return nil, refuse(404, "Not found.")
 		}
-		return news{Msgs: slices.DeleteFunc(l.lines(x, 0), func(y line) bool { return len(y.Files) == 0 })}, nil
+		return news{Msgs: slices.DeleteFunc(l.lines(x, 0, len(x.Msgs)), func(y line) bool { return len(y.Files) == 0 })}, nil
 	case "GET /api/find":
 		l, err := now()
 		if err != nil {
@@ -735,7 +784,7 @@ func (h *Hub) chatAPI(r *http.Request, me *client.Member, readBody func(any) err
 			if !slices.ContainsFunc(x.Msgs, func(m *wire.Msg) bool { return found[m.Env.ID] }) {
 				continue
 			}
-			for _, y := range l.lines(x, 0) {
+			for _, y := range l.lines(x, 0, len(x.Msgs)) {
 				if found[y.ID] {
 					n.Msgs = append(n.Msgs, y)
 				}
@@ -754,6 +803,27 @@ func (h *Hub) chatAPI(r *http.Request, me *client.Member, readBody func(any) err
 		}
 		x := l.talk(l.b.TalkOf(m, me.User, l.team))
 		return map[string]any{"who": l.reached(m, l.canon(x))}, nil
+	case "POST /api/got":
+		// A page says that a portion of news arrived, or its worker that a notification did.
+		var s struct {
+			Tab, ID string
+			N       int
+		}
+		if err := readBody(&s); err != nil {
+			return nil, err
+		}
+		if s.Tab != "" {
+			h.live.took(s.Tab, me.User, s.N)
+			return map[string]bool{"ok": true}, nil
+		}
+		l, err := now()
+		if err != nil {
+			return nil, err
+		}
+		if m := l.b.ByID[s.ID]; m != nil {
+			h.live.got(me.User, m.Place())
+		}
+		return map[string]bool{"ok": true}, nil
 	case "POST /api/seen":
 		var s struct {
 			C   string
@@ -773,6 +843,8 @@ func (h *Hub) chatAPI(r *http.Request, me *client.Member, readBody func(any) err
 		if err := readBody(&s); err != nil {
 			return nil, err
 		}
+		// Two of their devices may press the same button at once.
+		defer h.saying(me.User)()
 		e, err := b.Say(ctx, client.Said{ID: s.ID, Talk: s.C, Text: s.X, Re: s.Re, Names: s.At, Files: s.Files, Takes: s.Takes, Picks: s.Picks})
 		if err == nil && s.Seen != "" {
 			_ = saw(s.C, func(all []*wire.Msg) []*wire.Msg {
@@ -809,6 +881,13 @@ func (h *Hub) chatAPI(r *http.Request, me *client.Member, readBody func(any) err
 		return map[string]any{"id": id, "chats": []chat{l.chat(x)}}, nil
 	}
 	return nil, refuse(500, "Something went wrong on the team server.")
+}
+
+// saying makes sure that only one thing at a time is said in a person's name.
+func (h *Hub) saying(user string) (done func()) {
+	lock, _ := h.says.LoadOrStore(user, &sync.Mutex{})
+	lock.(*sync.Mutex).Lock()
+	return lock.(*sync.Mutex).Unlock
 }
 
 // plain is an error whose words are for the person who caused it.
@@ -891,7 +970,6 @@ func (h *Hub) app(w http.ResponseWriter, r *http.Request, v *view, b *client.Bat
 	}
 	l := h.conversations(v, board)
 	l.note(false, "")
-	h.live.visited(v.Me.User)
 	open := map[string]string{}
 	p := r.URL.Path
 	if id, ok := strings.CutPrefix(p, "/m/"); ok {
@@ -934,6 +1012,7 @@ func (h *Hub) app(w http.ResponseWriter, r *http.Request, v *view, b *client.Bat
 		return err
 	}
 	v.Title, v.Data = "Baton", template.JS(data)
+	w.Header().Set("Baton-App", "1") // see sw.js
 	return h.render(w, 200, "app", v)
 }
 
@@ -971,10 +1050,12 @@ func (h *Hub) now(r *http.Request, me *client.Member) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		out := h.conversations(v, board).desk()
+		l := h.conversations(v, board)
+		out := l.desk()
 		if again || out.Mark != r.URL.Query().Get("seen") {
 			return out, nil
 		}
+		h.live.got(me.User, l.newest()) // it has shown this already
 		b.WaitAfter(r.Context(), 25*time.Second, board)
 	}
 }
@@ -982,7 +1063,7 @@ func (h *Hub) now(r *http.Request, me *client.Member) (any, error) {
 // count is what the red numbers in the list come to, and the number on the icon.
 func (l *looking) count() (n int) {
 	for _, x := range l.talks {
-		if c := l.chat(x); x.Kind != client.Group || c.Hits > 0 {
+		if c := l.chat(x); x.Kind != client.Group || len(c.Hits) > 0 {
 			n += len(c.New)
 		}
 	}

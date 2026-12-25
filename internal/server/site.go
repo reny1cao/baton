@@ -264,7 +264,7 @@ func (v *view) ago(at any) string {
 	if v.Lang == "zh" {
 		return t.Format("1月2日")
 	}
-	return t.Format("2 Jan")
+	return t.Format("Jan 2")
 }
 
 // left is how long something still works.
@@ -624,16 +624,22 @@ func (h *Hub) signIn(w http.ResponseWriter, r *http.Request, v *view) error {
 	if json.NewDecoder(r.Body).Decode(&b) != nil || b.Token == "" {
 		return refuse(400, "That is not the JSON this expects.")
 	}
-	next := func(user string) (string, error) {
+	// One comes to the conversations. Connecting an AI is what the one with it offers, for whoever
+	// has one. Only a link that was sent to a computer for that leads there.
+	next := func(user string, i *invite) (string, error) {
+		if i == nil || i.Use != "computer" {
+			return "/", nil
+		}
 		have, err := h.computers(r.Context(), user)
 		if err != nil || len(have) > 0 {
 			return "/", err
 		}
 		return "/start", nil
 	}
+	i, _ := h.look(b.Token)
 	// Someone who is here already keeps the invite for the device that needs it.
-	if i, _ := h.look(b.Token); i != nil && !expired(*i) && v.Me != nil && i.User == v.Me.User {
-		to, err := next(i.User)
+	if i != nil && !expired(*i) && v.Me != nil && i.User == v.Me.User {
+		to, err := next(i.User, i)
 		if err == nil {
 			answer(w, 200, map[string]string{"next": to})
 		}
@@ -643,7 +649,7 @@ func (h *Hub) signIn(w http.ResponseWriter, r *http.Request, v *view) error {
 	if err != nil {
 		return err
 	}
-	to, err := next(j["user"])
+	to, err := next(j["user"], i)
 	if err != nil {
 		return err
 	}

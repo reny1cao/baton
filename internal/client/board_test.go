@@ -386,3 +386,13 @@ func TestManyTasksThatWaitForEachOther(t *testing.T) {
 	tasks[0].Title, tasks[0].DependsOn = "First", []string{tasks[49].ID}
 	has(t, findCircle(tasks), "First → ")
 }
+
+// Two clocks differ by a little, and the mail server counts in seconds.
+func TestAnAnswerComesAfterItsQuestion(t *testing.T) {
+	q, a := msg("alex", Question, Envelope{To: []string{"dana"}, Body: "When?"}), msg("dana", Answer, Envelope{To: []string{"alex"}, Body: "Friday"})
+	other := msg("renyi", Note, Envelope{To: []string{"dana"}, Body: "x"})
+	a.Env.Re = q.Env.ID
+	q.SentAt, a.SentAt, other.SentAt = "2026-01-05T09:00:07Z", "2026-01-05T09:00:07Z", "2026-01-05T09:00:07Z"
+	q.Env.At, a.Env.At, other.Env.At = "2026-01-05T09:00:07.900Z", "2026-01-05T09:00:07.300Z", "2026-01-05T09:00:07.500Z"
+	same(t, each(as("dana", q, a, other).Msgs, func(m *Msg) string { return m.Env.ID }), []string{q.Env.ID, a.Env.ID, other.Env.ID})
+}

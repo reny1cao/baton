@@ -47,7 +47,7 @@ func Visiting(v Visit) *Baton {
 	return b
 }
 
-func (b *Board) Search(words string) []*Msg    { return b.search(words, 50) }
+func (b *Board) Search(words string) []*Msg    { return b.search(words, 300) }
 func (b *Board) TakenBack(id string) *Msg      { return b.withdrawn[id] }
 func (b *Board) Declined(id, user string) bool { return slices.Contains(b.declined[id], user) }
 func (b *Board) WaitsFor(m *Msg) []string      { return b.waitsFor(m) }

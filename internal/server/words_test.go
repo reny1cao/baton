@@ -34,7 +34,7 @@ func TestEverySentenceIsInChinese(t *testing.T) {
 	// What went wrong with something that a person did in a conversation is said to them as well.
 	inErrors := regexp.MustCompile(`(?:refuse\(\d+, |errors\.New\(|&Plain\{)` + sentence)
 	inPrograms := regexp.MustCompile(`\bt\('((?:[^'\\]|\\.)*)'`)
-	for f, how := range map[string][]*regexp.Regexp{"site.go": {inCode}, "push.go": {inCode, inErrors}, "hub.go": {inCode, inErrors}, "chat.go": {inCode, inErrors}, "../client/notice.go": {inCode}, "../client/chat.go": {inCode}, "../client/say.go": {inErrors}, "site/app.js": {inPrograms}, "site/site.js": {inPrograms}} {
+	for f, how := range map[string][]*regexp.Regexp{"site.go": {inCode}, "push.go": {inCode, inErrors}, "hub.go": {inCode, inErrors}, "chat.go": {inCode, inErrors}, "../client/notice.go": {inCode}, "../client/chat.go": {inCode}, "../client/say.go": {inErrors}, "../client/baton.go": {regexp.MustCompile(`&Plain\{` + sentence)}, "site/app.js": {inPrograms}, "site/site.js": {inPrograms}} {
 		data, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)

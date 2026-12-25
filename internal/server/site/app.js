@@ -55,24 +55,31 @@ const Baton = (root, host) => {
   const when = (at) => ago(at) < 1 ? clock(at) : dayName(at, true)
 
   // ---- What is known
-  const get = (id) => msgs.get(id) ?? found.get(id)
+  const get = (id) => msgs.get(id) ?? found.get(id), nm = (u) => people[u]?.n ?? u
   const mine = (m) => m.f === me && !(m.ai && chats.get(m.c)?.k === 'ai')
-  const name = (m) => m.f === me ? (m.ai ? t('My AI') : t('You')) : m.ai ? t('%s’s AI', people[m.f]?.n ?? m.f) : people[m.f]?.n ?? m.n ?? m.f
-  const flat = (m) => m.gone ? (mine(m) ? t('You took back a message') : t('%s took back a message', name(m))) : (m.title ? m.title : (m.x ?? '').replace(/[*_`#>]+/g, '').replace(/\s+/g, ' ').trim()) || (m.files?.length ? (m.files[0].pic ? t('[Photo]') : `[${t('File')}] ${m.files[0].n}`) : '')
+  const name = (m) => m.f === me ? (m.ai ? t('My AI') : t('You')) : m.ai ? t('%s’s AI', nm(m.f)) : people[m.f]?.n ?? m.n ?? m.f
+  // A message in one line. What an AI wrote has signs in it that are not meant to be read.
+  const bare = (h) => { const x = document.createElement('template'); x.innerHTML = h.replace(/<\/(p|li|h\d|pre|td|blockquote)>|<br>/g, '$& '); return x.content.textContent }
+  const flat = (m) => {
+    if (m.gone) return mine(m) ? t('You took back a message') : t('%s took back a message', name(m))
+    if (m.title) return m.title
+    const x = (m.h ? bare(m.h) : m.ai ? (m.x ?? '').replace(/\*\*|`|^[#>]+ /gm, '') : m.x ?? '').replace(/\s+/g, ' ').trim(), f = m.files?.[0]
+    return f ? `${f.pic ? t('[Photo]') : `[${t('File')}]`} ${x || (f.pic ? '' : f.n)}`.trim() : x
+  }
   const of = (c) => (log.get(c) ?? []).map((id) => msgs.get(id))
   const last = (c) => of(c.id).at(-1), at = (c) => last(c)?.t ?? c.t ?? 0
   const state = (m) => m.fail ? 'fail' : m.wait ? 'wait' : m.of && m.seen >= m.of ? 'seen' : m.of && m.got >= m.of ? 'two' : 'one'
   const said = { fail: 'Not sent', wait: 'Not sent yet', seen: 'Seen', two: 'Delivered', one: 'Sent' }
-  const ticks = (m) => { const s = state(m); return s === 'fail' ? '' : `<span class="tks" role="img" aria-label="${t(said[s])}" title="${t(said[s])}">${tick[s]}</span>` }
+  const ticks = (m) => { const s = state(m); return s === 'fail' ? '<span class="tks"></span>' : `<span class="tks" role="img" aria-label="${t(said[s])}" title="${t(said[s])}">${tick[s]}</span>` }
   // In a group only what names this person makes a sound, as when a group is muted
-  const loud = (c) => c.k !== 'group' || !!c.hit
+  const loud = (c) => c.k !== 'group' || !!c.hits?.length
   const count = () => [...chats.values()].reduce((n, c) => n + (loud(c) ? c.nw.length : 0), 0)
 
   // ---- Drawing: only what changed is replaced, so that nothing jumps
   function patch(box, items) {
     const had = new Map([...box.children].map((e) => [e.dataset.k, e]))
     let next = box.firstElementChild
-    for (const [k, h, inner] of items) {
+    for (const [k, h, inner, tk] of items) {
       let e = had.get(k)
       if (!e || e.was !== h) {
         const n = make(h), held = e?.contains(document.activeElement) && document.activeElement.dataset.a
@@ -80,6 +87,8 @@ const Baton = (root, host) => {
         if (e) { if (inner) n.replaceChildren(...e.children); e.replaceWith(n); if (next === e) next = n; if (held) $(`[data-a="${held}"]`, n)?.focus() }
         e = n
       }
+      // How far a message got changes while it still arrives on the page, and does not disturb it
+      if (tk !== undefined && e.tk !== tk) $('.tks', e).outerHTML = e.tk = tk
       had.delete(k)
       if (e === next) next = next.nextElementSibling; else box.insertBefore(e, next)
       if (inner) patch(e, inner)
@@ -88,23 +97,26 @@ const Baton = (root, host) => {
   }
 
   // ---- The list
+  // What an AI waits for is not hidden by how its other work goes on
+  const shown = (c) => { const m = last(c); return c.k === 'ai' && m?.step && of(c.id).findLast((x) => x.opts?.length && choices(x, c)) || m }
   const row = (c) => {
-    const m = last(c), d = write[c.id]?.x?.trim(), on = wide && stack.at(-1)?.arg === c.id
+    const m = shown(c), d = (write[c.id] ??= host.kept?.(c.id) ?? {}).x?.trim(), on = wide && stack.at(-1)?.arg === c.id
     const text = d ? `<em>${t('[Draft]')}</em> ${esc(d.replace(/\s+/g, ' '))}` : !m ? (c.k === 'ai' && !host.computer ? t('Not connected yet') : '') :
-      (c.named ? `<em>${t('[You were mentioned]')}</em> ` : '') + (mine(m) && !m.gone ? (m.fail ? `<em>${t('[Not sent]')}</em> ` : tick[state(m)]) : '') + (!m.gone && (mine(m) ? m.ai : c.k === 'group') ? esc(name(m)) + t(': ') : '') + esc(m.at?.includes(me) ? flat(m).replace('@' + people[me].n, '').trim() : flat(m))
-    return `<button class="row ${c.nw.length && loud(c) ? 'new' : ''} ${on ? 'on' : ''}" data-a="open" data-id="${esc(c.id)}">${face(c)}<span class="in"><span class="a"><b class="cut">${esc(c.n)}</b>${m ? `<time>${when(at(c))}</time>` : ''}</span><span class="z"><span class="pv cut">${text}</span>${c.nw.length ? `<span class="n ${loud(c) ? '' : 'calm'}" aria-label="${t('%d unread', c.nw.length)}">${c.nw.length > 99 ? '99+' : c.nw.length}</span>` : ''}</span></span></button>`
+      (c.named?.length ? `<em>${t('[@You]')}</em> ` : '') + (mine(m) && !m.gone ? (m.fail ? `<em>${t('[Not sent]')}</em> ` : tick[state(m)]) : '') + (!m.gone && (mine(m) ? m.ai : c.k === 'group') ? esc(name(m)) + t(': ') : '') + esc(m.at?.includes(me) ? flat(m).replace('@' + nm(me), '').trim() : flat(m))
+    return `<button class="row ${c.nw.length && loud(c) ? 'new' : ''} ${on ? 'on' : ''}" data-a="open" data-id="${esc(c.id)}">${face(c)}<span class="in"><span class="a"><b class="cut">${esc(c.n)}</b>${m ? `<time>${when(m.t)}</time>` : ''}</span><span class="z"><span class="pv cut">${text}</span>${c.nw.length ? `<span class="n ${loud(c) ? '' : 'calm'}" aria-label="${t('%d unread', c.nw.length)}">${c.nw.length > 99 ? '99+' : c.nw.length}</span>` : ''}</span></span></button>`
   }
   const hello = () => { const h = host.hello?.(); return h ? `<div class="card"><span>${esc(h.text)}</span><button class="btn" data-a="hello">${esc(h.button)}</button></div>` : '' }
   function list() {
     const box = $('.home .rows'); if (!box) return
     const q = $('.home input')?.value.trim(), net = $('.home .net')
+    const cs = [...chats.values()].sort((a, b) => at(b) - at(a))
     net.hidden = !off
-    if (q) return
-    const cs = [...chats.values()].sort((a, b) => at(b) - at(a)), before = phone ? null : new Map(all('.row', box).map((e) => [e.dataset.id, e.offsetTop]))
+    host.count?.(count(), cs.filter((c) => c.nw.length).map((c) => c.id))
+    if (q) return again?.()
+    const before = phone ? null : new Map(all('.row', box).map((e) => [e.dataset.id, e.offsetTop]))
     const h = hello(), alone = !cs.some((c) => c.k === 'person')
     patch(box, [...(h ? [['hello', h]] : []), ...cs.map((c) => [c.id, row(c)]), ...(alone && !h ? [['alone', `<div class="none part"><b>${t('It’s only you here so far')}</b><span>${t('Once a colleague joins, you can write to each other and hand work over here.')}</span>${host.invites === false ? '' : `<button class="btn" data-a="page" data-id="invite">${t('Invite someone')}</button>`}</div>`]] : [])])
     before?.forEach((y, id) => { const e = all('.row', box).find((e) => e.dataset.id === id), d = y - e?.offsetTop; if (d) e.animate?.([{ transform: `translateY(${d}px)` }, { transform: 'none' }], { duration: 220, easing: 'cubic-bezier(.2,0,0,1)' }) })
-    host.count?.(count(), cs.filter((c) => c.nw.length).map((c) => c.id))
   }
   const home = () => {
     const find = `<div class="find"><label>${icon.find}<input type="search" placeholder="${t('Search')}" aria-label="${t('Search')}" enterkeyhint="search" autocomplete="off"><button class="ib" data-a="clear" aria-label="${t('Clear')}" hidden>${icon.x}</button></label></div>`, more = `<button class="ib ${os === 'ios' ? 'glass' : ''}" data-a="more" aria-label="${t('More')}" aria-haspopup="menu">${icon.more}</button>`, net = `<p class="net" role="status" hidden>${icon.off}${t('No network')}</p>`
@@ -113,7 +125,7 @@ const Baton = (root, host) => {
 
   // ---- Search
   const marked = (s, q) => { const i = s.toLowerCase().indexOf(q.toLowerCase()); return i < 0 ? esc(s) : (i > 12 ? '…' + esc(s.slice(i - 8, i)) : esc(s.slice(0, i))) + `<mark>${esc(s.slice(i, i + q.length))}</mark>` + esc(s.slice(i + q.length)) }
-  let asked = 0
+  let asked = 0, again = null
   async function search() {
     const input = $('.home input'), q = input.value.trim(), box = $('.home .rows'), mineNow = ++asked
     $('[data-a=clear]').hidden = !input.value
@@ -122,30 +134,43 @@ const Baton = (root, host) => {
     const draw = (hits) => patch(box, [
       ...cs.map((c) => [c.id, row(c)]),
       ...(hits?.length ? [['sec', `<p class="sec">${t('Messages')}</p>`]] : []),
-      ...(hits ?? []).map((m) => { const c = chats.get(m.c), hit = [flat(m), m.x, ...(m.files ?? []).map((f) => f.n)].find((s) => s?.toLowerCase().includes(q.toLowerCase())) ?? flat(m); return ['m' + m.id, `<button class="row" data-a="hit" data-id="${m.id}">${face(c)}<span class="in"><span class="a"><b class="cut">${esc(c.n)}</b><time>${when(m.t)}</time></span><span class="z"><span class="pv cut">${c.k === 'group' || mine(m) ? esc(name(m)) + t(': ') : ''}${marked(hit.replace(/\s+/g, ' '), q)}</span></span></span></button>`] }),
+      ...(hits ?? []).map((m) => { const c = chats.get(m.c), hit = [flat(m), m.x, ...(m.files ?? []).map((f) => f.n)].find((s) => s?.toLowerCase().includes(q.toLowerCase())) ?? flat(m); return ['m' + m.id, `<button class="row" data-a="hit" data-id="${m.id}">${face(c)}<span class="in"><span class="a"><b class="cut">${esc(c.n)}</b><time>${when(m.t)}</time></span><span class="z"><span class="pv cut">${c.k === 'group' || mine(m) ? esc(name(m)) + t(': ') : ''}${marked(hit.replace(/^\[[^\]]*\] /, '').replace(/\s+/g, ' '), q)}</span></span></span></button>`] }),
       ...(hits && !hits.length && !cs.length ? [['none', `<div class="none part"><b>${t('Nothing found')}</b><span>${t('No person, project, message or file has “%s” in it.', esc(q))}</span></div>`]] : []),
     ])
-    draw()
+    draw(); again = draw
     const hits = (await host.find(q).catch(() => [])).filter((m) => chats.has(m.c))
     if (mineNow !== asked || stack.length > 1 && !wide) return
     // These stand alone: between them and what is known of the conversation there may be more
-    hits.forEach((m) => found.set(m.id, m)); draw(hits)
+    hits.forEach((m) => found.set(m.id, m)); again = () => draw(hits); draw(hits)
   }
 
   // ---- A conversation
-  const link = (s) => s.replace(/https?:\/\/[^\s<]+[^\s<.,;:!?，。；：！？、)）」”"']/g, (u) => `<a href="${u}" target="_blank" rel="noopener noreferrer">${u}</a>`)
-  const words = (m) => {
-    let h = m.h ?? link(esc(m.x))
-    for (const u of m.at ?? []) { const n = '@' + esc(people[u]?.n ?? u); h = h.split(n).join(`<span class="at">${n}</span>`) }
-    return h
+  // What stands for more than its letters in a text: addresses, and the names of those who are called
+  const end = (u) => { let v = u.replace(/[.,;:!?*~\]}]$/, ''); if (v.endsWith(')') && !v.includes('(')) v = v.slice(0, -1); return v === u ? u : end(v) }
+  function marks(s, who) {
+    const out = [...s.matchAll(/https?:\/\/[^\s<>"'`，。；：！？、（）「」『』《》【】“”‘’…]+/g)].map((m) => ({ i: m.index, s: end(m[0]), url: true }))
+    const names = who.map((u) => ['@' + nm(u), u]).sort((a, b) => b[0].length - a[0].length), latin = /[\p{Script=Latin}\d_]/u
+    for (let i = s.indexOf('@'); i >= 0; i = s.indexOf('@', i + 1)) {
+      if (latin.test(s[i - 1] ?? '') || out.some((x) => x.url && i > x.i && i < x.i + x.s.length)) continue
+      const hit = names.find(([n]) => s.slice(i, i + n.length).toLowerCase() === n.toLowerCase() && !(latin.test(n.at(-1)) && latin.test(s[i + n.length] ?? '')))
+      if (hit) out.push({ i, s: s.slice(i, i + hit[0].length), u: hit[1] })
+    }
+    return out.sort((a, b) => a.i - b.i)
   }
+  function dress(s, who) {
+    let h = '', at = 0
+    for (const x of marks(s, who)) { h += esc(s.slice(at, x.i)) + (x.url ? `<a href="${esc(x.s)}" target="_blank" rel="noopener noreferrer">${esc(x.s)}</a>` : `<span class="at">${esc(x.s)}</span>`); at = x.i + x.s.length }
+    return h + esc(s.slice(at))
+  }
+  // Within what is laid out already, only the text between the tags is looked at
+  const words = (m) => !m.h ? dress(m.x, m.at ?? []) : !m.at ? m.h : m.h.split(/(<a\b.*?<\/a>|<code\b.*?<\/code>|<[^>]+>)/s).map((p, i) => i % 2 || !p ? p : dress(bare(p), m.at)).join('')
   const bytes = (n) => n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(n < 10485760 ? 1 : 0)} MB`
   const badge = (n) => { const e = /\.([a-z0-9]{1,4})$/i.exec(n); return `<span class="ext">${e ? e[1].toUpperCase() : icon.doc}</span>` }
   const file = (f, i, id) => { const dot = f.n.lastIndexOf('.'), cut = Math.max(0, (dot > 0 ? dot : f.n.length) - 3); return `<button type="button" class="fl" data-a="file" data-id="${id}" data-i="${i}">${badge(f.n)}<span class="in"><span class="nme"><span>${esc(f.n.slice(0, cut))}</span><span>${esc(f.n.slice(cut))}</span></span><small>${bytes(f.s)}</small></span></button>` }
   const quote = (m, tag = 'button') => { const p = people[m.f]; return `<${tag} class="q ${mine(m) ? '' : 'c' + (p?.h ?? 7)}" ${tag === 'button' ? `data-a="jump" data-id="${m.id}"` : ''}><b class="cut">${esc(name(m))}</b><span class="cut">${esc(flat(m))}</span></${tag}>` }
   function bubble(m, c, first, final) {
     const my = mine(m), crowd = c.k === 'group' && !my, pics = (m.files ?? []).filter((f) => f.pic), docs = (m.files ?? []).filter((f) => !f.pic), re = m.re && (msgs.get(m.re) ?? (m.q && { ...m.q, id: m.re, c: m.c }))
-    const foot = `<span class="ft ${docs.length || !m.x && !m.h ? 'own' : ''}"><time>${clock(m.t)}</time>${my ? ticks(m) : ''}</span>`
+    const foot = `<span class="ft ${docs.length || !m.x && !m.h ? 'own' : ''}"><time>${clock(m.t)}</time>${my ? '<span class="tks"></span>' : ''}</span>`
     const side = crowd ? (final ? face(people[m.f] ?? { n: name(m) }, m.ai) : '<span class="gap"></span>') : ''
     if (m.gone) return `<div class="m gone ${my ? 'me' : ''} ${first ? 'a' : ''} ${final ? 'z' : ''}" data-id="${m.id}">${side}<div class="b">${esc(flat(m))}</div></div>`
     const open = !my && c.k !== 'group' || m.hand ? choices(m, c) : ''
@@ -153,8 +178,11 @@ const Baton = (root, host) => {
   }
   // Buttons only where the program does something for the person: hand the work to their AI, or tell a stopped AI how to go on
   const choices = (m, c) => {
-    const list = of(c.id); if (m.took || !m.opts?.length && !m.hand || m.hand && list.some((x) => x.takes === m.id)) return ''
-    if (m.opts && list.slice(list.indexOf(m) + 1).some((x) => mine(x) || x.opts)) return ''
+    const list = of(c.id), rest = list.slice(list.indexOf(m) + 1), done = rest.find((x) => m.hand ? x.takes === m.id : x.picks === m.id)
+    // What a button said in this person's name can be called back until it is on its way
+    if (done) return done.wait && host.undo ? `<div class="act"><button data-a="undo" data-id="${done.id}">${t('Undo')}</button></div>` : ''
+    // Its AI may explain first. It has gone on once it says more about the same work
+    if (!m.hand && (!m.opts?.length || rest.some((x) => x.opts?.length || x.ai && x.job === m.job))) return ''
     return `<div class="act">${m.hand ? `<button data-a="take" data-id="${m.id}">${t('Let my AI go on with it')}</button>` : m.opts.map((o, i) => `<button data-a="pick" data-id="${m.id}" data-i="${i}">${esc(o)}</button>`).join('')}</div>`
   }
   function talk(c) {
@@ -166,7 +194,7 @@ const Baton = (root, host) => {
       if (days.at(-1)?.[0] !== 'd' + d) days.push(['d' + d, '<section></section>', [['day', `<p class="day">${dayName(m.t)}</p>`]]])
       const its = days.at(-1)[2]
       if (m.id === mark) its.push(['fresh', `<p class="fresh">${t('New messages')}</p>`])
-      its.push([m.id, bubble(m, c, !joined(l[i - 1], m), !joined(m, l[i + 1]))])
+      its.push([m.id, bubble(m, c, !joined(l[i - 1], m), !joined(m, l[i + 1])), null, mine(m) && !m.gone ? ticks(m) : undefined])
     })
     if (!l.length) days.push(['none', c.waiting ? ghosts() : `<div class="none">${face(c)}<b>${esc(c.n)}</b><span>${c.k === 'ai' ? t('Open Claude Code, Codex or Cursor once on a computer with Baton. It connects by itself and then writes here.') : c.shut ? t('%s is not on the team any more.', esc(c.n)) : c.k === 'group' ? t('%s and you see everything here.', esc(names(c))) : t('Only the two of you see what is written here.')}</span>${c.k === 'ai' && !host.computer && host.start ? `<button class="btn" data-a="page" data-id="ai">${t('Connect my AI')}</button>` : ''}</div>`])
     patch(box, days)
@@ -174,8 +202,8 @@ const Baton = (root, host) => {
     if (pin) bottom(); see()
   }
   const ghosts = () => `<div class="ghost">${[0, 1, 2, 3].map((i) => `<div class="m a ${i === 2 ? 'me' : ''}"><div class="b"><i></i><i></i></div></div>`).join('')}</div>`
-  const names = (c) => new Intl.ListFormat(host.lang, { type: 'conjunction' }).format(c.who.filter((u) => u !== me).map((u) => people[u]?.n ?? u))
-  const conversation = (c) => `<section class="page log" aria-label="${esc(c.n)}"><header class="bar"><button class="ib glass" data-a="back" aria-label="${t('Back')}">${icon.back}</button><button class="who glass" data-a="page" data-id="info" data-of="${esc(c.id)}">${face(c)}<span><b class="cut">${esc(c.n)}</b>${c.k === 'group' ? `<small class="cut">${esc(c.who.filter((u) => u !== me).map((u) => people[u]?.n ?? u).concat(t('You')).join(t(', ')))}</small>` : ''}</span></button></header><p class="net" role="status" hidden>${icon.off}${t('No network')}</p><div class="scroll" tabindex="-1"><div class="msgs" role="log" aria-label="${t('Messages')}"></div></div><footer class="say"${c.shut ? ' hidden' : ''}><button class="low" data-a="low" aria-label="${t('To the newest')}" hidden>${icon.down}<span class="n" hidden></span></button><div class="over2"></div><form><button type="button" class="ib add ${os === 'ios' ? 'glass' : ''}" data-a="attach" aria-label="${t('Add a photo or file')}">${icon.add}</button><textarea class="${os === 'ios' ? 'glass' : ''}" rows="1" placeholder="${t('Message')}" aria-label="${t('Message')}" enterkeyhint="${phone ? 'enter' : 'send'}"></textarea><button class="send" aria-label="${t('Send')}" disabled>${icon.send}</button></form><input type="file" multiple hidden></footer></section>`
+  const names = (c) => new Intl.ListFormat(host.lang, { type: 'conjunction' }).format(c.who.filter((u) => u !== me).map(nm))
+  const conversation = (c) => `<section class="page log" aria-label="${esc(c.n)}"><header class="bar"><button class="ib glass" data-a="back" aria-label="${t('Back')}">${icon.back}</button><button class="who glass" data-a="page" data-id="info" data-of="${esc(c.id)}">${face(c)}<span><b class="cut">${esc(c.n)}</b>${c.k === 'group' ? `<small class="cut">${esc(c.who.filter((u) => u !== me).map(nm).concat(t('You')).join(t(', ')))}</small>` : ''}</span></button></header><p class="net" role="status" hidden>${icon.off}${t('No network')}</p><div class="scroll" tabindex="-1"><div class="msgs" role="log" aria-label="${t('Messages')}"></div></div><footer class="say"${c.shut ? ' hidden' : ''}><button class="low" data-a="low" aria-label="${t('To the newest')}" hidden>${icon.down}<span class="n" hidden></span></button><div class="over2"></div><form><button type="button" class="ib add ${os === 'ios' ? 'glass' : ''}" data-a="attach" aria-label="${t('Add a photo or file')}">${icon.add}</button><label class="tx ${os === 'ios' ? 'glass' : ''}"><textarea rows="1" placeholder="${t('Message')}" aria-label="${t('Message')}" enterkeyhint="${phone ? 'enter' : 'send'}"></textarea></label><button class="send" aria-label="${t('Send')}" disabled>${icon.send}</button></form><input type="file" multiple hidden></footer></section>`
   const cur = () => { const p = stack.at(-1); return p?.kind === 'c' ? chats.get(p.arg) : null }
   const scroller = () => stack.at(-1)?.kind === 'c' ? $('.scroll', stack.at(-1).el) : null
   const bottom = (smooth) => { const s = scroller(); s?.scrollTo({ top: s.scrollHeight, behavior: smooth ? 'smooth' : 'instant' }) }
@@ -184,18 +212,18 @@ const Baton = (root, host) => {
     const c = cur(), s = scroller(); if (!c || !s || c.waiting) return
     const rest = s.scrollHeight - s.scrollTop - s.clientHeight
     pin = rest < 30; stick(s)
-    const low = $('.low'); low.hidden = rest < 160; const n = $('.n', low); n.hidden = !c.nw.length; n.textContent = c.nw.length
+    const low = $('.low'); low.hidden = rest < 160; const n = $('.n', low), say = () => { n.hidden = !c.nw.length; n.textContent = c.named?.length ? '@' : c.nw.length > 99 ? '99+' : c.nw.length }; say()
     if (!c.nw.length || !host.awake()) return
     const end = s.getBoundingClientRect().bottom - ($('.say').offsetHeight * (os === 'ios')), was = c.nw.length
     const now = c.nw.filter((id) => { const e = $(`.m[data-id="${CSS.escape(id)}"] .b`); return e && e.getBoundingClientRect().top + Math.min(e.offsetHeight, 60) <= end + 1 })
     if (!now.length) return
-    c.nw = c.nw.filter((id) => !now.includes(id)); if (now.includes(c.hit)) { c.hit = null; c.hits = 0; c.named = false }
+    for (const k of ['nw', 'hits', 'named']) c[k] = (c[k] ?? []).filter((id) => !now.includes(id))
     host.seen(c.id, now); if (c.nw.length !== was) list()
-    n.hidden = !c.nw.length; n.textContent = c.nw.length
+    say()
   }
   // A date that floats over the messages is only there while they move, as in WhatsApp
   let still = 0, moved = -1e9
-  for (const e of ['wheel', 'touchmove', 'keydown']) root.addEventListener(e, () => { moved = performance.now() }, { passive: true })
+  for (const e of ['wheel', 'touchmove', 'keydown']) root.addEventListener(e, (ev) => { if (!ev.key || /^(Page|Home|End|Arrow)/.test(ev.key) && !ev.target.matches('textarea,input')) moved = performance.now() }, { passive: true })
   function stick(s) {
     const top = s.getBoundingClientRect().top
     all('.day', s).forEach((d) => { const y = d.getBoundingClientRect().top; d.classList.toggle('stuck', d.parentNode.getBoundingClientRect().top + 14 < y - 1 && y - top < 160) })
@@ -212,10 +240,10 @@ const Baton = (root, host) => {
   }
 
   // ---- Writing
-  const draft = () => write[cur().id] ??= {}
+  const draft = () => write[cur().id] ??= {}, jot = () => host.keep?.(cur().id, draft())
   const at0 = (el) => { const m = el.value.slice(0, el.selectionStart).match(/(^|[^\w])@([^\s@]*)$/); return m && cur().k === 'group' ? m[2].toLowerCase() : null }
   let picked = 0
-  const pickable = (q) => cur().who.filter((u) => u !== me && ((people[u]?.n ?? u).toLowerCase().split(/\s+/).some((w) => w.startsWith(q)) || u.startsWith(q))).slice(0, 5)
+  const pickable = (q) => cur().who.filter((u) => u !== me && people[u] && (nm(u).toLowerCase().split(/\s+/).some((w) => w.startsWith(q)) || u.startsWith(q))).slice(0, 5)
   function above() {
     const el = $('.say textarea'), d = draft(), q = document.activeElement === el ? at0(el) : null, who = q === null ? [] : pickable(q), re = d.re && msgs.get(d.re)
     picked = Math.min(picked, Math.max(0, who.length - 1))
@@ -226,7 +254,7 @@ const Baton = (root, host) => {
     const el = $('.say textarea'), d = draft()
     d.x = el.value; $('.send').disabled = !d.x.trim() && !d.files?.length
     if (!CSS.supports('field-sizing', 'content')) { el.style.height = 'auto'; el.style.height = el.scrollHeight + 'px' }
-    host.keep?.(cur().id, d.x); above()
+    jot(); above()
   }
   function add(files) {
     const d = draft()
@@ -235,16 +263,16 @@ const Baton = (root, host) => {
   }
   function send(c, x, o = {}) {
     const m = { id: host.id(), c: c.id, f: me, t: Math.max(host.now(), at(c) + 1), x, wait: true, ...o }
-    if (c.k === 'group') { const at = c.who.filter((u) => u !== me && x.includes('@' + people[u].n)); if (at.length) m.at = at }
+    if (c.k === 'group') { const at = [...new Set(marks(x, c.who.filter((u) => u !== me && people[u])).map((k) => k.u).filter(Boolean))]; if (at.length) m.at = at }
     pin = true; mark = null
     take({ msgs: [m] }); $(`.m[data-id="${CSS.escape(m.id)}"]`)?.classList.add('sent')
-    host.send(m); return m
+    host.send(m, !!(o.takes || o.picks)); return m
   }
   function submit() {
     const c = cur(), d = draft(), x = (d.x ?? '').trim(); if (!x && !d.files?.length) return
     const el = $('.say textarea')
     delete write[c.id]; el.value = ''; typed()
-    send(c, x, { ...(d.re ? { re: d.re } : {}), ...(d.files?.length ? { files: d.files } : {}) })
+    send(c, x, { ...(msgs.has(d.re) ? { re: d.re } : {}), ...(d.files?.length ? { files: d.files } : {}) })
     el.focus()
   }
 
@@ -284,7 +312,7 @@ const Baton = (root, host) => {
     },
     seenby: (id) => {
       const m = msgs.get(id), box = page(t('Seen by'), `<div class="box">${chats.get(m.c).who.filter((u) => u !== me).map((u) => person(u, t('Looking…'), 'div')).join('')}</div>`)
-      host.who(id).then((all) => { const b = $('.page:last-of-type .box'); if (b) b.innerHTML = all.map((w) => person(w.u, w.seen ? t('Seen %s', `${ago(w.seen) ? dayName(w.seen) + ' ' : ''}${clock(w.seen)}`) : w.seen === 0 ? t('Seen') : w.got ? t('Delivered') : t('Not there yet'), 'div')).join('') }).catch(() => {})
+      host.who(id).then((all) => { const b = $('.page:last-of-type .box'); if (b) b.innerHTML = all.map((w) => person(w.u, w.seen ? t('Seen %s', `${ago(w.seen) ? dayName(w.seen) + ' ' : ''}${clock(w.seen)}`) : w.seen === 0 ? t('Seen') : w.got ? t('Delivered') : t('Not delivered'), 'div')).join('') }).catch(() => {})
       return box
     },
     project: () => page(t('New project'), `<input class="line" name="project" maxlength="80" placeholder="${t('What is the project called?')}" aria-label="${t('What is the project called?')}" autocomplete="off"><h3>${t('Who is in it')}</h3><div class="box">${Object.keys(people).filter((u) => u !== me).map((u) => `<label class="li">${face(people[u])}<span class="in cut">${esc(people[u].n)}</span><input type="checkbox" value="${u}" checked></label>`).join('')}</div><button class="btn wide" data-a="made" disabled>${t('Create')}</button>`),
@@ -296,6 +324,9 @@ const Baton = (root, host) => {
     pic: (id, i) => { const f = get(id).files[i]; return `<section class="page photo" aria-label="${t('Picture')}"><header class="bar"><button class="ib" data-a="back" aria-label="${t('Back')}">${icon.back}</button></header><div class="fit" data-a="back">${f.svg ?? `<img src="${esc(f.url)}" alt="${esc(f.n)}">`}</div></section>` },
   }
   const kinds = { invite: 'teammate', device: phone ? 'computer' : 'phone' }
+  // A link to invite somebody with is made once, however often it is looked at, until it is given to somebody
+  let spare = null
+  const link = (kind) => kind !== 'invite' ? host.link(kinds[kind]) : spare ??= host.link(kinds[kind]).catch((e) => { spare = null; throw e })
 
   // ---- Going from page to page
   const quiet = () => wide || matchMedia('(prefers-reduced-motion:reduce)').matches
@@ -311,7 +342,7 @@ const Baton = (root, host) => {
     if (!o.still && !quiet()) { el.classList.add('in'); under?.el.classList.add('away'); el.addEventListener('animationend', (e) => { if (e.target === el) { el.classList.remove('in'); under?.el.classList.remove('away'); cover() } }) } else cover()
     if (kind === 'c') enter(chats.get(arg), o)
     else { el.tabIndex = -1; (!phone && $('.line', el) || el).focus({ preventScroll: true }) }
-    if (kinds[kind]) host.link(kinds[kind]).then((l) => { const f = $('[data-fill=link]', el), b = $('[data-a=share]', el), q = $('[data-fill=qr]', el); if (f) { f.textContent = l.link; b.disabled = false; b.link = l } if (q) q.innerHTML = `<svg class="qr" viewBox="0 0 ${l.size} ${l.size}" role="img" aria-label="${t('QR code')}"><path d="${l.qr}"/></svg>` }).catch(() => tip(t('Could not reach the team server.')))
+    if (kinds[kind]) link(kind).then((l) => { const f = $('[data-fill=link]', el), b = $('[data-a=share]', el), q = $('[data-fill=qr]', el); if (f) { f.textContent = l.link; b.disabled = false; b.link = l } if (q) q.innerHTML = `<svg class="qr" viewBox="0 0 ${l.size} ${l.size}" role="img" aria-label="${t('QR code')}"><path d="${l.qr}"/></svg>` }).catch((e) => { const b = $('.info', el); if (e.status && b) b.innerHTML = `<p class="txt mid">${esc(e.message)}</p>`; else tip(t('Could not reach the team server.')) })
     if (wide) list()
   }
   const cover = () => stack.forEach((p, i) => p.el.classList.toggle('under', i < stack.length - 1 && !(wide && i === 0)))
@@ -328,8 +359,8 @@ const Baton = (root, host) => {
   }
   const back = () => { if (host.back) host.back(); else pop() }
   async function enter(c, o) {
-    const el = $('.say textarea'), d = write[c.id] ??= {}
-    d.x ??= host.kept?.(c.id) ?? ''; el.value = d.x; typed()
+    const el = $('.say textarea'), d = write[c.id] ??= host.kept?.(c.id) ?? {}
+    el.value = d.x ??= ''; typed()
     const first = c.more && !c.asked, away = o.m && !msgs.has(o.m)
     mark = c.nw.length > 1 ? c.nw[0] : null; pin = !mark && !o.m
     // Until all of it is there, nothing counts as seen
@@ -339,7 +370,7 @@ const Baton = (root, host) => {
     if (!phone) el.focus({ preventScroll: true })
     if (!first && !away) return
     await (away ? reach(c, o.m) : fill(c)); c.waiting = false
-    if (cur() === c) { talk(c); place() }
+    if (cur() === c) { talk(c); above(); place() }
   }
   // What is known of a conversation is always its end, without a gap. This gets that, or a part from before it.
   const fill = (c, to) => c.filling ??= (async () => {
@@ -355,8 +386,8 @@ const Baton = (root, host) => {
   function take(d, still) {
     for (const p of d.people ?? []) people[p.u] = p
     for (const x of d.chats ?? []) { const had = chats.get(x.id); if (had) Object.assign(had, x); else chats.set(x.id, { nw: [], ...x }) }
-    for (const id of d.drop ?? []) { const m = msgs.get(id); if (m) { msgs.delete(id); log.set(m.c, log.get(m.c).filter((x) => x !== id)) } }
     const touched = new Set((d.chats ?? []).map((c) => c.id)), fresh = []
+    for (const id of d.drop ?? []) { const m = msgs.get(id); if (m) { msgs.delete(id); touched.add(m.c); log.set(m.c, log.get(m.c).filter((x) => x !== id)) } }
     for (const n of d.msgs ?? []) {
       const had = msgs.get(n.id), m = { ...had, ...n }
       if (!chats.has(n.c) || n.old && !had) continue
@@ -380,23 +411,24 @@ const Baton = (root, host) => {
   const act = {
     open: (e) => { const id = e.dataset.id; if (!chats.has(id) && people[id]) chats.set(id, { id, k: 'person', nw: [], ...people[id], who: [id] }); go('c', id) },
     hit: (e) => { const m = get(e.dataset.id); go('c', m.c, { m: m.id }) },
-    back, shut: () => shut(), low: () => { pin = true; mark = null; bottom(true) },
-    more: (e) => menu([...(Object.keys(people).length > 1 ? [['page', icon.group, t('New project'), 'project']] : []), ...(host.invites === false ? [] : [['page', icon.invite, t('Invite someone'), 'invite']]), ['page', phone ? icon.desk : icon.phone, phone ? t('Use it on a computer too') : t('Use it on a phone too'), 'device'], ['page', icon.star, t('Connect my AI'), 'ai'], ...(host.team2 ? [['team', icon.team, t('Team and devices')]] : [])], e),
+    back, shut: () => shut(), low: () => { const to = cur().named?.[0]; if (to) return jump(to); pin = true; mark = null; bottom(true) },
+    more: (e) => menu([...(Object.keys(people).length > 1 ? [['page', icon.group, t('New project'), 'project']] : []), ...(host.invites === false ? [] : [['page', icon.invite, t('Invite someone'), 'invite']]), ['page', phone ? icon.desk : icon.phone, phone ? t('Use it on a computer too') : t('Use it on a phone too'), 'device'], ...(host.computer ? [] : [['page', icon.star, t('Connect my AI'), 'ai']]), ...(host.team2 ? [['team', icon.team, t('Team and devices')]] : [])], e),
     page: (e) => { shut?.(true); if (e.dataset.id === 'ai' && host.start) host.start(); else go(e.dataset.id, e.dataset.of) }, team: () => host.team2(), hello: () => host.hello().go(),
     clear: () => { const i = $('.home input'); i.value = ''; i.focus(); search() },
     jump: (e) => jump(e.dataset.id), menu: (e) => about(e.dataset.id, os === 'mac' || os === 'win' ? e : $('.b', e.parentNode)),
     unfold: (e) => { pin = false; msgs.get(e.dataset.id).wide = true; talk(cur()) },
-    reply: (e) => { shut(true); draft().re = e.dataset.id; above(); $('.say textarea').focus() }, nore: () => { delete draft().re; above(); $('.say textarea').focus() },
+    reply: (e) => { shut(true); draft().re = e.dataset.id; jot(); above(); $('.say textarea').focus() }, nore: () => { delete draft().re; jot(); above(); $('.say textarea').focus() },
     copy: (e) => { const m = msgs.get(e.dataset.id); shut(); host.copy(m.x) },
     seenby: (e) => { shut(true); go('seenby', e.dataset.id) },
-    unsay: (e) => { const m = msgs.get(e.dataset.id); shut(); if (m.wait || m.fail) { take({ drop: [m.id] }); host.drop(m.id); return } take({ msgs: [{ ...m, gone: true }] }); host.unsay(m) },
+    unsay: (e) => { const m = msgs.get(e.dataset.id); shut?.(); if (m.wait || m.fail) { take({ drop: [m.id] }); host.drop(m.id); return } take({ msgs: [{ ...m, gone: true }] }); host.unsay(m) },
     again: (e) => { const m = msgs.get(e.dataset.id); take({ msgs: [{ ...m, fail: undefined, wait: true }] }); host.send(msgs.get(m.id)) },
-    take: (e) => { const m = msgs.get(e.dataset.id); m.took = true; send(chats.get(m.c), t('I’ll take it. My AI goes on with it.'), { re: m.id, takes: m.id }) },
+    take: (e) => { const m = msgs.get(e.dataset.id); send(chats.get(m.c), t('I’ll take it. My AI goes on with it.'), { re: m.id, takes: m.id }) },
+    undo: (e) => act.unsay(e),
     pick: (e) => { const m = msgs.get(e.dataset.id); send(chats.get(m.c), m.opts[e.dataset.i], { picks: m.id }) },
     name: (e) => { const el = $('.say textarea'), i = el.selectionStart, head = el.value.slice(0, i).replace(/@[^\s@]*$/, '@' + people[e.dataset.id].n + ' '); el.value = head + el.value.slice(i); el.focus(); el.setSelectionRange(head.length, head.length); typed() },
     attach: () => $('.say input[type=file]').click(), drop: (e) => { draft().files.splice(e.dataset.i, 1); typed() },
     file: (e) => host.file(get(e.dataset.id).files[e.dataset.i]), pic: (e) => go('pic', e.dataset.id, { i: e.dataset.i }),
-    share: async (e) => { if (await host.share(e.link, phone) !== 'copied') return; const h = e.innerHTML; e.textContent = t('Copied'); setTimeout(() => { e.innerHTML = h }, 1600) },
+    share: async (e) => { spare = null; if (await host.share(e.link, phone) !== 'copied') return; const h = e.innerHTML; e.textContent = t('Copied'); setTimeout(() => { e.innerHTML = h }, 1600) },
     made: async (e) => { const p = e.closest('.page'); e.disabled = true; try { const id = await host.project($('.line', p).value.trim(), all('input:checked', p).map((x) => x.value)); go('c', id) } catch (err) { e.disabled = false; tip(err.message) } },
   }
   root.addEventListener('click', (ev) => { const e = ev.target.closest('[data-a]'); if (!e || held) return; if (ev.target.closest('a')) return; act[e.dataset.a]?.(e); if (!phone && !root.contains(document.activeElement)) (cur() ? $('.say textarea') : stack.at(-1).el).focus({ preventScroll: true }) })
@@ -440,7 +472,7 @@ const Baton = (root, host) => {
     if (!touch.pull && (Math.abs(dy) > 10 || dx < -8)) { touch = null; return }
     if (dx > 12) { touch.pull = Math.min(64, (dx - 12) * .6); touch.b.style.transform = `translateX(${touch.pull}px)` }
   })
-  const lift = () => { if (!touch) return; clearTimeout(touch.timer); const { b, m, pull } = touch; touch = null; if (!pull) return; b.style.transition = 'transform .2s'; b.style.transform = ''; setTimeout(() => { b.style.transition = '' }, 220); if (pull > 38) { held = true; navigator.vibrate?.(8); draft().re = m.dataset.id; above(); $('.say textarea').focus() } }
+  const lift = () => { if (!touch) return; clearTimeout(touch.timer); const { b, m, pull } = touch; touch = null; if (!pull) return; b.style.transition = 'transform .2s'; b.style.transform = ''; setTimeout(() => { b.style.transition = '' }, 220); if (pull > 38) { held = true; navigator.vibrate?.(8); draft().re = m.dataset.id; jot(); above(); $('.say textarea').focus() } }
   root.addEventListener('pointerup', lift); root.addEventListener('pointercancel', lift)
 
   // ---- Start
@@ -455,5 +487,7 @@ const Baton = (root, host) => {
   new MutationObserver(() => { const s = $('.say'); if (s && !s.watched) { s.watched = true; grow.observe(s) } }).observe(root, { childList: true })
   // What somebody will most likely open is there before they do
   const ready = async () => { for (const c of [...chats.values()].filter((c) => c.more && !c.asked).sort((a, b) => !!b.nw.length - !!a.nw.length || at(b) - at(a)).slice(0, 8)) if (!await fill(c)) return }
-  return { take, go, pop, tip, list, count, menu, ready, shut: () => !!shut && (shut(), true), get busy() { return !!cur() && (!!draft().files?.length || performance.now() - typedAt < 5000) }, see: () => { if (cur()) talk(cur()) }, line: (on) => { off = !on; list(); if (cur()) talk(cur()) }, get at() { const p = stack.at(-1); return { kind: p.kind, arg: p.arg } }, get unsent() { return [...msgs.values()].filter((m) => m.wait || m.fail) }, msg: (id) => msgs.get(id), has: (id) => chats.has(id) }
+  return { take, go, pop, tip, list, count, menu, ready, shut: () => !!shut && (shut(), true), get busy() { return !!cur() && (!!draft().files?.length || performance.now() - typedAt < 5000) }, see: () => { if (cur()) talk(cur()) }, line: (on) => { off = !on; list(); if (cur()) talk(cur()) }, get at() { const p = stack.at(-1); return { kind: p.kind, arg: p.arg } }, get unsent() { return [...msgs.values()].filter((m) => m.wait || m.fail) }, msg: (id) => msgs.get(id), has: (id) => chats.has(id),
+    // What there is to read when this is opened without a connection
+    get known() { return { people: Object.values(people), chats: [...chats.values()].map(({ filling, waiting, asked, ...c }) => ({ ...c, more: true })), msgs: [...chats.values()].flatMap((c) => of(c.id).slice(c.asked ? -40 : -1)).filter((m) => !m.wait && !m.fail) } } }
 }

@@ -23,7 +23,7 @@ const ok = (what, yes, more = '') => { if (!yes) bad++; console.log(yes ? 'ok ' 
     const c = await browser.newContext({ userAgent: agent[os], viewport: { width: size[0], height: size[1] }, hasTouch: phone, isMobile: phone, locale: 'zh-CN', timezoneId: 'Asia/Shanghai', permissions: ['clipboard-read', 'clipboard-write'], ...o })
     const p = await c.newPage()
     p.on('pageerror', (e) => ok(`${user}: no error`, false, e.stack))
-    p.on('console', (m) => { if (m.type() === 'error' && !/ERR_INTERNET_DISCONNECTED|ERR_NETWORK/.test(m.text())) ok(`${user}: a quiet console`, false, m.text()) })
+    p.on('console', (m) => { if (m.type() === 'error' && !/ERR_INTERNET_DISCONNECTED|ERR_NETWORK|ERR_UPLOAD_FILE_CHANGED|status of 401/.test(m.text())) ok(`${user}: a quiet console`, false, m.text()) })
     if (user) await p.goto(HOST + '/demo/as/' + user)
     return p
   }
@@ -84,8 +84,11 @@ const ok = (what, yes, more = '') => { if (!yes) bad++; console.log(yes ? 'ok ' 
   // ---- Work that is handed over, and the AI
   await row(lin2, 'alex').click(); await lin2.waitForTimeout(500)
   await lin2.click('text=让我的 AI 接着做')
+  await lin2.click('text=撤销')
+  ok('pressed by mistake: nothing was said', await lin2.locator('.act button', { hasText: '让我的 AI 接着做' }).count() === 1 && !(await lin2.locator('.msgs').innerText()).includes('我接了'))
+  await lin2.click('text=让我的 AI 接着做')
   const alex = await person('alex', 'win', [400, 620])
-  await until('Alex sees that it was taken', async () => (await row(alex, 'lin').innerText()).includes('我接了'))
+  await until('Alex sees that it was taken', async () => (await row(alex, 'lin').innerText()).includes('我接了'), 9000)
   ok('the button is gone', await lin2.locator('.act button').count() === 0)
   await back(lin2)
   for (let i = 0; i < 3; i++) await lin2.evaluate(() => fetch('/demo/step'))
@@ -130,6 +133,51 @@ const ok = (what, yes, more = '') => { if (!yes) bad++; console.log(yes ? 'ok ' 
   await until('a found message is opened where it was said', () => mei2.locator('.m.look', { hasText: '螺丝刀' }).isVisible())
   ok('with what came after it', await mei2.locator('.page.log .m').count() === 130)
 
+  // ---- What used to go wrong
+  // A page that was away for long has no gap when it is back
+  await row(mei2, 'alex').or(mei2.locator('.home [data-a=clear]')).first().click().catch(() => {})
+  await mei2.goto(HOST + '/c/alex'); await mei2.waitForTimeout(600)
+  await mei2.context().setOffline(true); await mei2.waitForTimeout(300)
+  await alex.evaluate(async () => { for (let i = 0; i < 120; i++) await fetch('/api/send', { method: 'POST', body: JSON.stringify({ id: 'n-away' + String(i).padStart(4, '0'), c: 'mei', x: 'Weg ' + i }) }) })
+  await mei2.context().setOffline(false)
+  await until('all that was said while it was away is there', async () => (await mei2.locator('.page.log .m', { hasText: 'Weg' }).count()) === 120, 15000)
+  // A file that changed on the disk does not hold up what comes after it
+  const fs = require('fs'), tmp = require('os').tmpdir() + '/baton-chat.txt'
+  fs.writeFileSync(tmp, 'one'); await back(dana); await row(dana, 'alex').click(); await dana.waitForTimeout(300)
+  await dana.locator('input[type=file]').setInputFiles(tmp); await dana.waitForTimeout(200); fs.writeFileSync(tmp, 'something else'); fs.utimesSync(tmp, 1, 1)
+  await dana.locator('.send').click(); await say(dana, '后面这句')
+  await until('what follows a file that is gone is sent', async () => (await row(alex, 'dana').innerText()).includes('后面这句'), 8000)
+  ok('and the file is marked', await dana.locator('.page.log .m .bad').count() === 1)
+  fs.rmSync(tmp)
+  // Taken back while it is on its way, and the next one still goes
+  await dana.route('**/api/send', async (r) => { await new Promise((f) => setTimeout(f, 700)); await r.continue() })
+  await say(dana, '发错了'); await say(dana, '这句是对的'); await dana.locator('.page.log .m', { hasText: '发错了' }).locator('.b').click({ button: 'right' }); await dana.click('.menu >> text=撤回')
+  await until('the one after it arrives', async () => (await row(alex, 'dana').innerText()).includes('这句是对的'), 8000)
+  await dana.unroute('**/api/send'); await dana.waitForTimeout(800)
+  ok('what was taken back stays away', !(await dana.locator('.msgs').innerText()).includes('发错了'))
+  await row(alex, 'dana').click(); await alex.waitForTimeout(400)
+  ok('for the other as well', !(await alex.locator('.msgs').innerText()).includes('发错了'))
+  // Names and addresses in a text
+  await alex.goto(HOST + '/c/p/jie-zhang'); await alex.waitForTimeout(500)
+  await say(alex, '看 https://example.com/a?x=1&y=2，还有“https://example.com/b”和 https://example.com/@Dana 吧  a@Dana')
+  await until('it is there', async () => (await last(alex).innerText()).includes('还有'))
+  ok('addresses end where they end', JSON.stringify(await last(alex).locator('a').evaluateAll((l) => l.map((a) => a.getAttribute('href')))) === '["https://example.com/a?x=1&y=2","https://example.com/b","https://example.com/@Dana"]', await last(alex).innerHTML())
+  ok('and call nobody', await last(alex).locator('.at').count() === 0)
+  // Without a connection there is what was said before
+  await mei2.waitForTimeout(3500); await mei2.reload(); await mei2.waitForTimeout(3500); await mei2.context().setOffline(true); await mei2.goto(HOST + '/')
+  ok('the list is there without a network', (await mei2.locator('.row').count()) >= 5 && await mei2.locator('.home .net').isVisible())
+  await row(mei2, 'alex').click(); await mei2.waitForTimeout(400)
+  ok('and what was said', (await last(mei2).innerText()).includes('Weg 119'))
+  await mei2.context().setOffline(false)
+  await until('it goes on by itself', async () => await mei2.locator('.net:visible').count() === 0, 20000)
+  await alex.evaluate(() => fetch('/api/send', { method: 'POST', body: JSON.stringify({ id: 'n-awaylast', c: 'mei', x: 'Zurück' }) }))
+  await until('with what is new', async () => (await last(mei2).innerText()).includes('Zurück'))
+  // Somebody else signs in with the same browser
+  const both = await mei2.context().newPage(); await both.goto(HOST + '/demo/as/dana')
+  await mei2.locator('.say textarea').fill('谁写的？').catch(() => {}); await mei2.locator('.send').click().catch(() => {})
+  await until('nothing is said in another’s name', async () => (await mei2.locator('.row[data-id="mei"]').count()) === 1, 8000)
+  ok('and it was not', !(await row(alex, 'dana').innerText()).includes('谁写的'))
+
   // ---- Somebody new
   await lin2.click('[data-a=more]'); await lin2.click('text=请人加入'); await lin2.waitForTimeout(700)
   const link = (await lin2.locator('[data-fill=link]').innerText()).trim()
@@ -138,8 +186,7 @@ const ok = (what, yes, more = '') => { if (!yes) bad++; console.log(yes ? 'ok ' 
   const noor = await person(null, 'android', [400, 800]); await noor.goto(link)
   await until('it says who invites', async () => (await noor.locator('h1:visible').innerText()).includes('林一 邀请你加入“海港”'))
   await noor.fill('[name=name]', '许诺'); await noor.locator('.btn:visible').click()
-  await until('and what comes next', async () => /\/start$/.test(noor.url()))
-  await noor.click('text=晚点再说'); await until('everybody is there', async () => (await noor.locator('.row').count()) >= 5)
+  await until('and then everybody is there', async () => (await noor.locator('.row').count()) >= 5)
   await until('and sees who came', async () => (await row(lin2, 'member2').count()) === 1)
   ok('a stranger sees nothing of before', !(await noor.locator('.rows').innerText()).includes('螺丝刀'))
   const late = await person(null, 'ios', [393, 760]); await late.goto(link)

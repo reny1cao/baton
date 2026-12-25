@@ -116,7 +116,7 @@ func TestAnInviteOpensInABrowser(t *testing.T) {
 	}
 	code, text, head := surf(t, "POST", hub.URL+"/in", "", `{"token":"`+token+`"}`)
 	set := head.Get("Set-Cookie")
-	if code != 200 || !strings.Contains(text, "/start") {
+	if code != 200 || !strings.Contains(text, `"next":"/"`) {
 		t.Fatal(code, text)
 	}
 	for _, want := range []string{"HttpOnly", "Secure", "SameSite=Lax", "Path=/"} {
@@ -137,6 +137,12 @@ func TestAnInviteOpensInABrowser(t *testing.T) {
 	// The one who came may add a device of their own, and nobody else's.
 	if code, text, _ := surf(t, "POST", hub.URL+"/api/invites", cookie, `{"user":"sam","use":"open"}`, "Sec-Fetch-Site", "same-origin"); code != 200 || !strings.Contains(text, `"qr":"M`) {
 		t.Error(code, text)
+	}
+	// A link for their computer leads to where its AI is connected.
+	_, text, _ = surf(t, "POST", hub.URL+"/api/invites", cookie, `{"user":"sam","use":"computer"}`, "Sec-Fetch-Site", "same-origin")
+	link := into[struct{ Link string }](t, text).Link
+	if code, text, _ := surf(t, "POST", hub.URL+"/in", "", `{"token":"`+link[strings.Index(link, "#")+1:]+`"}`); code != 200 || !strings.Contains(text, `"next":"/start"`) {
+		t.Error(link, code, text)
 	}
 	if code, text, _ := surf(t, "POST", hub.URL+"/api/invites", cookie, `{"user":"mallory"}`); code != 403 {
 		t.Error(code, text)

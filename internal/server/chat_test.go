@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -122,6 +123,8 @@ func (p *page) listen(until func(news) bool) (all news) {
 			if kind == "" {
 				n := into[news](p.t, x)
 				p.last = id
+				at, _ := strconv.Atoi(id)
+				p.ask("/api/got", map[string]any{"tab": p.tab, "n": at})
 				all.Chats, all.Msgs, all.People = append(n.Chats, all.Chats...), append(n.Msgs, all.Msgs...), append(all.People, n.People...)
 			}
 		} else if s == "" {
@@ -150,12 +153,12 @@ func TestTwoPeopleWriteToEachOther(t *testing.T) {
 	if code, _ := renyi.ask("/api/send", map[string]any{"id": "n-aaaaaaaa", "c": "alex", "x": "Is it <b>live</b>?"}); code != 200 {
 		t.Error(code)
 	}
-	// Alex opens the list. It has arrived, and is not seen. (Within the same second that is not certain.)
-	time.Sleep(1100 * time.Millisecond)
+	// Alex opens the list. It has arrived, and is not seen.
 	alex := at(t, hub, "alex", "/")
 	if c := alex.state.News.chat("renyi"); c == nil || len(c.New) != 1 || len(alex.state.News.Msgs) != 1 {
 		t.Errorf("%+v %+v", c, alex.state.News.Msgs)
 	}
+	alex.listen(func(news) bool { return true })
 	got := renyi.listen(func(n news) bool { m := n.line("n-aaaaaaaa"); return m != nil && m.Got == 1 })
 	if m := got.line("n-aaaaaaaa"); m.Seen != 0 {
 		t.Errorf("%+v", m)
@@ -252,11 +255,11 @@ func TestAProjectWithEveryone(t *testing.T) {
 	}
 	renyi.ask("/api/send", map[string]any{"id": "n-aaaaaaaa", "c": made.ID, "x": "@Dana can you look at the numbers?", "at": []string{"dana"}})
 	n := dana.listen(func(n news) bool { return n.line("n-aaaaaaaa") != nil })
-	if c := n.chat(made.ID); c.Hit != "n-aaaaaaaa" || c.Hits != 1 || !c.Named {
+	if c := n.chat(made.ID); !slices.Equal(c.Hits, []string{"n-aaaaaaaa"}) || !slices.Equal(c.Named, c.Hits) {
 		t.Errorf("%+v", c)
 	}
 	alex := at(t, hub, "alex", place(made.ID))
-	if c := alex.state.News.chat(made.ID); c.Hit != "" || len(c.New) != 1 || alex.state.Open.C != made.ID || !c.Asked {
+	if c := alex.state.News.chat(made.ID); len(c.Hits) != 0 || len(c.New) != 1 || alex.state.Open.C != made.ID || !c.Asked {
 		t.Errorf("%+v", c)
 	}
 	// Work for Dana, in front of the others. Only Dana can take it.
@@ -266,7 +269,7 @@ func TestAProjectWithEveryone(t *testing.T) {
 		_, text := p.get("/api/chat?id=" + url.QueryEscape(made.ID))
 		return into[news](t, text).line("h-aaaaaaaa")
 	}
-	if m := hand(dana); !m.Hand || m.Title != "[Handoff] Export" || !strings.Contains(m.H, "<strong>Export</strong>") || !strings.Contains(m.H, "Test &lt;it&gt;") || !strings.Contains(m.H, "No launch. Until: Alex agrees") || !strings.Contains(m.H, "3 changed files") {
+	if m := hand(dana); !m.Hand || m.Title != "[Handoff] Export" || !strings.Contains(m.H, ">Export</h") || !strings.Contains(m.H, "Test &lt;it&gt;") || !strings.Contains(m.H, "No launch (until Alex agrees)") || !strings.Contains(m.H, "3 changed files") {
 		t.Errorf("%+v", m)
 	}
 	if hand(alex).Hand || hand(renyi).Hand {
@@ -279,6 +282,11 @@ func TestAProjectWithEveryone(t *testing.T) {
 	if m := into[news](t, text); code != 200 || len(m.Msgs) != 1 || m.Msgs[0].Takes != "h-aaaaaaaa" || hand(dana).Hand {
 		t.Error(code, text)
 	}
+	// Dana's phone had the button as well. What it says is what was said already.
+	code, text = dana.ask("/api/send", map[string]any{"id": "n-eeeeeeee", "c": made.ID, "x": "I’ll take it.", "takes": "h-aaaaaaaa"})
+	if m := into[news](t, text); code != 200 || len(m.Msgs) != 1 || m.Msgs[0].ID != "n-dddddddd" {
+		t.Error(code, text)
+	}
 	// All that is in a page's program is in the reader's language.
 	renyi.cookie += "; lang=zh"
 	if renyi.open("/"); renyi.state.Words["Let my AI go on with it"] == "" || renyi.state.News.chat("@ai").N != "我的 AI" {
@@ -286,6 +294,59 @@ func TestAProjectWithEveryone(t *testing.T) {
 	}
 	if _, text := renyi.ask("/api/project", map[string]any{"name": "Check out", "who": []string{"alex"}}); !strings.Contains(text, "已经") {
 		t.Error("an error is not in Chinese:", text)
+	}
+}
+
+// A page that was away gets all that it missed, however much, and hears of what
+// changed about messages from long before.
+func TestMuchWasSaidMeanwhile(t *testing.T) {
+	mail, _, hub := harbor(t)
+	say := func(i int) string {
+		id := fmt.Sprintf("n-aaaaaa%s%s", string(rune('a'+i/26)), string(rune('a'+i%26)))
+		mail.deliver(wire.Envelope{ID: id, Kind: wire.Note, From: "alex", To: []string{"renyi"}, Body: fmt.Sprint("No. ", i)})
+		time.Sleep(time.Millisecond)
+		return id
+	}
+	first := say(0)
+	p := at(t, hub, "renyi", place("alex"))
+	p.listen(func(news) bool { return true })
+	last := ""
+	for i := range 130 {
+		last = say(i + 1)
+	}
+	n := p.listen(func(n news) bool { return n.line(last) != nil })
+	if len(n.Msgs) != 130 {
+		t.Error("of 130 messages came", len(n.Msgs))
+	}
+	mine := at(t, hub, "alex", place("renyi"))
+	if code, text := mine.ask("/api/unsay", map[string]string{"id": first}); code != 200 {
+		t.Fatal(code, text)
+	}
+	n = p.listen(func(n news) bool { return n.line(first) != nil })
+	if m := n.line(first); !m.Gone || !m.Old || m.X != "" || len(n.Msgs) != 1 {
+		t.Errorf("%+v", n.Msgs)
+	}
+}
+
+// Only what the page is for can be done with it, whoever has signed in with this browser since.
+func TestSomebodyElseSignedIn(t *testing.T) {
+	_, _, hub := harbor(t)
+	code, text, _ := surf(t, "POST", hub.URL+"/api/send", signedIn(t, hub, "dana"), `{"id":"n-aaaaaaaa","c":"alex","x":"Hi"}`, "Sec-Fetch-Site", "same-origin", "Baton-Me", "renyi")
+	if code != 401 || len(at(t, hub, "alex", "/").state.News.Msgs) != 0 {
+		t.Error(code, text)
+	}
+}
+
+// What only one's AI answered may be news. What one answered oneself is not.
+func TestMyAIAnswered(t *testing.T) {
+	mail, _, hub := harbor(t)
+	for i, by := range []*wire.Origin{{Ref: "one", Client: "claude"}, nil} {
+		q, a := fmt.Sprint("q-aaaaaaa", i+2), fmt.Sprint("a-aaaaaaa", i+2)
+		mail.deliver(wire.Envelope{ID: q, Kind: wire.Question, From: "alex", To: []string{"renyi"}, Body: "When?"})
+		mail.deliver(wire.Envelope{ID: a, Kind: wire.Answer, Re: q, Thread: q, From: "renyi", To: []string{"alex"}, Body: "Friday", Origin: by})
+	}
+	if c := at(t, hub, "renyi", "/").state.News.chat("alex"); !slices.Equal(c.New, []string{"q-aaaaaaa2"}) {
+		t.Errorf("%+v", c)
 	}
 }
 
@@ -417,14 +478,21 @@ func TestWhoHasSeenItIsKept(t *testing.T) {
 			t.Error(place, at, yes)
 		}
 	}
-	if !l.has("b", sent.Add(-time.Minute)) || l.has("b", sent.Add(time.Minute)) || l.has("c", sent) {
+	msg := func(at time.Time) *wire.Msg { return &wire.Msg{ReceivedAt: at.UTC().Format(time.RFC3339)} }
+	if !l.has("b", msg(sent.Add(-time.Minute))) || l.has("b", msg(sent.Add(time.Minute))) || l.has("c", msg(sent)) {
 		t.Error("who has it")
 	}
-	leave := l.enter("c")
-	if !l.has("c", sent.Add(time.Hour)) {
-		t.Error("an open page gets everything")
+	// A page that is open need not be alive. What counts is what it says that it got.
+	l.enter("c")
+	tab := l.open("c", nil, "")
+	l.gave(l.tab(tab, "c"), 1, msg(sent).Place())
+	l.gave(l.tab(tab, "c"), 2, msg(sent.Add(time.Hour)).Place())
+	if l.has("c", msg(sent)) {
+		t.Error("nobody said that it arrived")
 	}
-	leave()
+	if l.took(tab, "c", 1); !l.has("c", msg(sent)) || l.has("c", msg(sent.Add(time.Hour))) {
+		t.Error("what arrived")
+	}
 	if info, err := os.Stat(path); err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Error(err, info.Mode())
 	}

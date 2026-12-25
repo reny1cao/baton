@@ -113,6 +113,8 @@ type Hub struct {
 	// Refuses what another website makes a browser send here.
 	sameSite *http.CrossOriginProtection
 
+	says sync.Map // a lock for each person, see saying
+
 	mu     sync.Mutex // guards what follows
 	state  state
 	logins map[string]cachedLogin
@@ -577,6 +579,9 @@ func (h *Hub) who(r *http.Request) (*client.Member, error) {
 	if m == nil {
 		return nil, refuse(403, "You are not on this team.")
 	}
+	if page := r.Header.Get("Baton-Me"); page != "" && page != m.User {
+		return nil, refuse(401, "Not signed in.") // somebody else signed in since this page was opened
+	}
 	me := *m
 	return &me, nil
 }
@@ -625,7 +630,11 @@ func (h *Hub) api(w http.ResponseWriter, r *http.Request) (any, error) {
 	// let in, hold back the rest, and go on after being taken off the team.
 	c := http.NewResponseController(w)
 	_ = c.SetReadDeadline(time.Now().Add(15 * time.Second))
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 100_000))
+	most := int64(100_000)
+	if path == "/api/send" {
+		most = 1 << 20 // whoever writes too much hears that, and not that something went wrong
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, most))
 	if err != nil {
 		return nil, refuse(400, "The request did not arrive whole.")
 	}

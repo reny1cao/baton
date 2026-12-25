@@ -111,6 +111,9 @@ func (b *Baton) Say(ctx context.Context, s Said) (*Envelope, error) {
 	if strings.TrimSpace(s.Text) == "" && len(s.Files) == 0 {
 		return nil, errors.New("Nothing was written.")
 	}
+	if len([]rune(s.Text)) > 50_000 {
+		return nil, &Plain{"This is too long for one message. Send it as a file.", nil}
+	}
 	board, err := b.Board(ctx)
 	if err != nil {
 		return nil, err
@@ -123,6 +126,11 @@ func (b *Baton) Say(ctx context.Context, s Said) (*Envelope, error) {
 	}
 	if s.Takes != "" {
 		return b.take(ctx, s)
+	}
+	for _, m := range board.Msgs {
+		if s.Picks != "" && m.Mine && m.Env.Origin == nil && !m.Env.Quote && m.Env.Re == s.Picks {
+			return &m.Env, nil // their other device was faster, and its choice stands
+		}
 	}
 	env := Envelope{ID: s.ID, Kind: Note, Body: s.Text}
 	if err := b.into(ctx, board, s.Talk, &env); err != nil {
@@ -165,6 +173,9 @@ func (b *Baton) take(ctx context.Context, s Said) (*Envelope, error) {
 	}
 	if f.msg.Env.Kind != Handoff || !slices.Contains(f.waitsFor(f.msg), b.Me()) && f.taken[s.Takes] == nil {
 		return nil, errors.New("This handoff does not wait for you any more.")
+	}
+	if by := f.taken[s.Takes]; by != nil && by.From == b.Me() {
+		return &by.Env, nil // with their other device
 	}
 	return b.pick(ctx, s.Takes, f.msg.From, s.Text, s.ID, From{})
 }

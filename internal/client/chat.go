@@ -180,12 +180,13 @@ func (t *Team) allOf(who []string, m *Msg) bool {
 }
 
 // Unread is true for what this person has not looked at. How work goes on is never
-// news, and what they answered, wherever that was, they have seen.
+// news, and what they answered by their own hand they have seen. When only their AI
+// answered it, they may not know of either.
 func (b *Board) Unread(m *Msg, me string) bool {
 	if m.Mine && m.Env.In != OwnAI {
 		return false
 	}
-	return !m.Seen && !m.Env.Step && !m.Hidden() && b.withdrawn[m.Env.ID] == nil && !slices.Contains(b.replied[m.Env.ID], me)
+	return !m.Seen && !m.Env.Step && !m.Hidden() && b.withdrawn[m.Env.ID] == nil && !slices.Contains(b.typed[m.Env.ID], me)
 }
 
 // Calls is true when a message among several people is meant for this one.

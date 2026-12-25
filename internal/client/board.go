@@ -80,8 +80,8 @@ type Board struct {
 	declined map[string][]string
 	// What its sender took back, and with which message.
 	withdrawn map[string]*Msg
-	// Who said something about a message, so they have seen it.
-	replied map[string][]string
+	// Who said something about a message, and who did it by their own hand, so that they have seen it.
+	replied, typed map[string][]string
 	// Who dealt with a handoff by saying something about it, as versions before 0.2.2 have it.
 	settled map[string][]string
 	// Tasks that a message made ready to start.
@@ -106,7 +106,7 @@ func pickReviewer(owner string, people []string, load map[string]int) string {
 }
 
 func newBoard(input []*Msg) *Board {
-	b := &Board{ByID: map[string]*Msg{}, Tasks: map[string]*TaskNow{}, Projects: map[string]*Project{}, answered: map[string]bool{}, taken: map[string]*Msg{}, declined: map[string][]string{}, withdrawn: map[string]*Msg{}, replied: map[string][]string{}, settled: map[string][]string{}, unblocked: map[string][]*TaskNow{}, early: map[string][]*Msg{}}
+	b := &Board{ByID: map[string]*Msg{}, Tasks: map[string]*TaskNow{}, Projects: map[string]*Project{}, answered: map[string]bool{}, taken: map[string]*Msg{}, declined: map[string][]string{}, withdrawn: map[string]*Msg{}, replied: map[string][]string{}, typed: map[string][]string{}, settled: map[string][]string{}, unblocked: map[string][]*TaskNow{}, early: map[string][]*Msg{}}
 	// The first message to use an id keeps it, so nobody can replace or replay another's.
 	for _, m := range slices.SortedFunc(slices.Values(input), byTime(func(m *Msg) string { return m.ReceivedAt })) {
 		if b.ByID[m.Env.ID] == nil {
@@ -117,6 +117,17 @@ func newBoard(input []*Msg) *Board {
 	// What was refused at first and sent again belongs where it was written, or
 	// old news would undo what happened since.
 	slices.SortFunc(b.Msgs, byTime(func(m *Msg) string { return first(m.SentAt, m.ReceivedAt) }))
+	// Within a second only senders' clocks tell what came first, and they differ. An answer never came
+	// before what it answers.
+	for i := range b.Msgs {
+		for j := i + 1; j < len(b.Msgs) && b.Msgs[j].When() == b.Msgs[i].When(); j++ {
+			if b.Msgs[i].Env.Re == b.Msgs[j].Env.ID {
+				q := b.Msgs[j]
+				b.Msgs = slices.Insert(slices.Delete(b.Msgs, j, j+1), i, q)
+				break
+			}
+		}
+	}
 	for _, m := range b.Msgs {
 		b.unsay(m)
 	}
@@ -180,6 +191,9 @@ func (b *Board) apply(m *Msg) {
 	}
 	if env.Re != "" {
 		b.replied[env.Re] = append(b.replied[env.Re], from)
+		if env.Origin == nil {
+			b.typed[env.Re] = append(b.typed[env.Re], from)
+		}
 		// Those versions told people that any answer of their agent takes a handoff off
 		// the list. This one says so when it does not. Without that, work which was
 		// done and answered long ago would come back as not picked up.
