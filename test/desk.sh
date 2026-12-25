@@ -51,6 +51,8 @@ picture 1b-allow 1; banner
 most 20 python3 test/allow.py $app
 launchctl kickstart -k "gui/$(id -u)/$app"; sleep 6
 curl -s -m 5 localhost:7999/demo/more; picture 2-rings 2
+# Also without a notification center, macOS writes down what it did with it.
+ok "macOS takes a notification from Baton" "most 60 log show --last 1m --style compact --predicate 'process == \"usernoted\"' | grep -q 'Delivering.*app:\"$app\"'"
 banner; banner press; picture 3-pressed 2
 ok "a click on a notification opens its conversation, and it is seen" "hub '/api/now?lang=zh' | grep -vq '下午能上线'"
 type_ "At five."; picture 4-said 2

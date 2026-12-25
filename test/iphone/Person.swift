@@ -50,20 +50,26 @@ final class Person: XCTestCase {
         continueAfterFailure = true
         safari.open(URL(string: hub + "/demo/as/lin")!)
         picture("1-safari", after: 8); write("safari", safari)
-        tap(safari, "怎么放", "Show me how"); picture("2-how")
+        tap(safari, "怎么放", "Show me how"); picture("2-how", after: 3)
+        if find(safari, ["从主屏幕打开 Baton"], 5) == nil { say("    the first tap did nothing"); tap(safari, "怎么放", "Show me how"); picture("2b-how", after: 5) }
+        ok("it says how to put it on the Home Screen", find(safari, ["从主屏幕打开 Baton"], 5) != nil)
 
         // Where the button to share is depends on the version of iOS, and on how its owner has set Safari.
         if !tap(safari, "ShareButton", "共享", "分享", "Share", wait: 3) {
             tap(safari, "MoreMenuButton", "更多", "More", "页面菜单"); picture("3-menu"); write("menu", safari)
             tap(safari, "ShareButton", "共享", "分享", "Share")
         }
-        picture("4-share", after: 3); write("share", safari)
-        if find(safari, ["添加到主屏幕", "Add to Home Screen"], 2) == nil { tap(safari, "查看更多", "更多", "View More", "More", wait: 3); safari.swipeUp(); picture("4b-share"); write("share2", safari) }
-        tap(safari, "添加到主屏幕", "Add to Home Screen"); picture("5-add", after: 3); write("add", safari)
-        tap(safari, "添加", "Add"); Thread.sleep(forTimeInterval: 3)
+        // A test Mac takes its time to fill the sheet.
+        _ = find(safari, ["添加到主屏幕", "Add to Home Screen", "查看更多", "View More"], 90)
+        picture("4-share", after: 1); write("share", safari)
+        if find(safari, ["添加到主屏幕", "Add to Home Screen"], 1) == nil { tap(safari, "查看更多", "View More"); picture("4b-share", after: 3); write("share2", safari) }
+        if find(safari, ["添加到主屏幕", "Add to Home Screen"], 5) == nil { safari.swipeUp() }
+        tap(safari, "添加到主屏幕", "Add to Home Screen", wait: 20); picture("5-add", after: 5); write("add", safari)
+        tap(safari, "添加", "Add", wait: 30); Thread.sleep(forTimeInterval: 5)
         XCUIDevice.shared.press(.home); picture("6-home", after: 2)
-        ok("it is on the Home Screen", tap(board, "Baton", wait: 10))
-        picture("7-app", after: 6); write("app", baton)
+        let there = tap(board, "Baton", wait: 20); ok("it is on the Home Screen", there)
+        guard there, baton.wait(for: .runningForeground, timeout: 40) else { return }
+        picture("7-app", after: 10); write("app", baton)
 
         tap(baton, "打开通知", "Turn on notifications", wait: 3); picture("8-may-it", after: 2)
         tap(board, "允许", "Allow", wait: 4); picture("9-list", after: 3); write("list", baton)

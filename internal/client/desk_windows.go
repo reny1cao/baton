@@ -56,6 +56,7 @@ type desk struct {
 	window            windows.HWND
 	control, page     *com   // the web page window, and what is in it. nil when Windows has none
 	loaded, out       bool   // the conversations are there; this computer is signed out
+	going             uint64 // the last way to a page that WebView2 began, by its number. 0 when it ended
 	want              string // the page to open once there is a connection
 	starts            bool   // the page's window is on its way
 	then              func() // what waits for it
@@ -140,12 +141,12 @@ func tellDesk(what uintptr) bool {
 
 // RunDesk is the app beside the clock. It returns when the person quits it.
 func RunDesk(version string) error {
+	if tellDesk(wmShow) {
+		return nil
+	}
 	if f, err := os.Create(Home("desk.log")); err == nil { // it has no terminal
 		_ = windows.SetStdHandle(windows.STD_ERROR_HANDLE, windows.Handle(f.Fd()))
 		os.Stderr = f
-	}
-	if tellDesk(wmShow) {
-		return nil
 	}
 	user("SetProcessDpiAwarenessContext", ^uintptr(3)) // sharp on every screen
 	if err := windows.CoInitializeEx(0, windows.COINIT_APARTMENTTHREADED); err != nil && int32(err.(syscall.Errno)) < 0 {
@@ -359,7 +360,9 @@ func (d *desk) show(to string) {
 	}
 	switch {
 	case !d.loaded && !d.out:
-		d.load(first(to, d.want, "/"))
+		if to = first(to, d.want, "/"); d.going == 0 || to != d.want {
+			d.load(to)
+		}
 	case d.loaded && to != "":
 		at, _ := json.Marshal(to)
 		_ = d.page.call(29, uintptr(unsafe.Pointer(wide(fmt.Sprintf("window.baton?baton.open(%[1]s):location.href=%[1]s", at)))), 0)
@@ -532,7 +535,9 @@ func (d *desk) furnish(control *com) error {
 	_ = page.call(7, on(func(_ uintptr, e *com) { // it goes to another address
 		if leaves(e.text(3)) {
 			_ = e.call(8, 1)
+			return
 		}
+		_ = e.call(9, uintptr(unsafe.Pointer(&d.going)))
 	}), tokenAt)
 	_ = page.call(44, on(func(_ uintptr, e *com) { // in a window of its own, which is the browser
 		if to := e.text(3); !leaves(to) && strings.HasPrefix(to, d.b.Config.URL) {
@@ -541,10 +546,15 @@ func (d *desk) furnish(control *com) error {
 		_ = e.call(6, 1)
 	}), tokenAt)
 	_ = page.call(15, on(func(_ uintptr, e *com) { // it is there, or not
-		var fine int32
-		if _ = e.call(3, uintptr(unsafe.Pointer(&fine))); fine == 0 {
-			var why int32
-			_ = e.call(4, uintptr(unsafe.Pointer(&why)))
+		var fine, why int32
+		var which uint64
+		_, _, _ = e.call(3, uintptr(unsafe.Pointer(&fine))), e.call(4, uintptr(unsafe.Pointer(&why))), e.call(5, uintptr(unsafe.Pointer(&which)))
+		if which != d.going {
+			return
+		}
+		if d.going = 0; fine == 0 && (why == 9 || why == 14) {
+			return // another page was asked for. To say something here would stop that one, and so on for ever
+		} else if fine == 0 {
 			fmt.Fprintln(os.Stderr, "page:", page.text(4), "did not open, WebView2 says", why)
 		}
 		_, home := d.outside(page.text(4))
