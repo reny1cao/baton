@@ -28,7 +28,7 @@ git clone https://github.com/reny1cao/baton && cd baton && ./build.sh
 
 On a Mac the file is called `baton-darwin-arm64`, or `baton-darwin-amd64` with an Intel chip.
 
-Open the link it prints and you are in. Then invite the others from the **Team** page, or with `baton invite "Alex Kim"`.
+Open the link it prints and you are in. Then invite the others from the menu at the top, or with `baton invite "Alex Kim"`.
 
 That address works only on this computer, which is good for a try. For a team, choose one:
 
