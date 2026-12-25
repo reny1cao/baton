@@ -18,7 +18,7 @@ const Baton = (root, host) => {
     back: line('<path d="m15 18-6-6 6-6"/>'), find: line('<path d="m21 21-4.340-4.340"/><circle cx="11" cy="11" r="8"/>'), more: line('<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>'),
     add: line('<path d="M5 12h14M12 5v14"/>'), send: line('<path d="m5 12 7-7 7 7M12 19V5"/>'), down: line('<path d="m6 9 6 6 6-6"/>'), x: line('<path d="M18 6 6 18M6 6l12 12"/>'),
     copy: line('<rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.100 0-2-.9-2-2V4c0-1.100.9-2 2-2h10c1.100 0 2 .9 2 2"/>'), reply: line('<path d="M20 18v-2a4 4 0 0 0-4-4H4"/><path d="m9 17-5-5 5-5"/>'),
-    undo: line('<path d="M9 14 4 9l5-5"/><path d="M4 9h10.500a5.500 5.500 0 0 1 0 11H11"/>'), eye: line('<path d="M2.062 12.348a1 1 0 0 1 0-.696 10.750 10.750 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.750 10.750 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/>'),
+    undo: line('<path d="M3 12a9 9 0 1 0 9-9 9.750 9.750 0 0 0-6.740 2.740L3 8"/><path d="M3 3v5h5"/>'), eye: line('<path d="M2.062 12.348a1 1 0 0 1 0-.696 10.750 10.750 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.750 10.750 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/>'),
     bad: line('<circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/>'), group: line('<path d="M12 10v6M9 13h6"/><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.900a2 2 0 0 1-1.690-.9L9.600 3.900A2 2 0 0 0 7.930 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>'),
     invite: line('<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6M22 11h-6"/>'), phone: line('<rect x="6" y="2" width="12" height="20" rx="2"/><path d="M12 18h.01"/>'), desk: line('<rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8M12 17v4"/>'),
     share: line('<path d="M12 2v13M16 6l-4-4-4 4"/><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/>'), off: line('<path d="M12 20h.01M8.500 16.429a5 5 0 0 1 7 0M5 12.859a10 10 0 0 1 5.170-2.690M19 12.859a10 10 0 0 0-2.007-1.523M2 8.820a15 15 0 0 1 4.177-2.643M22 8.820a15 15 0 0 0-11.288-3.764M2 2l20 20"/>'),
@@ -26,6 +26,7 @@ const Baton = (root, host) => {
     team: line('<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M16 3.128a4 4 0 0 1 0 7.744M22 21v-2a4 4 0 0 0-3-3.870"/><circle cx="9" cy="7" r="4"/>'),
     star: line('<path d="M12 2.500c.8 5.400 4.100 8.700 9.500 9.500-5.400.8-8.700 4.100-9.500 9.500-.8-5.400-4.100-8.700-9.500-9.500 5.400-.8 8.700-4.100 9.500-9.500Z"/>'),
   }
+  if (os === 'android') Object.assign(icon, { back: line('<path d="m12 19-7-7 7-7M19 12H5"/>'), more: line('<circle cx="12" cy="12" r="1"/><circle cx="12" cy="5" r="1"/><circle cx="12" cy="19" r="1"/>'), share: line('<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.590 13.510 6.830 3.980M15.410 6.510l-6.820 3.980"/>') })
   const tick = {
     wait: '<svg class="tk wait" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="5"/><path d="M6 3.200V6l1.800 1.200"/></svg>',
     one: '<svg class="tk" viewBox="0 0 17 11" aria-hidden="true"><path d="M4 6.200 7.200 9.400 14 1.700"/></svg>',
@@ -87,9 +88,9 @@ const Baton = (root, host) => {
 
   // ---- The list
   const row = (c) => {
-    const m = c.hit && msgs.get(c.hit) || last(c), d = write[c.id]?.x?.trim(), on = wide && stack.at(-1)?.arg === c.id
+    const m = last(c), d = write[c.id]?.x?.trim(), on = wide && stack.at(-1)?.arg === c.id
     const text = d ? `<em>${t('[Draft]')}</em> ${esc(d.replace(/\s+/g, ' '))}` : !m ? (c.k === 'ai' ? t('Not connected yet') : '') :
-      (c.hit ? `<em>${t('[You were mentioned]')}</em> ` : '') + (mine(m) && !m.gone ? (m.fail ? `<em>${t('[Not sent]')}</em> ` : tick[state(m)]) : c.k === 'group' && !m.gone ? esc(name(m)) + t(': ') : '') + esc(c.hit ? flat(m).replace('@' + people[me].n, '').trim() : flat(m))
+      (c.hit ? `<em>${t('[You were mentioned]')}</em> ` : '') + (mine(m) && !m.gone ? (m.fail ? `<em>${t('[Not sent]')}</em> ` : tick[state(m)]) : c.k === 'group' && !m.gone ? esc(name(m)) + t(': ') : '') + esc(m.at?.includes(me) ? flat(m).replace('@' + people[me].n, '').trim() : flat(m))
     return `<button class="row ${c.nw.length && loud(c) ? 'new' : ''} ${on ? 'on' : ''}" data-a="open" data-id="${esc(c.id)}">${face(c)}<span class="in"><span class="a"><b class="cut">${esc(c.n)}</b>${m ? `<time>${when(at(c))}</time>` : ''}</span><span class="z"><span class="pv cut">${text}</span>${c.nw.length ? `<span class="n ${loud(c) ? '' : 'calm'}" aria-label="${t('%d unread', c.nw.length)}">${c.nw.length > 99 ? '99+' : c.nw.length}</span>` : ''}</span></span></button>`
   }
   const hello = () => { const h = host.hello?.(); return h ? `<div class="card"><span>${esc(h.text)}</span><button class="btn" data-a="hello">${esc(h.button)}</button></div>` : '' }
@@ -105,8 +106,8 @@ const Baton = (root, host) => {
     host.count?.(count())
   }
   const home = () => {
-    const find = `<div class="find"><label>${icon.find}<input type="search" placeholder="${t('Search')}" aria-label="${t('Search')}" enterkeyhint="search" autocomplete="off"><button class="ib" data-a="clear" aria-label="${t('Clear')}" hidden>${icon.x}</button></label></div>`, more = `<button class="ib ${os === 'ios' ? 'glass' : ''}" data-a="more" aria-label="${t('More')}" aria-haspopup="menu">${icon.more}</button>`
-    return `<section class="page home" aria-label="Baton"><header class="bar top">${phone ? `<h1>Baton</h1>${more}` : find + more}</header>${phone ? find : ''}<p class="net" role="status" hidden>${icon.off}${t('No network')}</p><div class="scroll"><div class="rows"></div></div></section>`
+    const find = `<div class="find"><label>${icon.find}<input type="search" placeholder="${t('Search')}" aria-label="${t('Search')}" enterkeyhint="search" autocomplete="off"><button class="ib" data-a="clear" aria-label="${t('Clear')}" hidden>${icon.x}</button></label></div>`, more = `<button class="ib ${os === 'ios' ? 'glass' : ''}" data-a="more" aria-label="${t('More')}" aria-haspopup="menu">${icon.more}</button>`, net = `<p class="net" role="status" hidden>${icon.off}${t('No network')}</p>`
+    return `<section class="page home" aria-label="Baton"><header class="bar top">${phone ? `<h1>Baton</h1>${more}` : find + more}</header>${phone ? '' : net}<div class="scroll">${phone ? `${os === 'ios' ? '<h1 class="big">Baton</h1>' : ''}${find}${net}` : ''}<div class="rows"></div></div></section>`
   }
 
   // ---- Search
@@ -141,16 +142,16 @@ const Baton = (root, host) => {
   const quote = (m, tag = 'button') => { const p = people[m.f]; return `<${tag} class="q ${mine(m) ? '' : 'c' + (p?.h ?? 7)}" ${tag === 'button' ? `data-a="jump" data-id="${m.id}"` : ''}><b class="cut">${esc(name(m))}</b><span class="cut">${esc(flat(m))}</span></${tag}>` }
   function bubble(m, c, first, final) {
     const my = mine(m), crowd = c.k === 'group' && !my, pics = (m.files ?? []).filter((f) => f.pic), docs = (m.files ?? []).filter((f) => !f.pic), re = m.re && msgs.get(m.re)
-    const foot = `<span class="ft ${docs.length || !m.x && !m.h || m.tail ? 'own' : ''}"><time>${clock(m.t)}</time>${my ? ticks(m) : ''}</span>`
+    const foot = `<span class="ft ${docs.length || !m.x && !m.h ? 'own' : ''}"><time>${clock(m.t)}</time>${my ? ticks(m) : ''}</span>`
     const side = crowd ? (final ? face(people[m.f] ?? { n: name(m) }, m.ai) : '<span class="gap"></span>') : ''
     if (m.gone) return `<div class="m gone ${my ? 'me' : ''} ${first ? 'a' : ''} ${final ? 'z' : ''}" data-id="${m.id}">${side}<div class="b">${esc(flat(m))}</div></div>`
     const open = !my && c.k !== 'group' || m.hand ? choices(m, c) : ''
-    return `<div class="m ${my ? 'me' : ''} ${first ? 'a' : ''} ${final ? 'z' : ''}" data-id="${m.id}">${side}${m.fail ? `<button class="bad" data-a="again" data-id="${m.id}" aria-label="${t('Not sent. Send again')}" title="${t('Not sent. Send again')}">${icon.bad}</button>` : ''}<div class="b ${m.long && !m.wide ? 'long' : ''}"><div class="bd">${my ? `<span class="sr">${t('You')}${t(': ')}</span>` : ''}${crowd && first ? `<span class="nm c${people[m.f]?.h ?? 7} cut">${esc(name(m))}</span>` : ''}${re ? quote(re) : ''}${pics.map((f) => `<button class="pic" data-a="pic" data-id="${m.id}" data-i="${m.files.indexOf(f)}" aria-label="${t('See the picture')}">${f.svg ?? `<img src="${esc(f.url)}" alt="${esc(f.n)}" ${f.w ? `width="${f.w}" height="${f.h}"` : ''} loading="lazy">`}</button>`).join('')}${m.x || m.h ? `<div class="x ${m.h ? 'md' : ''}">${words(m)}</div>` : ''}${m.long && !m.wide ? `<button class="more" data-a="unfold" data-id="${m.id}">${t('Read more')}</button>` : ''}${docs.map((f) => file(f, m.files.indexOf(f), m.id)).join('')}${foot}</div>${open}</div><button class="mm" data-a="menu" data-id="${m.id}" aria-label="${t('More about this message')}" aria-haspopup="menu">${icon.down}</button></div>`
+    return `<div class="m ${my ? 'me' : ''} ${first ? 'a' : ''} ${final ? 'z' : ''}" data-id="${m.id}">${side}${m.fail ? `<button class="bad" data-a="again" data-id="${m.id}" aria-label="${t('Not sent. Send again')}" title="${t('Not sent. Send again')}">${icon.bad}</button>` : ''}<div class="b ${m.long && !m.wide ? 'long' : ''}"><div class="bd ${docs.length || !m.x && !m.h ? '' : 'run'}">${my ? `<span class="sr">${t('You')}${t(': ')}</span>` : ''}${crowd && first ? `<span class="nm c${people[m.f]?.h ?? 7} cut">${esc(name(m))}</span>` : ''}${re ? quote(re) : ''}${pics.map((f) => `<button class="pic" data-a="pic" data-id="${m.id}" data-i="${m.files.indexOf(f)}" aria-label="${t('See the picture')}">${f.svg ?? `<img src="${esc(f.url)}" alt="${esc(f.n)}" ${f.w ? `width="${f.w}" height="${f.h}"` : ''} loading="lazy">`}</button>`).join('')}${m.x || m.h ? `<div class="x ${m.h ? 'md' : ''}">${words(m)}</div>` : ''}${m.long && !m.wide ? `<button class="more" data-a="unfold" data-id="${m.id}">${t('Read more')}</button>` : ''}${docs.map((f) => file(f, m.files.indexOf(f), m.id)).join('')}${foot}</div>${open}</div><button class="mm" data-a="menu" data-id="${m.id}" aria-label="${t('More about this message')}" aria-haspopup="menu">${icon.down}</button></div>`
   }
   // Buttons only where the program does something for the person: hand the work to their AI, or tell a stopped AI how to go on
   const choices = (m, c) => {
-    if (m.took || !m.opts?.length && !m.hand) return ''
-    const list = of(c.id); if (m.opts && list.slice(list.indexOf(m) + 1).some((x) => mine(x) || x.opts)) return ''
+    const list = of(c.id); if (m.took || !m.opts?.length && !m.hand || m.hand && list.some((x) => x.takes === m.id)) return ''
+    if (m.opts && list.slice(list.indexOf(m) + 1).some((x) => mine(x) || x.opts)) return ''
     return `<div class="act">${m.hand ? `<button data-a="take" data-id="${m.id}">${t('Let my AI go on with it')}</button>` : m.opts.map((o, i) => `<button data-a="pick" data-id="${m.id}" data-i="${i}">${esc(o)}</button>`).join('')}</div>`
   }
   function talk(c) {
@@ -190,11 +191,13 @@ const Baton = (root, host) => {
     n.hidden = !c.nw.length; n.textContent = c.nw.length
   }
   // A date that floats over the messages is only there while they move, as in WhatsApp
-  let still = 0
+  let still = 0, moved = -1e9
+  for (const e of ['wheel', 'touchmove', 'keydown']) root.addEventListener(e, () => { moved = performance.now() }, { passive: true })
   function stick(s) {
     const top = s.getBoundingClientRect().top
     all('.day', s).forEach((d) => { const y = d.getBoundingClientRect().top; d.classList.toggle('stuck', d.parentNode.getBoundingClientRect().top + 14 < y - 1 && y - top < 160) })
-    s.classList.add('scrolling'); clearTimeout(still); still = setTimeout(() => s.classList.remove('scrolling'), 900)
+    if (performance.now() - moved > 1200) return
+    s.classList.add('moved', 'scrolling'); clearTimeout(still); still = setTimeout(() => s.classList.remove('scrolling'), 900)
   }
   function jump(id) {
     const e = $(`.m[data-id="${CSS.escape(id)}"]`), s = scroller(); if (!e) return
@@ -242,10 +245,11 @@ const Baton = (root, host) => {
 
   // ---- Menus
   let shut = null
-  function menu(items, from, m) {
-    shut?.()
-    const veil = make('<div class="veil" data-a="shut"></div>'), box = make(`<div class="menu" role="menu">${items.map(([a, i, s, id]) => `<button role="menuitem" data-a="${a}" data-id="${esc(id ?? m?.id)}">${i}<span>${s}</span></button>`).join('')}</div>`), was = document.activeElement
-    const page = root.getBoundingClientRect(), r = from.getBoundingClientRect(), own = m && mine(m)
+  function menu(items, from, m, point) {
+    shut?.(true)
+    const veil = make(`<div class="veil ${m ? 'on' : ''}" data-a="shut"></div>`), box = make(`<div class="menu" role="menu" tabindex="-1">${items.map(([a, i, s, id]) => `<button role="menuitem" data-a="${a}" data-id="${esc(id ?? m?.id)}">${i}<span>${s}</span></button>`).join('')}</div>`), was = document.activeElement
+    const page = root.getBoundingClientRect(), r = from.getBoundingClientRect(), own = m && mine(m) && !point, row = m && os === 'android' ? from.closest('.m') : null
+    row?.classList.add('held')
     if (m && os === 'ios') { const b = from.closest('.m') ?? from, y = b.cloneNode(true), at = $('.b', b).getBoundingClientRect(); y.style.cssText = `left:${at.left - page.left}px;top:${at.top - page.top}px;width:${at.width}px`; veil.append(y) }
     veil.append(box); root.append(veil)
     const w = box.offsetWidth, h = box.offsetHeight, right = own || !m, gap = m && os !== 'mac' && os !== 'win' ? 8 : 4
@@ -254,12 +258,12 @@ const Baton = (root, host) => {
     if (y < 12) { y = Math.max(12, page.height - h - 20); top = 1 }
     x = Math.min(Math.max(8, x), page.width - w - 8)
     box.style.cssText = `left:${x}px;top:${y}px;--ox:${right ? '100%' : '0'};--oy:${top ? '100%' : '0'}`
-    if (!phone || was?.matches(':focus-visible')) $('button', box).focus({ focusVisible: false })
-    shut = (quiet) => { veil.remove(); shut = null; if (!quiet) was?.focus?.({ preventScroll: true }) }
+    if (was?.matches(':focus-visible') && was.matches('button')) $('button', box).focus(); else box.focus({ preventScroll: true })
+    shut = (quiet) => { veil.classList.add('gone'); setTimeout(() => veil.remove(), 140); row?.classList.remove('held'); shut = null; if (!quiet) (!phone && cur() ? $('.say textarea') : was)?.focus?.({ preventScroll: true }) }
   }
-  function about(id, from) {
+  function about(id, from, point) {
     const m = msgs.get(id), c = chats.get(m.c); if (m.gone) return
-    menu([['reply', icon.reply, t('Reply')], ...(m.x ? [['copy', icon.copy, t('Copy')]] : []), ...(mine(m) && !m.wait && !m.fail && c.k !== 'ai' ? [['seenby', icon.eye, c.k === 'group' ? t('Seen by') : t('When it was seen')]] : []), ...(mine(m) && c.k !== 'ai' ? [['unsay', icon.undo, t('Take back')]] : [])], from, m)
+    menu([['reply', icon.reply, t('Reply')], ...(m.x ? [['copy', icon.copy, t('Copy')]] : []), ...(mine(m) && !m.wait && !m.fail && c.k !== 'ai' ? [['seenby', icon.eye, c.k === 'group' ? t('Seen by') : t('When it was seen')]] : []), ...(mine(m) && c.k !== 'ai' ? [['unsay', icon.undo, t('Take back')]] : [])], from, m, point)
   }
 
   // ---- Pages about something
@@ -296,7 +300,7 @@ const Baton = (root, host) => {
     leave()
     if (wide || kind === 'c') while (stack.length > 1 && (kind === 'c')) stack.pop().el.remove()
     const el = make(views[kind](arg, o.i)), under = stack.at(-1)
-    stack.push({ kind, arg, el, from: document.activeElement }); root.append(el)
+    stack.push({ kind, arg, el }); root.append(el)
     if (!o.still) host.push?.(kind, arg)
     if (!o.still && !quiet()) { el.classList.add('in'); under?.el.classList.add('away'); el.addEventListener('animationend', (e) => { if (e.target === el) { el.classList.remove('in'); under?.el.classList.remove('away'); cover() } }) } else cover()
     if (kind === 'c') enter(chats.get(arg), o)
@@ -313,7 +317,8 @@ const Baton = (root, host) => {
     if (still || quiet()) top.el.remove()
     else { top.el.classList.add('out'); under.el.classList.add('back'); const end = () => { top.el.remove(); under.el.classList.remove('back') }; top.el.addEventListener('animationend', (e) => e.target === top.el && end()); setTimeout(end, 700) }
     list(); if (under.kind === 'c') talk(chats.get(under.arg))
-    if (top.from?.isConnected) top.from.focus({ preventScroll: true, focusVisible: false })
+    if (phone) return
+    const to = under.kind === 'c' ? $('.say textarea') : under.kind === 'home' ? all('.row').find((e) => e.dataset.id === top.arg) ?? under.el : under.el; to.focus({ preventScroll: true })
   }
   const back = () => { if (host.back) host.back(); else pop() }
   async function enter(c, o) {
@@ -321,7 +326,7 @@ const Baton = (root, host) => {
     d.x ??= host.kept?.(c.id) ?? ''; el.value = d.x; typed()
     mark = c.nw.length > 1 ? c.nw[0] : null; pin = !mark && !o.m
     c.waiting = !log.get(c.id)?.length && !!c.more; talk(c)
-    const place = () => { const f = $('.fresh'), s = scroller(); if (o.m) jump(o.m); else if (f) { s.scrollTop += f.getBoundingClientRect().top - s.getBoundingClientRect().top - (os === 'ios' ? 80 : 12) } else bottom(); see() }
+    const place = () => { const f = $('.fresh'), s = scroller(); if (o.m) jump(o.m); else if (f) { s.scrollTop += f.getBoundingClientRect().top - s.getBoundingClientRect().top - (os === 'ios' ? $('.log .bar').offsetHeight + 10 : 12) } else bottom(); see() }
     place()
     if (!phone) el.focus({ preventScroll: true })
     if (c.more && !c.asked) { c.asked = true; await older(c, true); if (cur() === c) { mark = c.nw.length > 1 || mark ? mark ?? c.nw[0] : null; talk(c); place() } }
@@ -367,7 +372,7 @@ const Baton = (root, host) => {
     jump: (e) => jump(e.dataset.id), menu: (e) => about(e.dataset.id, os === 'mac' || os === 'win' ? e : $('.b', e.parentNode)),
     unfold: (e) => { pin = false; msgs.get(e.dataset.id).wide = true; talk(cur()) },
     reply: (e) => { shut(true); draft().re = e.dataset.id; above(); $('.say textarea').focus() }, nore: () => { delete draft().re; above(); $('.say textarea').focus() },
-    copy: (e) => { const m = msgs.get(e.dataset.id); shut(); host.copy(m.x); tip(t('Copied')) },
+    copy: (e) => { const m = msgs.get(e.dataset.id); shut(); host.copy(m.x) },
     seenby: (e) => { shut(true); go('seenby', e.dataset.id) },
     unsay: (e) => { const m = msgs.get(e.dataset.id); shut(); if (m.wait || m.fail) { take({ drop: [m.id] }); host.drop(m.id); return } take({ msgs: [{ ...m, gone: true }] }); host.unsay(m) },
     again: (e) => { const m = msgs.get(e.dataset.id); take({ msgs: [{ ...m, fail: undefined, wait: true }] }); host.send(msgs.get(m.id)) },
@@ -376,11 +381,15 @@ const Baton = (root, host) => {
     name: (e) => { const el = $('.say textarea'), i = el.selectionStart, head = el.value.slice(0, i).replace(/@[^\s@]*$/, '@' + people[e.dataset.id].n + ' '); el.value = head + el.value.slice(i); el.focus(); el.setSelectionRange(head.length, head.length); typed() },
     attach: () => $('.say input[type=file]').click(), drop: (e) => { draft().files.splice(e.dataset.i, 1); typed() },
     file: (e) => host.file(msgs.get(e.dataset.id).files[e.dataset.i]), pic: (e) => go('pic', e.dataset.id, { i: e.dataset.i }),
-    share: async (e) => { if (await host.share(e.link, phone) === 'copied') tip(t('Copied')) },
+    share: async (e) => { if (await host.share(e.link, phone) !== 'copied') return; const h = e.innerHTML; e.textContent = t('Copied'); setTimeout(() => { e.innerHTML = h }, 1600) },
     made: async (e) => { const p = e.closest('.page'); e.disabled = true; try { const id = await host.project($('.line', p).value.trim(), all('input:checked', p).map((x) => x.value)); go('c', id) } catch (err) { e.disabled = false; tip(err.message) } },
   }
   root.addEventListener('click', (ev) => { const e = ev.target.closest('[data-a]'); if (!e || held) return; if (ev.target.closest('a')) return; act[e.dataset.a]?.(e); if (!phone && !root.contains(document.activeElement)) (cur() ? $('.say textarea') : stack.at(-1).el).focus({ preventScroll: true }) })
-  root.addEventListener('contextmenu', (ev) => { const b = ev.target.closest('.b'), m = b?.closest('.m[data-id]'); if (!m || ev.target.closest('a') || String(getSelection())) return; ev.preventDefault(); if (!phone) about(m.dataset.id, phone ? b : { getBoundingClientRect: () => new DOMRect(ev.clientX, ev.clientY, 0, 0), closest: () => m }) })
+  root.addEventListener('contextmenu', (ev) => {
+    const e = ev.target, m = e.closest('.m[data-id]')
+    if (e.closest('a,input,textarea') || String(getSelection())) return
+    if (m && e.closest('.b')) { ev.preventDefault(); if (!phone) about(m.dataset.id, { getBoundingClientRect: () => new DOMRect(ev.clientX, ev.clientY, 0, 0), closest: () => m }, true) } else if (host.shell || shut) { ev.preventDefault(); shut?.() }
+  })
   root.addEventListener('submit', (ev) => { ev.preventDefault(); submit() })
   root.addEventListener('input', (ev) => { const e = ev.target; if (e.matches('.say textarea')) { picked = 0; typed() } else if (e.type === 'search') search(); else if (e.closest('.info')) { const p = e.closest('.page'); $('[data-a=made]', p).disabled = !$('.line', p).value.trim() || !$('input:checked', p) } })
   root.addEventListener('change', (ev) => { if (ev.target.type === 'file') { add(ev.target.files); ev.target.value = '' } })
@@ -388,18 +397,18 @@ const Baton = (root, host) => {
   root.addEventListener('dragover', (ev) => { if (!cur() || !ev.dataTransfer.types.includes('Files')) return; ev.preventDefault(); if (!$('.over')) stack.at(-1).el.append(make(`<div class="over">${t('Drop it to add it')}</div>`)) })
   root.addEventListener('dragleave', (ev) => { if (!ev.relatedTarget || !root.contains(ev.relatedTarget)) $('.over')?.remove() })
   root.addEventListener('drop', (ev) => { $('.over')?.remove(); if (!cur() || !ev.dataTransfer.files.length) return; ev.preventDefault(); add(ev.dataTransfer.files) })
-  root.addEventListener('scroll', (ev) => { const s = ev.target; if (s !== scroller()) return; see(); const c = cur(); if (s.scrollTop < 300 && c.more && c.asked && !c.busy) { c.busy = true; older(c).finally(() => { c.busy = false }) } }, true)
+  root.addEventListener('scroll', (ev) => { const s = ev.target; if (s.parentNode === stack[0].el && os === 'ios') $('.top').classList.toggle('slid', s.scrollTop > 34); if (s !== scroller()) return; see(); const c = cur(); if (s.scrollTop < 300 && c.more && c.asked && !c.busy) { c.busy = true; older(c).finally(() => { c.busy = false }) } }, true)
   root.addEventListener('load', () => { if (pin) bottom() }, true)
   root.addEventListener('keydown', (ev) => {
     if (ev.isComposing || ev.keyCode === 229) return
     const k = ev.key, e = ev.target, box = e.closest('.menu,.rows'), names = $('.up [role=option]')
-    if (k === 'Escape') { ev.preventDefault(); if (shut) shut(); else if (names) { $('.over2').innerHTML = '' } else if (cur() && draft().re) act.nore(); else if (e.type === 'search' && e.value) act.clear(); else if (stack.length > 1 && !wide) back(); else host.hide?.(); return }
+    if (k === 'Escape') { ev.preventDefault(); if (shut) shut(); else if (names) { $('.over2').innerHTML = '' } else if (cur() && draft().re) act.nore(); else if (e.type === 'search' && e.value) act.clear(); else if (stack.length > (wide ? 2 : 1)) back(); else host.hide?.(); return }
     if ((ev.metaKey || ev.ctrlKey) && ['f', 'k'].includes(k)) { ev.preventDefault(); if (stack.length > 1 && !wide) back(); $('.home input').focus(); return }
     if (names && e.matches('textarea')) { const n = all('.up [role=option]').length; if (k === 'ArrowDown' || k === 'ArrowUp') { ev.preventDefault(); picked = (picked + (k === 'ArrowDown' ? 1 : n - 1)) % n; above(); return } if (k === 'Enter' || k === 'Tab') { ev.preventDefault(); act.name(all('.up [role=option]')[picked]); return } }
     if (k === 'Enter' && e.matches('.say textarea') && !ev.shiftKey && !phone) { ev.preventDefault(); submit(); return }
     if (k === 'Enter' && e.matches('.line')) $('[data-a=made]:not([disabled])')?.click()
     if (k === 'ArrowDown' && e.type === 'search') { ev.preventDefault(); $('.rows .row')?.focus(); return }
-    if (box && (k === 'ArrowDown' || k === 'ArrowUp')) { ev.preventDefault(); const l = all('button:not([hidden])', box), i = l.indexOf(document.activeElement) + (k === 'ArrowDown' ? 1 : -1); if (i < 0 && box.matches('.rows')) $('.home input').focus(); else l[(i + l.length) % l.length].focus() }
+    if (box && (k === 'ArrowDown' || k === 'ArrowUp')) { ev.preventDefault(); const l = all('button:not([hidden])', box), n = l.indexOf(document.activeElement), i = n < 0 ? (k === 'ArrowDown' ? 0 : l.length - 1) : n + (k === 'ArrowDown' ? 1 : -1); if (i < 0 && box.matches('.rows')) $('.home input').focus(); else l[(i + l.length) % l.length].focus() }
   })
 
   // A finger that stays on a message opens its menu; one that pulls it to the side quotes it
