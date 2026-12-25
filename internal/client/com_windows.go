@@ -84,11 +84,22 @@ type handler struct {
 	f    func(a uintptr, b *com)
 }
 
+// webEvents are the names WebView2 has for what it calls back, from its WebView2.h.
+var webEvents = []string{
+	"4E8A3389-C9D8-4BD2-B6B5-124FEE6CC14D", // it was started
+	"6C4819F3-C9B7-4260-8127-C9F5BDE7F68C", // its window is there
+	"57213F19-00E6-49FA-8E07-898EA01ECBD2", // the page has something to say
+	"9ADBE429-F36D-432B-9DDC-F8881FBD76E3", // it goes somewhere
+	"D33A35BF-1C49-4F98-93AB-006E0533FE1C", // it is there
+	"D4C185FE-C81C-4989-97AF-2D3FA7AB5651", // it wants another window
+	"79E0AEA4-990B-42D9-AA1D-0FCC2E5BC7F1", // it ended
+}
+
 const iUnknown, noInterface = "00000000-0000-0000-C000-000000000046", 0x80004002
 
 var (
 	same0      = syscall.NewCallback(func(uintptr) uintptr { return 1 }) // AddRef and Release: it never goes away
-	handled    = sync.OnceValue(func() *[4]uintptr { return &[4]uintptr{same1(iUnknown), same0, same0, called} })
+	handled    = sync.OnceValue(func() *[4]uintptr { return &[4]uintptr{same1(append(webEvents, iUnknown)...), same0, same0, called} })
 	handlersMu sync.Mutex
 	handlers   []*handler
 	called     = syscall.NewCallback(func(this *handler, a uintptr, b *com) uintptr { this.f(a, b); return 0 })

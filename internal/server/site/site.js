@@ -171,6 +171,7 @@
   }
 
   // ---- Start
+  if (shell) addEventListener('contextmenu', (e) => { if (!e.target.closest('input,textarea') && getSelection().isCollapsed) e.preventDefault() }) // it says “Reload”
   app = window.baton = Object.assign(Baton(root, host), { open })
   app.take(took(at.news))
   if (location.pathname !== '/') history.replaceState(null, '', '/')

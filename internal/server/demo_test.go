@@ -99,7 +99,7 @@ func TestDemo(t *testing.T) {
 					p.at = clock(m.at).UTC().Format(time.RFC3339)
 				}
 				p.keywords["$seen"] = m.at != "" && !m.open
-				p.keywords["baton-heard"] = true
+				p.keywords["baton-heard"] = m.at != "" // what comes later rings
 				for _, name := range m.files {
 					data := []byte(strings.Repeat("x", 12000+len(name)*900))
 					if strings.HasSuffix(name, ".png") {

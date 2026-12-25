@@ -58,7 +58,7 @@ for ($i = 0; $i -lt 60; $i++) { try { Hub '/api/team' | Out-Null; break } catch 
 Step 'setup'
 & "$env:TEMP\baton.exe" setup
 Picture '1-first' 9
-Ok 'it runs' ([Baton.Native]::FindWindowW('BatonDesk', $null) -ne [IntPtr]::Zero)
+Ok 'it runs' ([Baton.Native]::FindWindowW('BatonDesk', [NullString]::Value) -ne [IntPtr]::Zero)
 Get-Process Baton, msedgewebview2 -ErrorAction SilentlyContinue | Format-Table Name, Id, WorkingSet64
 Get-ChildItem $home2, "$home2\app" | Format-Table Name, Length
 (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run').Baton
@@ -66,6 +66,14 @@ Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Baton.lnk"
 
 Step 'notifications'
 Keys 0x1B; Start-Sleep 1; Keys 0x1B
+# The test computers are not to be disturbed. Win+N opens the list, which has the button for that.
+Keys 0x5B, 0x4E; Start-Sleep 3
+foreach ($w in $ui::RootElement.FindAll($near, $any)) { "$($w.Current.ClassName) | $($w.Current.Name)" }
+$bell = $ui::RootElement.FindAll($all, $any) | Where-Object { $_.Current.AutomationId -match 'Disturb|Focus|Quiet' -or $_.Current.Name -match 'disturb|\u52ff\u6270|\u8bf7\u52ff\u6253\u6270' }
+foreach ($e in $bell) { "$($e.Current.ControlType.ProgrammaticName) | $($e.Current.Name) | $($e.Current.AutomationId)" }
+$bell = $bell | Where-Object { $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button } | Select-Object -First 1
+try { $t = $bell.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern); "it was $($t.Current.ToggleState)"; if ($t.Current.ToggleState -eq 'On') { $t.Toggle() } } catch { "no button: $_" }
+Picture '1b-bell' 1; Keys 0x1B; Start-Sleep 1
 Hub '/demo/more' | Out-Null
 Picture '2-rings' 3; Tell; Press; Picture '3-pressed' 3
 Ok 'a click on a notification opens its conversation, and it is seen' ((Hub '/api/now?lang=en') -notmatch '\u4e0b\u5348\u80fd\u4e0a\u7ebf')
@@ -85,6 +93,11 @@ Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Persona
 Step 'log'
 Get-Content "$home2\desk.log"
 Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Level = 1, 2; StartTime = (Get-Date).AddMinutes(-10) } -ErrorAction SilentlyContinue | Where-Object Message -match 'aton' | Select-Object -First 3 | Format-List TimeCreated, Message
-Ok 'it still runs' ([Baton.Native]::FindWindowW('BatonDesk', $null) -ne [IntPtr]::Zero)
+Ok 'it still runs' ([Baton.Native]::FindWindowW('BatonDesk', [NullString]::Value) -ne [IntPtr]::Zero)
+
+Step 'leave'
+& "$env:TEMP\baton.exe" leave --yes
+Ok 'nothing of it is left' (-not (Test-Path $home2) -and -not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Baton.lnk") -and -not (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run').Baton -and [Baton.Native]::FindWindowW('BatonDesk', [NullString]::Value) -eq [IntPtr]::Zero)
+Get-ChildItem $home2 -Recurse -ErrorAction SilentlyContinue | Select-Object -First 9 FullName
 Stop-Transcript | Out-Null
 exit $bad

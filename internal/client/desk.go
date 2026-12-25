@@ -19,7 +19,7 @@ import (
 // come from the hub, in the reader's language, and so does the page it shows.
 type Desk struct {
 	Mark  string     `json:"mark"`  // of all of this, to ask only for something else
-	Count int        `json:"count"` // how many messages are for this person, and not seen
+	Count int        `json:"count"` // what the red numbers in the list come to
 	Rings []DeskRing `json:"rings"` // those of them that make a sound
 }
 type DeskRing struct {

@@ -458,7 +458,7 @@ func TestMovingOverFromTheFirstVersion(t *testing.T) {
 		t.Fatal(out)
 	}
 	want(t, out, "✓ Cursor", "✓ Claude Code", "is ready")
-	if there(p.home, ".baton", "app") {
+	if there(p.home, ".baton", "app", "dist") {
 		t.Error("the old program is still there")
 	}
 	if c := p.server(".cursor", "mcp.json"); !strings.Contains(c.Command, filepath.Join(".baton", "bin")) || len(c.Args) != 1 {

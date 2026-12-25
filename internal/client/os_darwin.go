@@ -45,14 +45,20 @@ func popup(title, body string) error {
 }
 
 func forgetPopups() {
+	os.RemoveAll(appPath())
+	if trial() {
+		return
+	}
 	stopDesk()
 	os.Remove(agentPath())
-	os.RemoveAll(appPath())
+	for _, what := range []string{"WebKit", "Caches", "HTTPStorages"} { // what the page keeps
+		os.RemoveAll(userHome("Library", what, BundleID))
+	}
 }
 
 // appPath is where people and Spotlight look for apps. Someone's trial with a folder of its own keeps everything there.
 func appPath() string {
-	if os.Getenv("BATON_HOME") != "" {
+	if trial() {
 		return Home("Baton.app")
 	}
 	return userHome("Applications", "Baton.app")
@@ -184,8 +190,8 @@ func stopDesk() { _ = quietly("launchctl", os.Environ(), "bootout", gui()+"/"+Bu
 
 // startDesk puts Baton in the menu bar, from now on.
 func startDesk() (bool, error) {
-	if os.Getenv("BATON_HOME") != "" {
-		return false, nil // a trial must not take the place of the real one
+	if trial() {
+		return false, nil // it must not take the place of the real one
 	}
 	program, err := macApp()
 	if err != nil {
@@ -209,7 +215,7 @@ func startDesk() (bool, error) {
 
 // showDesk opens the window under the menu bar. It is false when Baton is not there.
 func showDesk() bool {
-	if os.Getenv("BATON_HOME") != "" || !exists(agentPath()) || !exists(appPath()) {
+	if trial() || !exists(agentPath()) || !exists(appPath()) {
 		return false
 	}
 	return quietly("open", os.Environ(), appPath()) == nil

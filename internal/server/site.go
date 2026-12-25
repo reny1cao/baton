@@ -554,7 +554,7 @@ func (h *Hub) page(w http.ResponseWriter, r *http.Request) error {
 		}
 		return refuse(401, "Not signed in.")
 	}
-	if route == "GET /" {
+	if route == "GET /" && !v.Desk { // the app on a computer has its own, and writes none down
 		// Browsers forget a cookie after 400 days without a visit at most.
 		http.SetCookie(w, h.cookie(strings.TrimPrefix(auth, "Basic ")+"."+thisDevice(r), 400*24*time.Hour))
 	}

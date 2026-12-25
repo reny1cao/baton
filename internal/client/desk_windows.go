@@ -719,8 +719,8 @@ func stopDesk() {
 
 // startDesk puts Baton beside the clock, from now on.
 func startDesk() (bool, error) {
-	if os.Getenv("BATON_HOME") != "" {
-		return false, nil // a trial must not take the place of the real one
+	if trial() {
+		return false, nil // it must not take the place of the real one
 	}
 	from := program()
 	if !exists(from) { // not installed: a build that somebody tries
@@ -766,7 +766,7 @@ func openDesk() error {
 
 // showDesk opens the window. It is false when Baton is not there.
 func showDesk() bool {
-	if os.Getenv("BATON_HOME") != "" {
+	if trial() {
 		return false
 	}
 	if !tellDesk(wmShow) && (!exists(appPath()) || openDesk() != nil) {
@@ -777,6 +777,9 @@ func showDesk() bool {
 }
 
 func forgetDesk() {
+	if trial() {
+		return
+	}
 	stopDesk()
 	if k, err := registry.OpenKey(registry.CURRENT_USER, runKey, registry.SET_VALUE); err == nil {
 		_ = k.DeleteValue("Baton")

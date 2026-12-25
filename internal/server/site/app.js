@@ -66,7 +66,7 @@ const Baton = (root, host) => {
   const ticks = (m) => { const s = state(m); return s === 'fail' ? '' : `<span class="tks" role="img" aria-label="${t(said[s])}" title="${t(said[s])}">${tick[s]}</span>` }
   // In a group only what names this person makes a sound, as when a group is muted
   const loud = (c) => c.k !== 'group' || !!c.hit
-  const count = () => [...chats.values()].reduce((n, c) => n + (c.k === 'group' ? c.hits ?? 0 : c.nw.length), 0)
+  const count = () => [...chats.values()].reduce((n, c) => n + (loud(c) ? c.nw.length : 0), 0)
 
   // ---- Drawing: only what changed is replaced, so that nothing jumps
   function patch(box, items) {

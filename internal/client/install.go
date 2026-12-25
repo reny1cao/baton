@@ -254,16 +254,16 @@ func setUp(only []string, say Printer) (restart string, err error) {
 			names = append(names, r.Tool.Name)
 		}
 	}
+	// The first version was a Node program in this folder. Nothing starts it any more.
+	if exists(Home("app", "dist", "baton.mjs")) {
+		os.RemoveAll(Home("app"))
+	}
 	if on, err := startDesk(); err != nil {
 		say("  ✗ %s: %v", deskPlace, err)
 	} else if on {
 		say("  %s %s: your conversations, and how many messages are new", paint("32", "✓"), deskPlace)
 	}
 	restart = first(andList(names), "your AI tool")
-	// The first version was a Node program in this folder. Nothing starts it any more.
-	if exists(Home("app", "dist", "baton.mjs")) {
-		os.RemoveAll(Home("app"))
-	}
 	return restart, nil
 }
 
@@ -477,7 +477,15 @@ func removeHome() error {
 		hideWindow(cmd)
 		_ = cmd.Start()
 	}
-	return os.RemoveAll(Home())
+	err := os.RemoveAll(Home())
+	for range 20 { // the app and its browser may need a moment to be gone
+		if err == nil || runtime.GOOS != "windows" {
+			break
+		}
+		time.Sleep(250 * time.Millisecond)
+		err = os.RemoveAll(Home())
+	}
+	return err
 }
 
 // ---- Small commands ---------------------------------------------------------------

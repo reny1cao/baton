@@ -37,7 +37,7 @@ const ok = (what, yes, more = '') => { if (!yes) bad++; console.log(yes ? 'ok ' 
   // ---- The list, and what is new
   ok('newest first', (await lin.locator('.row').first().getAttribute('data-id')) === PAY)
   ok('it says that somebody called', (await row(lin, PAY).innerText()).includes('[有人@我]'))
-  ok('the number on the icon', (await lin.title()) === '(4) Baton', await lin.title())
+  ok('the number on the icon', (await lin.title()) === '(5) Baton', await lin.title())
   await row(lin, PAY).click(); await lin.waitForTimeout(600)
   ok('it opens where the new begins', await lin.locator('.fresh').isVisible())
   ok('the address is the conversation', lin.url() === HOST + '/c/p/jie-zhang')

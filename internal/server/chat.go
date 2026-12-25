@@ -969,12 +969,10 @@ func (h *Hub) now(r *http.Request, me *client.Member) (any, error) {
 	}
 }
 
-// count is how many messages are for this person, and not seen: the number on the icon.
+// count is what the red numbers in the list come to, and the number on the icon.
 func (l *looking) count() (n int) {
 	for _, x := range l.talks {
-		if c := l.chat(x); x.Kind == client.Group {
-			n += c.Hits
-		} else {
+		if c := l.chat(x); x.Kind != client.Group || c.Hits > 0 {
 			n += len(c.New)
 		}
 	}

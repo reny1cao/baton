@@ -38,8 +38,16 @@ pgrep -f Baton.app >/dev/null || {
 	most 15 ~/Applications/Baton.app/Contents/MacOS/* 2>&1 | head -80
 }
 step "notifications"
-# Nobody is here to press "Allow".
+# The test computers have them off. And nobody is here to press "Allow".
+center=com.apple.notificationcenterui
+launchctl print "gui/$(id -u)/$center" 2>&1 | grep -E 'state|Could' | head -3
+launchctl enable "gui/$(id -u)/$center"
+launchctl bootstrap "gui/$(id -u)" /System/Library/LaunchAgents/$center.plist
+launchctl kickstart "gui/$(id -u)/$center"; sleep 3; pgrep -fl NotificationCenter
+picture 1b-allow 1; banner
+ls -la ~/Library/Preferences/com.apple.ncprefs.plist ~/Library/Group\ Containers/group.com.apple.usernoted/Library/Preferences 2>&1
 most 20 python3 test/allow.py $app
+launchctl kickstart "gui/$(id -u)/$center"
 launchctl kickstart -k "gui/$(id -u)/$app"; sleep 6
 curl -s -m 5 localhost:7999/demo/more; picture 2-rings 2
 banner; banner press; picture 3-pressed 2
@@ -60,4 +68,7 @@ most 30 /tmp/baton open </dev/null; picture 9-night 3
 step log
 most 60 log show --last 4m --style compact --predicate 'process == "usernoted" OR process == "Baton" OR process == "NotificationCenter"' | grep -i baton | grep -v WebKit | cut -c1-300 | tail -80 >$out/notifications.log
 pgrep -fl 'Baton.app' || { echo "It is not running any more."; ls -t ~/Library/Logs/DiagnosticReports | head; cp ~/Library/Logs/DiagnosticReports/Baton* $out/ 2>/dev/null; exit 1; }
+step leave
+most 60 /tmp/baton leave --yes </dev/null
+ok "nothing of it is left" "[ ! -e ~/.baton ] && [ ! -e ~/Applications/Baton.app ] && ! pgrep -f Baton.app && ! ls -d ~/Library/*/$app* ~/Library/LaunchAgents/$app.plist"
 exit $bad
