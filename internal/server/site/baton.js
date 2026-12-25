@@ -19,7 +19,7 @@ const put = (sentence, mark, what) => {
   let out = '', rest = sentence, n = 0
   for (let m; what.length > n && (m = mark.exec(rest)); n++) {
     const x = String(what[n]), before = rest.slice(0, m.index), after = rest.slice(m.index + m[0].length)
-    if (!zh) { out += before + x; rest = after; continue }
+    if (!zh) { out += before + m[0].replace(/\S+/, () => x); rest = after; continue }
     out += before.replace(/ $/, ''); rest = after.replace(/^ /, '')
     out += gap([...out].at(-1), [...x][0], before.endsWith(' ')) + x + gap([...rest][0], [...x].at(-1), after.startsWith(' '))
   }

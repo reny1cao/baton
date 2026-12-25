@@ -220,6 +220,10 @@ const ok = (what, yes, more = '') => { if (!yes) bad++; console.log(yes ? 'ok ' 
   await until('nothing is said in another’s name', async () => (await mei2.locator('.row[data-id="mei"]').count()) === 1, 8000)
   ok('and it was not', !(await row(alex, 'dana').innerText()).includes('谁写的'))
 
+  // ---- In English
+  const en = await person('mei', 'mac', [400, 620], { locale: 'en-US' }); await en.goto(HOST + '/c/p/jie-zhang'); await en.locator('.log .who').click()
+  await until('a number stands apart from its word', async () => (await en.locator('.info').innerText()).includes('4 people'))
+
   // ---- Somebody new
   await lin2.click('[data-a=more]'); await lin2.click('text=请人加入'); await lin2.waitForTimeout(700)
   const link = (await lin2.locator('[data-fill=link]').innerText()).trim()
