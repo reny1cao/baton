@@ -47,6 +47,9 @@ func TestEverySentenceIsInChinese(t *testing.T) {
 			}
 		}
 	}
+	for _, s := range also {
+		seen[s] = true
+	}
 	for _, s := range []string{"Not sent", "Not sent yet", "Seen", "Delivered", "Sent"} { // app.js: said
 		seen[s] = true
 	}
@@ -66,7 +69,7 @@ func TestEverySentenceIsInChinese(t *testing.T) {
 		return strings.Repeat("s", n["s"]) + strings.Repeat("d", n["d"])
 	}
 	for s := range chinese {
-		if !seen[s] && !slices.Contains(also, s) {
+		if !seen[s] {
 			t.Errorf("nobody says this any more: %q", s)
 		}
 	}

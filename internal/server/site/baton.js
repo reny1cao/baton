@@ -42,11 +42,11 @@ if (join) {
   const state = (name) => { all('[data-state]').forEach((d) => show(d, d.dataset.state === name)); return $(`[data-state=${name}]`) }
   const fill = (el, i) => {
     const people = i.people ?? [], set = (k, v) => all(`[data-fill=${k}]`, el).forEach((x) => { x.textContent = v ?? '' })
-    set('name', i.name); set('left', i.left)
+    set('left', i.left)
     for (const [k, on] of Object.entries({ by: !!i.by, noby: !i.by, ask: !!i.ask, people: !!people.length })) all(`[data-if=${k}]`, el).forEach((x) => show(x, on))
     // § stands for the person who invited.
     const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
-    while (walk.nextNode()) walk.currentNode.data = walk.currentNode.data.replaceAll('§', i.by || '')
+    while (walk.nextNode()) walk.currentNode.data = walk.currentNode.data.replaceAll('§', i.by || '').replaceAll('¤', i.name || '')
     all('[data-fill=faces]', el).forEach((x) => { x.replaceChildren(...people.map((p) => Object.assign(document.createElement('span'), { className: `av h${p.Hue}${p.Two ? ' two' : ''}`, textContent: p.Initials, title: p.Name }))) })
   }
   const enter = async (el, name) => {

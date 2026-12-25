@@ -365,7 +365,7 @@ const Baton = (root, host) => {
       msgs.set(n.id, m); touched.add(n.c)
       const l = log.get(n.c) ?? []
       // An AI's progress takes the place of what it said before about the same work
-      const same = n.job && l.map((id) => msgs.get(id)).filter((x) => x.job === n.job && x.id !== n.id && x.t < n.t && x.step)
+      const same = n.job && l.map((id) => msgs.get(id)).filter((x) => x.job === n.job && x.id !== n.id && x.step && (x.t < n.t || !had && x.t === n.t))
       if (!had) { l.push(n.id); fresh.push(n.id) }
       log.set(n.c, l.filter((id) => !same || !same.some((x) => x.id === id)).sort((a, b) => msgs.get(a).t - msgs.get(b).t || (a < b ? -1 : 1)))
     }

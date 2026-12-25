@@ -250,7 +250,7 @@ font:400 var(--t)/var(--lh) var(--font);color:var(--ink);background:var(--bg);po
 .app label{display:block;text-align:left;font-size:var(--s);color:var(--soft)}.app label .line{font-size:var(--t);color:var(--ink);margin:6px 0 14px}.app .sheet label .line{margin-bottom:0}
 .app .sheet .box{text-align:left;list-style:none;margin:4px 0}.app .li b{font-weight:600}.app .sheet .li:before{left:14px!important}
 .app .crew{display:flex;justify-content:center;gap:6px}.app .crew .av{--av:38px}
-.app .fine{font-size:var(--s)}.app .fine a,.app .link{color:var(--tint);text-decoration:none}.app .link{padding:6px 4px;font-weight:500}
+.app .fine{font-size:var(--s)}.app a.btn{text-decoration:none}.app .info label{padding:0 4px}.app .info label .line{width:calc(100% + 8px);margin-inline:-4px}.app .fine a,.app .link{color:var(--tint);text-decoration:none}.app .link{padding:6px 4px;font-weight:500}
 .app .wrong{color:var(--warn)!important;font-size:var(--s)}
 .app .tabs{display:flex;padding:3px;border-radius:11px;background:var(--fill)}.app .tabs button{flex:1;padding:7px 8px;border-radius:8px;text-align:center;font-weight:500;color:var(--soft)}.app .tabs [aria-pressed=true]{background:var(--raise);color:var(--ink);box-shadow:0 1px 3px #0000001f}
 .app .code{border-radius:12px;background:var(--fill);text-align:left}.app .code pre,.app code{font:500 13px/1.5 ui-monospace,"SF Mono",Consolas,monospace}.app .code pre{padding:14px 16px;max-height:220px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;-webkit-user-select:all;user-select:all}

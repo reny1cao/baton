@@ -21,9 +21,9 @@ import (
 //
 //	BATON_DEMO=7999 go test -timeout 0 -run TestDemo ./internal/server
 //
-// Then http://localhost:7999 is that day, signed in as Lin. /demo/as/dana signs
-// this browser in as Dana, /demo/more brings a new question from Alex, and
-// /demo/step lets the AI go one step further.
+// Then http://localhost:7999/demo/as/lin is that day, as Lin sees it, and the same
+// goes for dana, alex and mei. /demo/more brings a new question from Alex, and
+// /demo/step lets the AI of Lin go one step further.
 func TestDemo(t *testing.T) {
 	port := os.Getenv("BATON_DEMO")
 	if port == "" {
@@ -191,9 +191,6 @@ func TestDemo(t *testing.T) {
 		case "/demo/step":
 			put(said{id: fmt.Sprintf("n-step%04d", n), c: "@ai", f: "lin", ai: true, job: "export", step: true, x: steps[n%len(steps)]}, wire.Envelope{})
 		default:
-			if _, err := r.Cookie(cookieName); err != nil && r.Header.Get("Authorization") == "" {
-				r.Header.Add("Cookie", cookies["lin"])
-			}
 			h.ServeHTTP(w, r)
 		}
 	})))
