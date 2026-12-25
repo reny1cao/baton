@@ -263,6 +263,10 @@ func (d *desk) happens(w windows.HWND, what uint32, wp, lp uintptr) uintptr {
 		}
 		return 0
 	case wmTimer:
+		if wp == 2 {
+			d.besides()
+			return 0
+		}
 		user("KillTimer", uintptr(w), 1)
 		// A window of its own, such as the one to choose a file, is no reason to go.
 		if now := user("GetForegroundWindow"); now != uintptr(w) && user("GetAncestor", now, 3) != uintptr(w) {
@@ -368,6 +372,24 @@ func (d *desk) show(to string) {
 	user("ShowWindow", uintptr(d.window), 5)
 	user("SetForegroundWindow", uintptr(d.window))
 	_ = d.control.call(12, 0)
+	user("GetAsyncKeyState", 1) // forgets the click that brought it
+	user("SetTimer", uintptr(d.window), 2, 100, 0)
+}
+
+// besides takes the window away at a click elsewhere, also when Windows did not let it
+// come to the front. Then nothing says that it lost its place there.
+func (d *desk) besides() {
+	if !d.open.Load() || user("GetForegroundWindow") == uintptr(d.window) {
+		user("KillTimer", uintptr(d.window), 2)
+		return
+	}
+	var at winPoint
+	var r winRect
+	user("GetCursorPos", uintptr(unsafe.Pointer(&at)))
+	user("GetWindowRect", uintptr(d.window), uintptr(unsafe.Pointer(&r)))
+	if in := at.X >= r.L && at.X < r.R && at.Y >= r.T && at.Y < r.B; !in && user("GetAsyncKeyState", 1)&0xffff != 0 {
+		d.hide()
+	}
 }
 
 func (d *desk) hide() {

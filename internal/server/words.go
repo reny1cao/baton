@@ -69,7 +69,7 @@ var chinese = map[string]string{
 	"Notifications are on": "通知已开启",
 	"%s joined %s":         "%s 加入了 %s",
 	"Say it to your AI: “Send this to %s.”": "想交给 %[1]s 一项工作？对你的 AI 说：“把这个交给 %[1]s。”",
-	"What waits for you on %s":              "你在 %s 的待处理事项",
+	"The conversations of %s":               "%s 的对话",
 	"That did not work":                     "操作没有成功",
 	"This page is private or gone.":         "页面不公开，或已不存在",
 	"Only the people it was sent to can open it. Ask whoever gave you the address to send it to you with Baton.": "只有收件人能打开。请让给你地址的人用 Baton 把内容发给你。",

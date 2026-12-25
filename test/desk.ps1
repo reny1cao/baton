@@ -9,6 +9,7 @@ Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient,
 Add-Type -Name Native -Namespace Baton -MemberDefinition '
 [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
 [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);
+[DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, UIntPtr e);
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string c, string n);'
 [void][Baton.Native]::SetProcessDPIAware()
 $bad = 0
@@ -23,23 +24,13 @@ function Picture($name, $wait = 2) {
 function Keys([byte[]]$k) { foreach ($x in $k) { [Baton.Native]::keybd_event($x, 0, 0, [UIntPtr]::Zero) }; foreach ($x in $k[-1..-$k.Length]) { [Baton.Native]::keybd_event($x, 0, 2, [UIntPtr]::Zero) } }
 function Hub($path) { (Invoke-WebRequest "http://localhost:7999$path" -UseBasicParsing -TimeoutSec 10 -Headers @{ Authorization = 'Basic ' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('lin@t.i:right')) }).Content }
 function Ok($what, $yes) { if ($yes) { "ok  $what" } else { "NO  $what"; $script:bad = 1 } }
-$ui = [System.Windows.Automation.AutomationElement]
-$all = [System.Windows.Automation.TreeScope]::Descendants
-$near = [System.Windows.Automation.TreeScope]::Children
-$any = [System.Windows.Automation.Condition]::TrueCondition
-# The notification on the screen, and what is in it
-function Toast { foreach ($w in $ui::RootElement.FindAll($near, $any)) { foreach ($e in $w.FindAll($all, $any)) { if ($e.Current.ClassName -match 'Toast' -or $e.Current.AutomationId -match 'Toast') { return $e } } } }
-function Tell { $t = Toast; if (-not $t) { 'no notification'; return }; "$($t.Current.ClassName) $($t.Current.Name)"; foreach ($e in $t.FindAll($all, $any)) { "  $($e.Current.ControlType.ProgrammaticName) | $($e.Current.Name) | $($e.Current.AutomationId)" } }
-function Press($name) {
-  $t = Toast; if (-not $t) { 'no notification'; return }
-  $e = $t; if ($name) { $e = $t.FindAll($all, $any) | Where-Object { $_.Current.Name -eq $name } | Select-Object -Last 1 }
-  if (-not $e) { "nothing called $name"; return }
-  try { $e.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); 'pressed' } catch { "cannot press: $_" }
+# A notification cannot be asked what is in it. It is always in the same corner, and so are its parts.
+function Press($right, $bottom) {
+  $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+  [System.Windows.Forms.Cursor]::Position = [System.Drawing.Point]::new($b.Width - $right, $b.Height - $bottom); Start-Sleep -Milliseconds 400
+  foreach ($e in 2, 4) { [Baton.Native]::mouse_event($e, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60 }
 }
-function Write-In($text) {
-  $e = (Toast).FindAll($all, $any) | Where-Object { $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Edit } | Select-Object -First 1
-  try { $e.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($text); 'written' } catch { "cannot write: $_" }
-}
+function Bell { ([System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.Name -match 'Do not disturb on' } | Select-Object -First 1).Current.Name }
 
 Step 'build'
 Set-WinUserLanguageList zh-Hans-CN, en-US -Force
@@ -58,10 +49,11 @@ for ($i = 0; $i -lt 60; $i++) { try { Hub '/api/team' | Out-Null; break } catch 
 # A new Windows has questions of its own, over everything else.
 Get-Process WWAHost, UserOOBEBroker, CloudExperienceHostBroker -ErrorAction SilentlyContinue | Stop-Process -Force
 (New-Object -ComObject Shell.Application).MinimizeAll()
+New-Item 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments' -Force | New-ItemProperty -Name Baton.exe -Value '--remote-debugging-port=9333' | Out-Null
 
 Step 'setup'
 & "$env:TEMP\baton.exe" setup
-Picture '1-first' 9
+Picture '1-first' 9; node test/look.js
 Ok 'it runs' ([Baton.Native]::FindWindowW('BatonDesk', [NullString]::Value) -ne [IntPtr]::Zero)
 Get-Process Baton, msedgewebview2 -ErrorAction SilentlyContinue | Format-Table Name, Id, WorkingSet64
 Get-ChildItem $home2, "$home2\app" | Format-Table Name, Length
@@ -71,25 +63,22 @@ Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Baton.lnk"
 Step 'notifications'
 Keys 0x1B; Start-Sleep 1; Keys 0x1B
 # The test computers are not to be disturbed. Win+N opens the list, on the button for that.
-function Bell { ($ui::RootElement.FindAll($all, $any) | Where-Object { $_.Current.Name -match 'notifications' -and $_.Current.AutomationId -eq 'SystemTrayIcon' } | Select-Object -First 1).Current.Name }
-"bell: $(Bell)"
-if ((Bell) -match 'Do not disturb on') { Keys 0x5B, 0x4E; Start-Sleep 5; Keys 0x20; Picture '1b-bell' 1; Keys 0x1B; Start-Sleep 2; "bell: $(Bell)" }
+if (Bell) { Keys 0x5B, 0x4E; Start-Sleep 5; Keys 0x20; Picture '1b-bell' 1; Keys 0x1B; Start-Sleep 2; "still not to be disturbed: $(Bell)" }
 Hub '/demo/more' | Out-Null
-Picture '2-rings' 3; Tell; Press; Picture '3-pressed' 3
+Picture '2-rings' 3; Press 324 168; Picture '3-pressed' 3
 Ok 'a click on a notification opens its conversation, and it is seen' ((Hub '/api/now?lang=en') -notmatch '\u4e0b\u5348\u80fd\u4e0a\u7ebf')
 [System.Windows.Forms.SendKeys]::SendWait('At five.{ENTER}'); Picture '4-said' 2
 Ok 'what is written there arrives' ((Hub '/api/chat?id=alex') -match 'At five\.')
 [System.Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 1; [System.Windows.Forms.SendKeys]::SendWait('{ESC}'); Picture '5-closed' 1
-Hub '/demo/ask' | Out-Null; Picture '6-asks' 3; Tell
-Press ([string][char]0x4e00 + [char]0x4e2a + [char]0x5927 + [char]0x6587 + [char]0x4ef6); Picture '7-picked' 3
+Hub '/demo/ask' | Out-Null; Picture '6-asks' 3; Press 114 93; Picture '7-picked' 3
 Ok 'an option is picked in the notification' ((Hub '/api/chat?id=@ai') -match '"x":"\u4e00\u4e2a\u5927\u6587\u4ef6"')
 Hub '/demo/more' | Out-Null; Start-Sleep 3
-Write-In 'Not today.'; Press ([string][char]0x53d1 + [char]0x9001); Picture '8-replied' 3
+Press 227 93; Start-Sleep 1; [System.Windows.Forms.SendKeys]::SendWait('Not today.'); Picture '8-writes' 1; Press 57 92; Picture '8-replied' 3
 Ok 'an answer is written in the notification' ((Hub '/api/chat?id=alex') -match 'Not today\.')
 
 Step 'night'
 Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' AppsUseLightTheme 0
-& "$env:TEMP\baton.exe" open; Picture '9-night' 3
+& "$env:TEMP\baton.exe" open; Picture '9-night' 3; node test/look.js
 Step 'log'
 Get-Content "$home2\desk.log"
 Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Level = 1, 2; StartTime = (Get-Date).AddMinutes(-10) } -ErrorAction SilentlyContinue | Where-Object Message -match 'aton' | Select-Object -First 3 | Format-List TimeCreated, Message

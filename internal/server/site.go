@@ -716,7 +716,7 @@ func (h *Hub) manifest(w http.ResponseWriter, r *http.Request, v *view) error {
 	w.Header().Set("Content-Type", "application/manifest+json")
 	w.Header().Set("Cache-Control", "no-store")
 	return json.NewEncoder(w).Encode(map[string]any{
-		"name": "Baton", "short_name": "Baton", "description": v.say("What waits for you on %s", v.Team), "id": "/", "start_url": start, "scope": "/", "display": "standalone",
+		"name": "Baton", "short_name": "Baton", "description": v.say("The conversations of %s", v.Team), "id": "/", "start_url": start, "scope": "/", "display": "standalone",
 		"background_color": "#ffffff", "theme_color": "#cc3a22", "lang": v.Lang,
 		"icons": []any{icon("icon-192.png", "192x192", "any"), icon("icon-512.png", "512x512", "any"), icon("icon-mask.png", "512x512", "maskable")},
 	})

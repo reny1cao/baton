@@ -188,6 +188,8 @@
   })
   listen(); app.ready(); tidy(); if (able) told2()
   for (const e of ['visibilitychange', 'focus']) (e === 'focus' ? window : document).addEventListener(e, () => { if (host.awake()) { app.see(); alive() } })
+  // A window that opens gives the keyboard to the first field there is. It belongs to the conversation, or to nobody.
+  if (shell) addEventListener('focus', () => setTimeout(() => { const f = root.querySelector('.say textarea'), on = document.activeElement; if (f) { if (on === document.body || on?.type === 'search') f.focus() } else if (on?.type === 'search' && !on.value) on.blur() }))
   // Safari lays its keyboard over the page
   const seenPart = window.visualViewport
   if (os === 'ios' && seenPart) {
