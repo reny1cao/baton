@@ -5,8 +5,8 @@
 'use strict'
 const Baton = (root, host) => {
   const { os, me, t } = host, phone = os === 'ios' || os === 'android'
-  const people = {}, chats = new Map(), msgs = new Map(), log = new Map(), write = {}
-  let stack = [], off = false, wide = false, mark = null, pin = true, wrote = 0
+  const people = {}, chats = new Map(), msgs = new Map(), log = new Map(), found = new Map(), write = {}
+  let stack = [], off = false, wide = false, mark = null, pin = true, wrote = 0, typedAt = -1e9
 
   // ---- Small things
   const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
@@ -55,14 +55,15 @@ const Baton = (root, host) => {
   const when = (at) => ago(at) < 1 ? clock(at) : dayName(at, true)
 
   // ---- What is known
-  const mine = (m) => m.f === me && !m.ai
+  const get = (id) => msgs.get(id) ?? found.get(id)
+  const mine = (m) => m.f === me && !(m.ai && chats.get(m.c)?.k === 'ai')
   const name = (m) => m.f === me ? (m.ai ? t('My AI') : t('You')) : m.ai ? t('%s’s AI', people[m.f]?.n ?? m.f) : people[m.f]?.n ?? m.n ?? m.f
   const flat = (m) => m.gone ? (mine(m) ? t('You took back a message') : t('%s took back a message', name(m))) : (m.title ? m.title : (m.x ?? '').replace(/[*_`#>]+/g, '').replace(/\s+/g, ' ').trim()) || (m.files?.length ? (m.files[0].pic ? t('[Photo]') : `[${t('File')}] ${m.files[0].n}`) : '')
   const of = (c) => (log.get(c) ?? []).map((id) => msgs.get(id))
   const last = (c) => of(c.id).at(-1), at = (c) => last(c)?.t ?? c.t ?? 0
   const state = (m) => m.fail ? 'fail' : m.wait ? 'wait' : m.of && m.seen >= m.of ? 'seen' : m.of && m.got >= m.of ? 'two' : 'one'
   const said = { fail: 'Not sent', wait: 'Not sent yet', seen: 'Seen', two: 'Delivered', one: 'Sent' }
-  const ticks = (m) => { const s = state(m); return s === 'fail' ? '' : `<span role="img" aria-label="${t(said[s])}" title="${t(said[s])}" style="display:flex">${tick[s]}</span>` }
+  const ticks = (m) => { const s = state(m); return s === 'fail' ? '' : `<span class="tks" role="img" aria-label="${t(said[s])}" title="${t(said[s])}">${tick[s]}</span>` }
   // In a group only what names this person makes a sound, as when a group is muted
   const loud = (c) => c.k !== 'group' || !!c.hit
   const count = () => [...chats.values()].reduce((n, c) => n + (c.k === 'group' ? c.hits ?? 0 : c.nw.length), 0)
@@ -89,8 +90,8 @@ const Baton = (root, host) => {
   // ---- The list
   const row = (c) => {
     const m = last(c), d = write[c.id]?.x?.trim(), on = wide && stack.at(-1)?.arg === c.id
-    const text = d ? `<em>${t('[Draft]')}</em> ${esc(d.replace(/\s+/g, ' '))}` : !m ? (c.k === 'ai' ? t('Not connected yet') : '') :
-      (c.hit ? `<em>${t('[You were mentioned]')}</em> ` : '') + (mine(m) && !m.gone ? (m.fail ? `<em>${t('[Not sent]')}</em> ` : tick[state(m)]) : c.k === 'group' && !m.gone ? esc(name(m)) + t(': ') : '') + esc(m.at?.includes(me) ? flat(m).replace('@' + people[me].n, '').trim() : flat(m))
+    const text = d ? `<em>${t('[Draft]')}</em> ${esc(d.replace(/\s+/g, ' '))}` : !m ? (c.k === 'ai' && !host.computer ? t('Not connected yet') : '') :
+      (c.named ? `<em>${t('[You were mentioned]')}</em> ` : '') + (mine(m) && !m.gone ? (m.fail ? `<em>${t('[Not sent]')}</em> ` : tick[state(m)]) : '') + (!m.gone && (mine(m) ? m.ai : c.k === 'group') ? esc(name(m)) + t(': ') : '') + esc(m.at?.includes(me) ? flat(m).replace('@' + people[me].n, '').trim() : flat(m))
     return `<button class="row ${c.nw.length && loud(c) ? 'new' : ''} ${on ? 'on' : ''}" data-a="open" data-id="${esc(c.id)}">${face(c)}<span class="in"><span class="a"><b class="cut">${esc(c.n)}</b>${m ? `<time>${when(at(c))}</time>` : ''}</span><span class="z"><span class="pv cut">${text}</span>${c.nw.length ? `<span class="n ${loud(c) ? '' : 'calm'}" aria-label="${t('%d unread', c.nw.length)}">${c.nw.length > 99 ? '99+' : c.nw.length}</span>` : ''}</span></span></button>`
   }
   const hello = () => { const h = host.hello?.(); return h ? `<div class="card"><span>${esc(h.text)}</span><button class="btn" data-a="hello">${esc(h.button)}</button></div>` : '' }
@@ -101,7 +102,7 @@ const Baton = (root, host) => {
     if (q) return
     const cs = [...chats.values()].sort((a, b) => at(b) - at(a)), before = phone ? null : new Map(all('.row', box).map((e) => [e.dataset.id, e.offsetTop]))
     const h = hello(), alone = !cs.some((c) => c.k === 'person')
-    patch(box, [...(h ? [['hello', h]] : []), ...cs.map((c) => [c.id, row(c)]), ...(alone && !h ? [['alone', `<div class="none" style="min-height:260px"><b>${t('It’s only you here so far')}</b><span>${t('Once a colleague joins, you can write to each other and hand work over here.')}</span><button class="btn" data-a="page" data-id="invite">${t('Invite someone')}</button></div>`]] : [])])
+    patch(box, [...(h ? [['hello', h]] : []), ...cs.map((c) => [c.id, row(c)]), ...(alone && !h ? [['alone', `<div class="none part"><b>${t('It’s only you here so far')}</b><span>${t('Once a colleague joins, you can write to each other and hand work over here.')}</span>${host.invites === false ? '' : `<button class="btn" data-a="page" data-id="invite">${t('Invite someone')}</button>`}</div>`]] : [])])
     before?.forEach((y, id) => { const e = all('.row', box).find((e) => e.dataset.id === id), d = y - e?.offsetTop; if (d) e.animate?.([{ transform: `translateY(${d}px)` }, { transform: 'none' }], { duration: 220, easing: 'cubic-bezier(.2,0,0,1)' }) })
     host.count?.(count())
   }
@@ -118,15 +119,17 @@ const Baton = (root, host) => {
     $('[data-a=clear]').hidden = !input.value
     if (!q) { box.replaceChildren(); return list() }
     const cs = [...chats.values()].filter((c) => c.n.toLowerCase().includes(q.toLowerCase()))
-    const draw = (found) => patch(box, [
+    const draw = (hits) => patch(box, [
       ...cs.map((c) => [c.id, row(c)]),
-      ...(found?.length ? [['sec', `<p class="sec">${t('Messages')}</p>`]] : []),
-      ...(found ?? []).map((m) => { const c = chats.get(m.c), hit = [flat(m), m.x, ...(m.files ?? []).map((f) => f.n)].find((s) => s?.toLowerCase().includes(q.toLowerCase())) ?? flat(m); return ['m' + m.id, `<button class="row" data-a="hit" data-id="${m.id}">${face(c)}<span class="in"><span class="a"><b class="cut">${esc(c.n)}</b><time>${when(m.t)}</time></span><span class="z"><span class="pv cut">${c.k === 'group' || mine(m) ? esc(name(m)) + t(': ') : ''}${marked(hit.replace(/\s+/g, ' '), q)}</span></span></span></button>`] }),
-      ...(found && !found.length && !cs.length ? [['none', `<div class="none" style="min-height:220px"><b>${t('Nothing found')}</b><span>${t('No person, project, message or file has “%s” in it.', esc(q))}</span></div>`]] : []),
+      ...(hits?.length ? [['sec', `<p class="sec">${t('Messages')}</p>`]] : []),
+      ...(hits ?? []).map((m) => { const c = chats.get(m.c), hit = [flat(m), m.x, ...(m.files ?? []).map((f) => f.n)].find((s) => s?.toLowerCase().includes(q.toLowerCase())) ?? flat(m); return ['m' + m.id, `<button class="row" data-a="hit" data-id="${m.id}">${face(c)}<span class="in"><span class="a"><b class="cut">${esc(c.n)}</b><time>${when(m.t)}</time></span><span class="z"><span class="pv cut">${c.k === 'group' || mine(m) ? esc(name(m)) + t(': ') : ''}${marked(hit.replace(/\s+/g, ' '), q)}</span></span></span></button>`] }),
+      ...(hits && !hits.length && !cs.length ? [['none', `<div class="none part"><b>${t('Nothing found')}</b><span>${t('No person, project, message or file has “%s” in it.', esc(q))}</span></div>`]] : []),
     ])
     draw()
-    const found = await host.find(q).catch(() => [])
-    if (mineNow === asked && stack.length < 2 || wide) { take({ msgs: found }, true); draw(found.map((m) => msgs.get(m.id))) }
+    const hits = (await host.find(q).catch(() => [])).filter((m) => chats.has(m.c))
+    if (mineNow !== asked || stack.length > 1 && !wide) return
+    // These stand alone: between them and what is known of the conversation there may be more
+    hits.forEach((m) => found.set(m.id, m)); draw(hits)
   }
 
   // ---- A conversation
@@ -141,12 +144,12 @@ const Baton = (root, host) => {
   const file = (f, i, id) => { const dot = f.n.lastIndexOf('.'), cut = Math.max(0, (dot > 0 ? dot : f.n.length) - 3); return `<button type="button" class="fl" data-a="file" data-id="${id}" data-i="${i}">${badge(f.n)}<span class="in"><span class="nme"><span>${esc(f.n.slice(0, cut))}</span><span>${esc(f.n.slice(cut))}</span></span><small>${bytes(f.s)}</small></span></button>` }
   const quote = (m, tag = 'button') => { const p = people[m.f]; return `<${tag} class="q ${mine(m) ? '' : 'c' + (p?.h ?? 7)}" ${tag === 'button' ? `data-a="jump" data-id="${m.id}"` : ''}><b class="cut">${esc(name(m))}</b><span class="cut">${esc(flat(m))}</span></${tag}>` }
   function bubble(m, c, first, final) {
-    const my = mine(m), crowd = c.k === 'group' && !my, pics = (m.files ?? []).filter((f) => f.pic), docs = (m.files ?? []).filter((f) => !f.pic), re = m.re && msgs.get(m.re)
+    const my = mine(m), crowd = c.k === 'group' && !my, pics = (m.files ?? []).filter((f) => f.pic), docs = (m.files ?? []).filter((f) => !f.pic), re = m.re && (msgs.get(m.re) ?? (m.q && { ...m.q, id: m.re, c: m.c }))
     const foot = `<span class="ft ${docs.length || !m.x && !m.h ? 'own' : ''}"><time>${clock(m.t)}</time>${my ? ticks(m) : ''}</span>`
     const side = crowd ? (final ? face(people[m.f] ?? { n: name(m) }, m.ai) : '<span class="gap"></span>') : ''
     if (m.gone) return `<div class="m gone ${my ? 'me' : ''} ${first ? 'a' : ''} ${final ? 'z' : ''}" data-id="${m.id}">${side}<div class="b">${esc(flat(m))}</div></div>`
     const open = !my && c.k !== 'group' || m.hand ? choices(m, c) : ''
-    return `<div class="m ${my ? 'me' : ''} ${first ? 'a' : ''} ${final ? 'z' : ''}" data-id="${m.id}">${side}${m.fail ? `<button class="bad" data-a="again" data-id="${m.id}" aria-label="${t('Not sent. Send again')}" title="${t('Not sent. Send again')}">${icon.bad}</button>` : ''}<div class="b ${m.long && !m.wide ? 'long' : ''}"><div class="bd ${docs.length || !m.x && !m.h ? '' : 'run'}">${my ? `<span class="sr">${t('You')}${t(': ')}</span>` : ''}${crowd && first ? `<span class="nm c${people[m.f]?.h ?? 7} cut">${esc(name(m))}</span>` : ''}${re ? quote(re) : ''}${pics.map((f) => `<button class="pic" data-a="pic" data-id="${m.id}" data-i="${m.files.indexOf(f)}" aria-label="${t('See the picture')}">${f.svg ?? `<img src="${esc(f.url)}" alt="${esc(f.n)}" ${f.w ? `width="${f.w}" height="${f.h}"` : ''} loading="lazy">`}</button>`).join('')}${m.x || m.h ? `<div class="x ${m.h ? 'md' : ''}">${words(m)}</div>` : ''}${m.long && !m.wide ? `<button class="more" data-a="unfold" data-id="${m.id}">${t('Read more')}</button>` : ''}${docs.map((f) => file(f, m.files.indexOf(f), m.id)).join('')}${foot}</div>${open}</div><button class="mm" data-a="menu" data-id="${m.id}" aria-label="${t('More about this message')}" aria-haspopup="menu">${icon.down}</button></div>`
+    return `<div class="m ${my ? 'me' : ''} ${first ? 'a' : ''} ${final ? 'z' : ''}" data-id="${m.id}">${side}${m.fail ? `<button class="bad" data-a="again" data-id="${m.id}" aria-label="${t('Not sent. Send again')}" title="${t('Not sent. Send again')}">${icon.bad}</button>` : ''}<div class="b ${m.long && !m.wide ? 'long' : ''}"><div class="bd ${docs.length || !m.x && !m.h ? '' : 'run'}">${my ? `<span class="sr">${t('You')}${t(': ')}</span>` : ''}${first && (crowd || m.ai && c.k !== 'ai') ? `<span class="nm c${people[m.f]?.h ?? 7} cut">${esc(name(m))}</span>` : ''}${re ? quote(re) : ''}${pics.map((f) => `<button class="pic" data-a="pic" data-id="${m.id}" data-i="${m.files.indexOf(f)}" aria-label="${t('See the picture')}">${f.svg ?? `<img src="${esc(f.url)}" alt="${esc(f.n)}" ${f.w ? `width="${f.w}" height="${f.h}"` : ''} loading="lazy">`}</button>`).join('')}${m.x || m.h ? `<div class="x ${m.h ? 'md' : ''}">${words(m)}</div>` : ''}${m.long && !m.wide ? `<button class="more" data-a="unfold" data-id="${m.id}">${t('Read more')}</button>` : ''}${docs.map((f) => file(f, m.files.indexOf(f), m.id)).join('')}${foot}</div>${open}</div><button class="mm" data-a="menu" data-id="${m.id}" aria-label="${t('More about this message')}" aria-haspopup="menu">${icon.down}</button></div>`
   }
   // Buttons only where the program does something for the person: hand the work to their AI, or tell a stopped AI how to go on
   const choices = (m, c) => {
@@ -156,29 +159,29 @@ const Baton = (root, host) => {
   }
   function talk(c) {
     const box = $('.msgs'); if (!box) return
-    const l = of(c.id), days = []
+    const l = c.waiting ? [] : of(c.id), days = []
     const joined = (a, b) => a && b && a.f === b.f && !a.ai === !b.ai && b.t - a.t < 3e5 && day(a.t) === day(b.t) && !a.gone && !b.gone && b.id !== mark
     l.forEach((m, i) => {
       const d = day(m.t)
-      if (days.at(-1)?.[0] !== 'd' + d) days.push(['d' + d, '<section style="display:flex;flex-direction:column"></section>', [['day', `<p class="day">${dayName(m.t)}</p>`]]])
+      if (days.at(-1)?.[0] !== 'd' + d) days.push(['d' + d, '<section></section>', [['day', `<p class="day">${dayName(m.t)}</p>`]]])
       const its = days.at(-1)[2]
       if (m.id === mark) its.push(['fresh', `<p class="fresh">${t('New messages')}</p>`])
       its.push([m.id, bubble(m, c, !joined(l[i - 1], m), !joined(m, l[i + 1]))])
     })
-    if (!l.length) days.push(['none', c.waiting ? ghosts() : `<div class="none">${face(c)}<b>${esc(c.n)}</b><span>${c.k === 'ai' ? t('Open Claude Code, Codex or Cursor once on a computer with Baton. It connects by itself and then writes here.') : c.k === 'group' ? t('%s and you see everything here.', esc(names(c))) : t('Only the two of you see what is written here.')}</span></div>`])
+    if (!l.length) days.push(['none', c.waiting ? ghosts() : `<div class="none">${face(c)}<b>${esc(c.n)}</b><span>${c.k === 'ai' ? t('Open Claude Code, Codex or Cursor once on a computer with Baton. It connects by itself and then writes here.') : c.shut ? t('%s is not on the team any more.', esc(c.n)) : c.k === 'group' ? t('%s and you see everything here.', esc(names(c))) : t('Only the two of you see what is written here.')}</span>${c.k === 'ai' && !host.computer && host.start ? `<button class="btn" data-a="page" data-id="ai">${t('Connect my AI')}</button>` : ''}</div>`])
     patch(box, days)
     const net = $('.log .net'); if (net) net.hidden = !off
     if (pin) bottom(); see()
   }
-  const ghosts = () => `<div class="ghost" style="flex:1;display:flex;flex-direction:column;justify-content:flex-end">${[58, 74, 40, 66].map((w, i) => `<div class="m a ${i === 2 ? 'me' : ''}"><div class="b" style="width:${w}%"><i style="width:92%;margin:6px 0"></i><i style="width:60%;margin:6px 0"></i></div></div>`).join('')}</div>`
+  const ghosts = () => `<div class="ghost">${[0, 1, 2, 3].map((i) => `<div class="m a ${i === 2 ? 'me' : ''}"><div class="b"><i></i><i></i></div></div>`).join('')}</div>`
   const names = (c) => new Intl.ListFormat(host.lang, { type: 'conjunction' }).format(c.who.filter((u) => u !== me).map((u) => people[u]?.n ?? u))
-  const conversation = (c) => `<section class="page log" aria-label="${esc(c.n)}"><header class="bar"><button class="ib glass" data-a="back" aria-label="${t('Back')}">${icon.back}</button><button class="who glass" data-a="page" data-id="info" data-of="${esc(c.id)}">${face(c)}<span><b class="cut">${esc(c.n)}</b>${c.k === 'group' ? `<small class="cut">${esc(c.who.filter((u) => u !== me).map((u) => people[u]?.n ?? u).concat(t('You')).join(t(', ')))}</small>` : ''}</span></button></header><p class="net" role="status" hidden>${icon.off}${t('No network')}</p><div class="scroll" tabindex="-1"><div class="msgs" role="log" aria-label="${t('Messages')}"></div></div><footer class="say"><button class="low" data-a="low" aria-label="${t('To the newest')}" hidden>${icon.down}<span class="n" hidden></span></button><div class="over2"></div><form><button type="button" class="ib add ${os === 'ios' ? 'glass' : ''}" data-a="attach" aria-label="${t('Add a photo or file')}">${icon.add}</button><textarea class="${os === 'ios' ? 'glass' : ''}" rows="1" placeholder="${t('Message')}" aria-label="${t('Message')}" enterkeyhint="${phone ? 'enter' : 'send'}"></textarea><button class="send" aria-label="${t('Send')}" disabled>${icon.send}</button></form><input type="file" multiple hidden></footer></section>`
+  const conversation = (c) => `<section class="page log" aria-label="${esc(c.n)}"><header class="bar"><button class="ib glass" data-a="back" aria-label="${t('Back')}">${icon.back}</button><button class="who glass" data-a="page" data-id="info" data-of="${esc(c.id)}">${face(c)}<span><b class="cut">${esc(c.n)}</b>${c.k === 'group' ? `<small class="cut">${esc(c.who.filter((u) => u !== me).map((u) => people[u]?.n ?? u).concat(t('You')).join(t(', ')))}</small>` : ''}</span></button></header><p class="net" role="status" hidden>${icon.off}${t('No network')}</p><div class="scroll" tabindex="-1"><div class="msgs" role="log" aria-label="${t('Messages')}"></div></div><footer class="say"${c.shut ? ' hidden' : ''}><button class="low" data-a="low" aria-label="${t('To the newest')}" hidden>${icon.down}<span class="n" hidden></span></button><div class="over2"></div><form><button type="button" class="ib add ${os === 'ios' ? 'glass' : ''}" data-a="attach" aria-label="${t('Add a photo or file')}">${icon.add}</button><textarea class="${os === 'ios' ? 'glass' : ''}" rows="1" placeholder="${t('Message')}" aria-label="${t('Message')}" enterkeyhint="${phone ? 'enter' : 'send'}"></textarea><button class="send" aria-label="${t('Send')}" disabled>${icon.send}</button></form><input type="file" multiple hidden></footer></section>`
   const cur = () => { const p = stack.at(-1); return p?.kind === 'c' ? chats.get(p.arg) : null }
   const scroller = () => stack.at(-1)?.kind === 'c' ? $('.scroll', stack.at(-1).el) : null
   const bottom = (smooth) => { const s = scroller(); s?.scrollTo({ top: s.scrollHeight, behavior: smooth ? 'smooth' : 'instant' }) }
   // Seen is what was in front of the person, not what was loaded
   function see() {
-    const c = cur(), s = scroller(); if (!c || !s) return
+    const c = cur(), s = scroller(); if (!c || !s || c.waiting) return
     const rest = s.scrollHeight - s.scrollTop - s.clientHeight
     pin = rest < 30; stick(s)
     const low = $('.low'); low.hidden = rest < 160; const n = $('.n', low); n.hidden = !c.nw.length; n.textContent = c.nw.length
@@ -186,7 +189,7 @@ const Baton = (root, host) => {
     const end = s.getBoundingClientRect().bottom - ($('.say').offsetHeight * (os === 'ios')), was = c.nw.length
     const now = c.nw.filter((id) => { const e = $(`.m[data-id="${CSS.escape(id)}"] .b`); return e && e.getBoundingClientRect().top + Math.min(e.offsetHeight, 60) <= end + 1 })
     if (!now.length) return
-    c.nw = c.nw.filter((id) => !now.includes(id)); if (now.includes(c.hit)) { c.hit = null; c.hits = 0 }
+    c.nw = c.nw.filter((id) => !now.includes(id)); if (now.includes(c.hit)) { c.hit = null; c.hits = 0; c.named = false }
     host.seen(c.id, now); if (c.nw.length !== was) list()
     n.hidden = !c.nw.length; n.textContent = c.nw.length
   }
@@ -199,7 +202,9 @@ const Baton = (root, host) => {
     if (performance.now() - moved > 1200) return
     s.classList.add('moved', 'scrolling'); clearTimeout(still); still = setTimeout(() => s.classList.remove('scrolling'), 900)
   }
-  function jump(id) {
+  async function jump(id) {
+    const c = cur()
+    if (!msgs.has(id)) { if (!await reach(c, id) || cur() !== c) return; talk(c) }
     const e = $(`.m[data-id="${CSS.escape(id)}"]`), s = scroller(); if (!e) return
     pin = false
     s.scrollTo({ top: s.scrollTop + e.getBoundingClientRect().top - s.getBoundingClientRect().top - Math.max(90, (s.clientHeight - e.offsetHeight) / 3), behavior: 'smooth' })
@@ -229,7 +234,7 @@ const Baton = (root, host) => {
     typed(); $('.say textarea').focus()
   }
   function send(c, x, o = {}) {
-    const m = { id: host.id(), c: c.id, f: me, t: host.now(), x, wait: true, ...o }
+    const m = { id: host.id(), c: c.id, f: me, t: Math.max(host.now(), at(c) + 1), x, wait: true, ...o }
     if (c.k === 'group') { const at = c.who.filter((u) => u !== me && x.includes('@' + people[u].n)); if (at.length) m.at = at }
     pin = true; mark = null
     take({ msgs: [m] }); $(`.m[data-id="${CSS.escape(m.id)}"]`)?.classList.add('sent')
@@ -262,8 +267,8 @@ const Baton = (root, host) => {
     shut = (quiet) => { veil.classList.add('gone'); setTimeout(() => veil.remove(), 140); row?.classList.remove('held'); shut = null; if (!quiet) (!phone && cur() ? $('.say textarea') : was)?.focus?.({ preventScroll: true }) }
   }
   function about(id, from, point) {
-    const m = msgs.get(id), c = chats.get(m.c); if (m.gone) return
-    menu([['reply', icon.reply, t('Reply')], ...(m.x ? [['copy', icon.copy, t('Copy')]] : []), ...(mine(m) && !m.wait && !m.fail && c.k !== 'ai' ? [['seenby', icon.eye, c.k === 'group' ? t('Seen by') : t('When it was seen')]] : []), ...(mine(m) && c.k !== 'ai' ? [['unsay', icon.undo, t('Take back')]] : [])], from, m, point)
+    const m = get(id), c = chats.get(m.c); if (m.gone) return
+    menu([['reply', icon.reply, t('Reply')], ...(m.x ? [['copy', icon.copy, t('Copy')]] : []), ...(mine(m) && !m.wait && !m.fail && c.k !== 'ai' ? [['seenby', icon.eye, c.k === 'group' ? t('Seen by') : t('When it was seen')]] : []), ...(mine(m) && (m.wait || m.fail || c.k !== 'ai' && !m.fixed) ? [['unsay', icon.undo, t('Take back')]] : [])], from, m, point)
   }
 
   // ---- Pages about something
@@ -273,21 +278,22 @@ const Baton = (root, host) => {
   const views = {
     c: (id) => conversation(chats.get(id)),
     info: (id) => {
-      const c = chats.get(id), fs = of(id).filter((m) => !m.gone).flatMap((m) => (m.files ?? []).map((f, i) => [f, i, m.id])).reverse()
-      return page(c.k === 'group' ? t('Project') : esc(c.n), `<div class="head">${face(c)}<b>${esc(c.n)}</b></div>${c.k === 'group' ? `<h3>${t('%d people', c.who.length)}</h3><div class="box">${c.who.filter((u) => u !== me).map((u) => person(u)).join('')}${person(me, '', 'div', t(' (you)'))}</div>` : ''}${fs.length ? `<h3>${t('Files')}</h3><div class="box">${fs.map(([f, i, m]) => `<div class="li nof">${file(f, i, m)}</div>`).join('')}</div>` : ''}`)
+      const c = chats.get(id), files = (l) => { const fs = l.filter((m) => !m.gone).flatMap((m) => (m.files ?? []).map((f, i) => [f, i, m.id])).reverse(); return fs.length ? `<h3>${t('Files')}</h3><div class="box">${fs.map(([f, i, m]) => `<div class="li nof">${file(f, i, m)}</div>`).join('')}</div>` : '' }
+      host.files?.(id).then((l) => { l.forEach((m) => found.set(m.id, m)); const b = $('.page .files'); if (b) b.innerHTML = files(l) }).catch(() => {})
+      return page(c.k === 'group' ? t('Project') : esc(c.n), `<div class="head">${face(c)}<b>${esc(c.n)}</b></div>${c.k === 'group' ? `<h3>${t('%d people', c.who.length)}</h3><div class="box">${c.who.filter((u) => u !== me).map((u) => person(u)).join('')}${person(me, '', 'div', t(' (you)'))}</div>` : ''}<div class="files">${files(of(id))}</div>`)
     },
     seenby: (id) => {
       const m = msgs.get(id), box = page(t('Seen by'), `<div class="box">${chats.get(m.c).who.filter((u) => u !== me).map((u) => person(u, t('Looking…'), 'div')).join('')}</div>`)
-      host.who(id).then((all) => { const b = $('.page:last-of-type .box'); if (b) b.innerHTML = all.map((w) => person(w.u, w.seen ? t('Seen %s', `${ago(w.seen) ? dayName(w.seen) + ' ' : ''}${clock(w.seen)}`) : w.got ? t('Delivered') : t('Not there yet'), 'div')).join('') }).catch(() => {})
+      host.who(id).then((all) => { const b = $('.page:last-of-type .box'); if (b) b.innerHTML = all.map((w) => person(w.u, w.seen ? t('Seen %s', `${ago(w.seen) ? dayName(w.seen) + ' ' : ''}${clock(w.seen)}`) : w.seen === 0 ? t('Seen') : w.got ? t('Delivered') : t('Not there yet'), 'div')).join('') }).catch(() => {})
       return box
     },
     project: () => page(t('New project'), `<input class="line" name="project" maxlength="80" placeholder="${t('What is the project called?')}" aria-label="${t('What is the project called?')}" autocomplete="off"><h3>${t('Who is in it')}</h3><div class="box">${Object.keys(people).filter((u) => u !== me).map((u) => `<label class="li">${face(people[u])}<span class="in cut">${esc(people[u].n)}</span><input type="checkbox" value="${u}" checked></label>`).join('')}</div><button class="btn wide" data-a="made" disabled>${t('Create')}</button>`),
     invite: () => page(t('Invite someone'), `<p class="txt">${t('Send them this link. Whoever opens it joins %s. It works once, for 48 hours.', esc(host.team))}</p><div class="box"><div class="li nof"><span class="in cut" data-fill="link">…</span></div></div><button class="btn wide" data-a="share" disabled>${phone ? icon.share + t('Send the link') : icon.copy + t('Copy the link')}</button>`),
     device: () => phone ? page(t('Use it on a computer too'), `<p class="txt">${t('Open this link on the computer and you are signed in there. It works once, for an hour.')}</p><div class="box"><div class="li nof"><span class="in cut" data-fill="link">…</span></div></div><button class="btn wide" data-a="share" disabled>${icon.share}${t('Send the link')}</button>`) :
-      page(t('Use it on a phone too'), `<div data-fill="qr" style="min-height:230px"></div><p class="txt" style="text-align:center">${t('Point the phone’s camera at it and you are signed in there. It works once, for an hour.')}</p>`),
-    ai: () => page(t('Connect my AI'), `<div class="head">${face({ k: 'ai' })}</div><p class="txt" style="text-align:center">${t('Open Claude Code, Codex or Cursor once on a computer with Baton. It connects by itself and then writes here.')}</p>`),
+      page(t('Use it on a phone too'), `<div data-fill="qr"></div><p class="txt mid">${t('Point the phone’s camera at it and you are signed in there. It works once, for an hour.')}</p>`),
+    ai: () => page(t('Connect my AI'), `<div class="head">${face({ k: 'ai' })}</div><p class="txt mid">${t('Open Claude Code, Codex or Cursor once on a computer with Baton. It connects by itself and then writes here.')}</p>`),
     install: () => page(t('Put it on the Home Screen'), `<p class="txt">${t('iPhone only lets an app on the Home Screen show notifications.')}</p><ol class="steps"><li><span>${t('Tap Share at the bottom of the browser')}</span>${icon.share}</li><li>${t('Choose “Add to Home Screen”')}</li><li>${t('Open Baton from the Home Screen')}</li></ol>`),
-    pic: (id, i) => `<section class="page" style="background:#000" aria-label="${t('Picture')}"><header class="bar" style="background:none;box-shadow:none;color:#fff"><button class="ib" style="color:#fff" data-a="back" aria-label="${t('Back')}">${icon.back}</button></header><div style="flex:1;display:grid;place-items:center;padding:0 0 40px" data-a="back">${(() => { const f = msgs.get(id).files[i]; return f.svg ? `<div style="width:100%">${f.svg}</div>` : `<img src="${esc(f.url)}" alt="${esc(f.n)}" style="max-width:100%;max-height:100%">` })()}</div></section>`,
+    pic: (id, i) => { const f = get(id).files[i]; return `<section class="page photo" aria-label="${t('Picture')}"><header class="bar"><button class="ib" data-a="back" aria-label="${t('Back')}">${icon.back}</button></header><div class="fit" data-a="back">${f.svg ?? `<img src="${esc(f.url)}" alt="${esc(f.n)}">`}</div></section>` },
   }
   const kinds = { invite: 'teammate', device: phone ? 'computer' : 'phone' }
 
@@ -301,7 +307,7 @@ const Baton = (root, host) => {
     if (wide || kind === 'c') while (stack.length > 1 && (kind === 'c')) stack.pop().el.remove()
     const el = make(views[kind](arg, o.i)), under = stack.at(-1)
     stack.push({ kind, arg, el }); root.append(el)
-    if (!o.still) host.push?.(kind, arg)
+    if (!o.still) host.push?.(kind, arg, o.i)
     if (!o.still && !quiet()) { el.classList.add('in'); under?.el.classList.add('away'); el.addEventListener('animationend', (e) => { if (e.target === el) { el.classList.remove('in'); under?.el.classList.remove('away'); cover() } }) } else cover()
     if (kind === 'c') enter(chats.get(arg), o)
     else { el.tabIndex = -1; (!phone && $('.line', el) || el).focus({ preventScroll: true }) }
@@ -324,27 +330,36 @@ const Baton = (root, host) => {
   async function enter(c, o) {
     const el = $('.say textarea'), d = write[c.id] ??= {}
     d.x ??= host.kept?.(c.id) ?? ''; el.value = d.x; typed()
+    const first = c.more && !c.asked, away = o.m && !msgs.has(o.m)
     mark = c.nw.length > 1 ? c.nw[0] : null; pin = !mark && !o.m
-    c.waiting = !log.get(c.id)?.length && !!c.more; talk(c)
-    const place = () => { const f = $('.fresh'), s = scroller(); if (o.m) jump(o.m); else if (f) { s.scrollTop += f.getBoundingClientRect().top - s.getBoundingClientRect().top - (os === 'ios' ? $('.log .bar').offsetHeight + 10 : 12) } else bottom(); see() }
+    // Until all of it is there, nothing counts as seen
+    c.waiting = away || first && (!log.get(c.id)?.length || c.nw.some((id) => !msgs.has(id))); talk(c)
+    const place = () => { const f = $('.fresh'), s = scroller(); if (o.m && msgs.has(o.m)) jump(o.m); else if (f) { s.scrollTop += f.getBoundingClientRect().top - s.getBoundingClientRect().top - (os === 'ios' ? $('.log .bar').offsetHeight + 10 : 12) } else bottom(); see() }
     place()
     if (!phone) el.focus({ preventScroll: true })
-    if (c.more && !c.asked) { c.asked = true; await older(c, true); if (cur() === c) { mark = c.nw.length > 1 || mark ? mark ?? c.nw[0] : null; talk(c); place() } }
+    if (!first && !away) return
+    await (away ? reach(c, o.m) : fill(c)); c.waiting = false
+    if (cur() === c) { talk(c); place() }
   }
-  async function older(c, first) {
-    const s = scroller(), h = s?.scrollHeight, y = s?.scrollTop
-    try { const d = await host.older(c.id, first ? null : of(c.id)[0]?.id); c.waiting = false; pin = pin && first; take(d, true); if (cur() === c) { talk(c); if (!first) s.scrollTop = y + s.scrollHeight - h } } catch { c.waiting = c.asked = false }
+  // What is known of a conversation is always its end, without a gap. This gets that, or a part from before it.
+  const fill = (c, to) => c.filling ??= (async () => {
+    try { take(await host.older(c.id, c.asked ? of(c.id)[0]?.id : null, to), true); return c.asked = true } catch { return false } finally { c.filling = null }
+  })()
+  const reach = async (c, id) => { await c.filling; return msgs.has(id) || await fill(c, id) && msgs.has(id) }
+  async function older(c) {
+    const s = scroller(), h = s.scrollHeight, y = s.scrollTop
+    if (await fill(c) && cur() === c) { pin = false; talk(c); s.scrollTop = y + s.scrollHeight - h }
   }
 
   // ---- What comes in. Messages are never taken away by it, only changed.
   function take(d, still) {
     for (const p of d.people ?? []) people[p.u] = p
-    for (const x of d.chats ?? []) chats.set(x.id, { ...chats.get(x.id), nw: [], ...x })
+    for (const x of d.chats ?? []) { const had = chats.get(x.id); if (had) Object.assign(had, x); else chats.set(x.id, { nw: [], ...x }) }
     for (const id of d.drop ?? []) { const m = msgs.get(id); if (m) { msgs.delete(id); log.set(m.c, log.get(m.c).filter((x) => x !== id)) } }
     const touched = new Set((d.chats ?? []).map((c) => c.id)), fresh = []
     for (const n of d.msgs ?? []) {
-      if (!chats.has(n.c)) continue
       const had = msgs.get(n.id), m = { ...had, ...n }
+      if (!chats.has(n.c) || n.old && !had) continue
       if (n.wait === undefined) delete m.wait
       if (n.fail === undefined) delete m.fail
       msgs.set(n.id, m); touched.add(n.c)
@@ -364,10 +379,10 @@ const Baton = (root, host) => {
   // ---- What the person does
   const act = {
     open: (e) => { const id = e.dataset.id; if (!chats.has(id) && people[id]) chats.set(id, { id, k: 'person', nw: [], ...people[id], who: [id] }); go('c', id) },
-    hit: (e) => { const m = msgs.get(e.dataset.id); go('c', m.c, { m: m.id }) },
+    hit: (e) => { const m = get(e.dataset.id); go('c', m.c, { m: m.id }) },
     back, shut: () => shut(), low: () => { pin = true; mark = null; bottom(true) },
-    more: (e) => menu([['page', icon.group, t('New project'), 'project'], ['page', icon.invite, t('Invite someone'), 'invite'], ['page', phone ? icon.desk : icon.phone, phone ? t('Use it on a computer too') : t('Use it on a phone too'), 'device'], ['page', icon.star, t('Connect my AI'), 'ai'], ...(host.team2 ? [['team', icon.team, t('Team and devices')]] : [])], e),
-    page: (e) => { shut?.(true); go(e.dataset.id, e.dataset.of) }, team: () => host.team2(), hello: () => host.hello().go(),
+    more: (e) => menu([...(Object.keys(people).length > 1 ? [['page', icon.group, t('New project'), 'project']] : []), ...(host.invites === false ? [] : [['page', icon.invite, t('Invite someone'), 'invite']]), ['page', phone ? icon.desk : icon.phone, phone ? t('Use it on a computer too') : t('Use it on a phone too'), 'device'], ['page', icon.star, t('Connect my AI'), 'ai'], ...(host.team2 ? [['team', icon.team, t('Team and devices')]] : [])], e),
+    page: (e) => { shut?.(true); if (e.dataset.id === 'ai' && host.start) host.start(); else go(e.dataset.id, e.dataset.of) }, team: () => host.team2(), hello: () => host.hello().go(),
     clear: () => { const i = $('.home input'); i.value = ''; i.focus(); search() },
     jump: (e) => jump(e.dataset.id), menu: (e) => about(e.dataset.id, os === 'mac' || os === 'win' ? e : $('.b', e.parentNode)),
     unfold: (e) => { pin = false; msgs.get(e.dataset.id).wide = true; talk(cur()) },
@@ -380,7 +395,7 @@ const Baton = (root, host) => {
     pick: (e) => { const m = msgs.get(e.dataset.id); send(chats.get(m.c), m.opts[e.dataset.i], { picks: m.id }) },
     name: (e) => { const el = $('.say textarea'), i = el.selectionStart, head = el.value.slice(0, i).replace(/@[^\s@]*$/, '@' + people[e.dataset.id].n + ' '); el.value = head + el.value.slice(i); el.focus(); el.setSelectionRange(head.length, head.length); typed() },
     attach: () => $('.say input[type=file]').click(), drop: (e) => { draft().files.splice(e.dataset.i, 1); typed() },
-    file: (e) => host.file(msgs.get(e.dataset.id).files[e.dataset.i]), pic: (e) => go('pic', e.dataset.id, { i: e.dataset.i }),
+    file: (e) => host.file(get(e.dataset.id).files[e.dataset.i]), pic: (e) => go('pic', e.dataset.id, { i: e.dataset.i }),
     share: async (e) => { if (await host.share(e.link, phone) !== 'copied') return; const h = e.innerHTML; e.textContent = t('Copied'); setTimeout(() => { e.innerHTML = h }, 1600) },
     made: async (e) => { const p = e.closest('.page'); e.disabled = true; try { const id = await host.project($('.line', p).value.trim(), all('input:checked', p).map((x) => x.value)); go('c', id) } catch (err) { e.disabled = false; tip(err.message) } },
   }
@@ -391,13 +406,13 @@ const Baton = (root, host) => {
     if (m && e.closest('.b')) { ev.preventDefault(); if (!phone) about(m.dataset.id, { getBoundingClientRect: () => new DOMRect(ev.clientX, ev.clientY, 0, 0), closest: () => m }, true) } else if (host.shell || shut) { ev.preventDefault(); shut?.() }
   })
   root.addEventListener('submit', (ev) => { ev.preventDefault(); submit() })
-  root.addEventListener('input', (ev) => { const e = ev.target; if (e.matches('.say textarea')) { picked = 0; typed() } else if (e.type === 'search') search(); else if (e.closest('.info')) { const p = e.closest('.page'); $('[data-a=made]', p).disabled = !$('.line', p).value.trim() || !$('input:checked', p) } })
+  root.addEventListener('input', (ev) => { const e = ev.target; if (e.matches('.say textarea')) { picked = 0; typedAt = performance.now(); typed() } else if (e.type === 'search') search(); else if (e.closest('.info')) { const p = e.closest('.page'); $('[data-a=made]', p).disabled = !$('.line', p).value.trim() || !$('input:checked', p) } })
   root.addEventListener('change', (ev) => { if (ev.target.type === 'file') { add(ev.target.files); ev.target.value = '' } })
   root.addEventListener('paste', (ev) => { const f = ev.clipboardData?.files; if (f?.length && cur()) { ev.preventDefault(); add(f) } })
   root.addEventListener('dragover', (ev) => { if (!cur() || !ev.dataTransfer.types.includes('Files')) return; ev.preventDefault(); if (!$('.over')) stack.at(-1).el.append(make(`<div class="over">${t('Drop it to add it')}</div>`)) })
   root.addEventListener('dragleave', (ev) => { if (!ev.relatedTarget || !root.contains(ev.relatedTarget)) $('.over')?.remove() })
   root.addEventListener('drop', (ev) => { $('.over')?.remove(); if (!cur() || !ev.dataTransfer.files.length) return; ev.preventDefault(); add(ev.dataTransfer.files) })
-  root.addEventListener('scroll', (ev) => { const s = ev.target; if (s.parentNode === stack[0].el && os === 'ios') $('.top').classList.toggle('slid', s.scrollTop > 34); if (s !== scroller()) return; see(); const c = cur(); if (s.scrollTop < 300 && c.more && c.asked && !c.busy) { c.busy = true; older(c).finally(() => { c.busy = false }) } }, true)
+  root.addEventListener('scroll', (ev) => { const s = ev.target; if (s.parentNode === stack[0].el && os === 'ios') $('.top').classList.toggle('slid', s.scrollTop > 34); if (s !== scroller()) return; see(); const c = cur(); if (s.scrollTop < 300 && c.more && c.asked && !c.filling) older(c) }, true)
   root.addEventListener('load', () => { if (pin) bottom() }, true)
   root.addEventListener('keydown', (ev) => {
     if (ev.isComposing || ev.keyCode === 229) return
@@ -438,5 +453,7 @@ const Baton = (root, host) => {
   }).observe(root)
   const grow = new ResizeObserver(() => { const s = $('.say'); if (s && os === 'ios') s.parentNode.style.setProperty('--foot', s.offsetHeight + 4 + 'px'); if (pin) bottom() })
   new MutationObserver(() => { const s = $('.say'); if (s && !s.watched) { s.watched = true; grow.observe(s) } }).observe(root, { childList: true })
-  return { take, go, pop, tip, list, count, menu, see: () => { if (cur()) talk(cur()) }, line: (on) => { off = !on; list(); if (cur()) talk(cur()) }, get at() { const p = stack.at(-1); return { kind: p.kind, arg: p.arg } }, get unsent() { return [...msgs.values()].filter((m) => m.wait || m.fail) }, msg: (id) => msgs.get(id) }
+  // What somebody will most likely open is there before they do
+  const ready = async () => { for (const c of [...chats.values()].filter((c) => c.more && !c.asked).sort((a, b) => !!b.nw.length - !!a.nw.length || at(b) - at(a)).slice(0, 8)) if (!await fill(c)) return }
+  return { take, go, pop, tip, list, count, menu, ready, shut: () => !!shut && (shut(), true), get busy() { return !!cur() && (!!draft().files?.length || performance.now() - typedAt < 5000) }, see: () => { if (cur()) talk(cur()) }, line: (on) => { off = !on; list(); if (cur()) talk(cur()) }, get at() { const p = stack.at(-1); return { kind: p.kind, arg: p.arg } }, get unsent() { return [...msgs.values()].filter((m) => m.wait || m.fail) }, msg: (id) => msgs.get(id), has: (id) => chats.has(id) }
 }

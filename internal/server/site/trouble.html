@@ -1,10 +1,8 @@
 {{template "top" .}}
-<div class="{{if .Me}}narrow{{else}}split{{end}}"{{if .Data.Again}} data-again{{end}}>
-{{if not .Me}}<div class="hero dropped">{{template "track" .}}<span class="mark">Baton</span></div>{{end}}
-<div{{if not .Me}} class="say"{{end}}><h1>{{.Data.Title}}</h1><p class="lead">{{.Data.Text}}</p>
-{{if .Data.Again}}<p class="acts"><a class="btn" href="">{{t "Try again"}}</a></p>
-{{else}}{{if .Data.Ask}}<p class="acts"><button class="btn" data-share="{{t "I cannot open this page on Baton. Can you send it to me with Baton?"}}">{{t "Ask to have it sent"}}</button></p>
-<p class="fine">{{if .Phone}}{{t "This opens a message. Send it to whoever invited you."}}{{else}}{{t "This copies a message. Send it to whoever invited you."}}{{end}}</p>{{end}}
-<p class="acts"><a class="btn{{if .Data.Ask}} two{{end}}" href="/">{{if .Data.SignedIn}}{{t "See what’s waiting for you"}}{{else}}{{t "Go to the start"}}{{end}}</a></p>{{end}}</div>
+<div class="sheet"{{if .Data.Again}} data-again{{end}}>
+{{template "logo" .}}
+<h1>{{.Data.Title}}</h1>
+<p>{{.Data.Text}}</p>
+{{if .Data.Again}}<a class="btn" href="">{{t "Try again"}}</a>{{else}}<a class="btn" href="/">{{if .Data.SignedIn}}{{t "To my conversations"}}{{else}}{{t "Go to the start"}}{{end}}</a>{{end}}
 </div>
 {{template "end" .}}

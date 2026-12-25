@@ -148,7 +148,11 @@ func (p *pusher) drop(gone func(subscriber) bool) {
 
 // An open AI tool shows a notification on the computer. The phone waits this
 // long, and stays silent if the person has read it by then.
-const patience = time.Minute
+// An open page may have shown it already, and says so within a moment.
+const (
+	patience = time.Minute
+	glance   = 3 * time.Second
+)
 
 func (p *pusher) listen(ctx context.Context, user string) {
 	noticed := map[string]time.Time{}
@@ -178,17 +182,22 @@ func (p *pusher) listen(ctx context.Context, user string) {
 			continue
 		}
 		wait := time.Minute
-		if next := board.Now(user, time.Now()).Next(); !next.IsZero() {
-			wait = min(wait, max(time.Second, time.Until(next))) // something comes back
-		}
-		if fresh := p.untold(user, board.Rings(user, time.Now())); len(fresh) > 0 {
+		if fresh := p.untold(user, board.Rings(user, p.h.team())); len(fresh) > 0 {
 			hold := time.Duration(0)
+			if p.h.live.watching(user) {
+				hold = glance
+			}
 			if p.h.listening(user) {
+				hold = patience
+			}
+			if hold > 0 {
+				full := hold
+				hold = 0
 				for _, x := range fresh {
-					if _, ok := noticed[x.Key]; !ok {
-						noticed[x.Key] = time.Now()
+					if _, ok := noticed[x.Env.ID]; !ok {
+						noticed[x.Env.ID] = time.Now()
 					}
-					hold = max(hold, patience-time.Since(noticed[x.Key]))
+					hold = max(hold, full-time.Since(noticed[x.Env.ID]))
 				}
 			}
 			if hold <= 0 {
@@ -203,18 +212,18 @@ func (p *pusher) listen(ctx context.Context, user string) {
 	}
 }
 
-func (p *pusher) untold(user string, rings []client.Ring) []client.Ring {
+func (p *pusher) untold(user string, rings []*wire.Msg) []*wire.Msg {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return slices.DeleteFunc(rings, func(r client.Ring) bool { return slices.Contains(p.saved.Told[user], r.Key) })
+	return slices.DeleteFunc(rings, func(m *wire.Msg) bool { return slices.Contains(p.saved.Told[user], m.Env.ID) })
 }
 
-func (p *pusher) tell(user string, rings []client.Ring) {
+func (p *pusher) tell(user string, rings []*wire.Msg) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	all := p.saved.Told[user]
-	for _, r := range rings {
-		all = append(all, r.Key)
+	for _, m := range rings {
+		all = append(all, m.Env.ID)
 	}
 	p.saved.Told[user] = all[max(0, len(all)-1000):]
 	_ = p.save()
@@ -231,7 +240,18 @@ type notification struct {
 		Navigate string `json:"navigate"`
 		Tag      string `json:"tag,omitempty"`
 		Lang     string `json:"lang"`
+		// For the page's worker, where a notification can be answered in place.
+		Data answering `json:"data"`
 	} `json:"notification"`
+}
+
+type answering struct {
+	Talk    string   `json:"talk,omitempty"`
+	ID      string   `json:"id,omitempty"`
+	Options []string `json:"options,omitempty"` // ways to go on, for an AI that waits
+	// What the button says, and what is said when the answer could not be sent.
+	Reply  string `json:"reply,omitempty"`
+	Failed string `json:"failed,omitempty"`
 }
 
 func (p *pusher) note(lang, title, body, to, tag string, badge int) notification {
@@ -240,16 +260,24 @@ func (p *pusher) note(lang, title, body, to, tag string, badge int) notification
 	return n
 }
 
-func (p *pusher) send(ctx context.Context, user string, board *client.Board, rings []client.Ring) {
-	msgs := slices.Compact(each(rings, func(r client.Ring) *wire.Msg { return r.Msg }))
-	badge := len(board.Now(user, time.Now()).Things) // the same number as everywhere else
+func (p *pusher) send(ctx context.Context, user string, board *client.Board, rings []*wire.Msg) {
+	team := p.h.team()
+	at := slices.IndexFunc(team.Members, func(m client.Member) bool { return m.User == user })
+	if at < 0 {
+		return
+	}
 	for _, s := range p.of(user) {
-		title, body := client.Heard(msgs, p.h.team(), board, user, func(x string, a ...any) string { return translate(s.Lang, x, a...) })
-		to, tag := "/", ""
-		if len(msgs) == 1 {
-			to, tag = "/m/"+rings[0].ID, rings[0].ID
+		l := p.h.conversations(&view{Lang: s.Lang, Me: &team.Members[at], people: team.Members}, board)
+		title, body := board.HeardAll(rings, team, user, l.v.say)
+		to, tag, data := "/", "many", answering{}
+		last := rings[len(rings)-1]
+		if talk := board.TalkOf(last, user, team); !slices.ContainsFunc(rings, func(m *wire.Msg) bool { return board.TalkOf(m, user, team) != talk }) {
+			to, tag = place(talk), talk // one conversation has one notification
+			data = answering{Talk: talk, ID: last.Env.ID, Options: last.Env.Options, Reply: l.v.say("Reply"), Failed: l.v.say("Not sent")}
 		}
-		go p.deliver(ctx, s, p.note(s.Lang, title, body, to, tag, badge))
+		n := p.note(s.Lang, title, body, to, tag, l.count())
+		n.Notification.Data = data
+		go p.deliver(ctx, s, n)
 	}
 }
 
@@ -343,11 +371,11 @@ func (h *Hub) subscribe(w http.ResponseWriter, r *http.Request, v *view, auth st
 	// A test, at once: this is the moment to find out that it does not work.
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
-	if err := p.deliver(ctx, s, p.note(s.Lang, v.say("Notifications are on"), v.say("You will see this when a teammate needs you."), "/", "on", 0)); err != nil {
+	if err := p.deliver(ctx, s, p.note(s.Lang, v.say("Notifications are on"), v.say("This is how a new message looks."), "/", "on", 0)); err != nil {
 		return refuse(502, "%s", err.Error())
 	}
 	if len(p.of(s.User)) == 0 {
-		p.tell(s.User, board.Rings(s.User, time.Now())) // what is there already is on the page
+		p.tell(s.User, board.Rings(s.User, h.team())) // what is there already is on the page
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()

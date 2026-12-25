@@ -24,6 +24,8 @@ const (
 	maxText = 100_000
 	maxLine = 2_000
 	maxList = 100
+	// More ways to go on than this are no help to someone on a phone.
+	MaxOptions = 3
 )
 
 type Kind string
@@ -121,6 +123,26 @@ type Repo struct {
 	Unpushed int    `json:"unpushed,omitempty"` // commits nobody else has; -1: the whole branch
 }
 
+// Opening is a new conversation: what people call it, and who is in it besides the
+// sender. The project's name in other messages is only its Slug. Nobody in it means the whole team.
+type Opening struct {
+	Name   string   `json:"name"`
+	People []string `json:"people,omitempty"`
+}
+
+// See Envelope.In.
+const (
+	Everyone = "everyone"
+	OwnAI    = "ai"
+)
+
+// Audience is everyone who has this message, its sender included.
+func (e *Envelope) Audience() []string {
+	all := slices.Concat([]string{e.From}, e.To, e.Cc)
+	slices.Sort(all)
+	return slices.Compact(all)
+}
+
 type Envelope struct {
 	V    int    `json:"v"`
 	ID   string `json:"id"`
@@ -142,6 +164,26 @@ type Envelope struct {
 	Verdict string     `json:"verdict,omitempty"`
 	Closes  string     `json:"closes,omitempty"` // what this does to Re, see Declined
 	Repo    *Repo      `json:"repo,omitempty"`
+
+	// Where this was said, when it is not just between From and To: Everyone, in a
+	// project's conversation; OwnAI, between a person and their own AI; or the id of
+	// a conversation that somebody opened with Opens.
+	In string `json:"in,omitempty"`
+	// Who else it was sent to. They read along, and nobody waits for them.
+	Cc []string `json:"cc,omitempty"`
+	// Whom it calls by name. They hear of it.
+	Mentions []string `json:"mentions,omitempty"`
+	// The writer chose to show what Re says above this.
+	Quote bool `json:"quote,omitempty"`
+	// An AI that cannot go on by itself: the ways to go on, for its person to choose.
+	Options []string `json:"options,omitempty"`
+	// Which piece of work an AI writes about. While Step is true the work goes on, and
+	// what it says next takes the place of this.
+	Job  string `json:"job,omitempty"`
+	Step bool   `json:"step,omitempty"`
+	// This opens a conversation.
+	Opens *Opening `json:"opens,omitempty"`
+
 	// The messages this work came with, oldest first and word for word. Agents that
 	// retell work leave things out, and what must not be done goes first.
 	Passed []Envelope `json:"passed,omitempty"`
@@ -168,9 +210,9 @@ type Msg struct {
 	Seen    bool   `json:"seen"`
 	// Dealt with, without telling anyone.
 	Done bool `json:"done,omitempty"`
-	// Put off by this person: until when, by the id of what waits.
-	Later      map[string]int64 `json:"later,omitempty"`
-	ReceivedAt string           `json:"receivedAt"`
+	// Read by this person's AI, and perhaps not by them.
+	Heard      bool   `json:"heard,omitempty"`
+	ReceivedAt string `json:"receivedAt"`
 	// When it was written, if it arrived later than that.
 	SentAt string `json:"sentAt,omitempty"`
 	Files  []File `json:"files"`
@@ -462,8 +504,14 @@ func Parse(data []byte) *Envelope {
 // Names and ids are shown outside the part that is marked as a teammate's words.
 func (e *Envelope) sound() bool {
 	one := func(s string, of []string) bool { return s == "" || slices.Contains(of, s) }
-	names := slices.Concat(e.To, []string{e.From})
+	names := slices.Concat(e.To, e.Cc, e.Mentions, []string{e.From})
 	ids := []string{e.ID, e.Thread}
+	if e.In != "" && e.In != Everyone && e.In != OwnAI {
+		ids = append(ids, e.In)
+	}
+	if e.Opens != nil {
+		names = append(names, e.Opens.People...)
+	}
 	if e.Re != "" {
 		ids = append(ids, e.Re)
 	}
@@ -490,7 +538,16 @@ func Check(e *Envelope) error {
 		}
 		return nil
 	}
-	errs := []error{long("The text", e.Body, maxText)}
+	errs := []error{long("The text", e.Body, maxText), long("The name of the work", e.Job, 100)}
+	if len(e.Options) > MaxOptions {
+		errs = append(errs, fmt.Errorf("there are more than %d ways to choose from", MaxOptions))
+	}
+	for _, o := range e.Options {
+		errs = append(errs, long("A way to go on", o, 60))
+	}
+	if e.Opens != nil {
+		errs = append(errs, long("The name", e.Opens.Name, 80))
+	}
 	for i := range e.Passed {
 		errs = append(errs, Check(&e.Passed[i]))
 	}
@@ -525,3 +582,23 @@ func Check(e *Envelope) error {
 	}
 	return nil
 }
+
+// When is when it was written, by the clock of the mail server. It is the same on every copy.
+func (m *Msg) When() string {
+	if m.SentAt != "" {
+		return m.SentAt
+	}
+	return m.ReceivedAt
+}
+
+// Place is where a message is in time. Whoever has it works out the same, so one
+// person's place can be compared with another's.
+func (m *Msg) Place() string { return m.When() + " " + m.Env.At + " " + m.Env.ID }
+
+func (m *Msg) Time() time.Time {
+	at, _ := time.Parse(time.RFC3339, m.When())
+	return at
+}
+
+// Hidden is what is known about a conversation and not said in it.
+func (m *Msg) Hidden() bool { return m.Env.Opens != nil || m.Env.Closes == Withdrawn }

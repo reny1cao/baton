@@ -116,7 +116,7 @@ func TestEveryoneAgreesOnWhoOwnsATask(t *testing.T) {
 	// Someone who joined later sees all of it, as history and not as news.
 	late := newBoard(merge(nil, record))
 	same(t, late.Tasks[api].Owner, "renyi")
-	same(t, len(late.news("sam")), 0)
+	same(t, len(late.Rings("sam", team)), 0)
 	// A copy in the record cannot speak for someone else.
 	forged := *one
 	forged.From = ""
@@ -167,7 +167,7 @@ func TestAHandoffWaitsUntilSomeoneTakesIt(t *testing.T) {
 	for _, unread := range []*Msg{h, &read} {
 		for _, m := range []*Msg{msg("dana", Claim, Envelope{Re: h.Env.ID}), msg("dana", Note, Envelope{Re: h.Env.ID, Body: "No time, sorry", Closes: Declined})} {
 			same(t, len(as("dana", unread, m).waiting("dana").Handoffs), 0, string(m.Env.Kind))
-			same(t, len(as("dana", unread, m).news("dana")), 0, string(m.Env.Kind))
+			same(t, len(as("dana", unread, m).Rings("dana", team)), 0, string(m.Env.Kind))
 			same(t, len(as("alex", h, m).waiting("alex").Sent), 0, string(m.Env.Kind))
 		}
 	}
@@ -211,14 +211,10 @@ func TestWhatWasTakenBackWaitsForNobody(t *testing.T) {
 		w := as("dana", m, back).waiting("dana")
 		same(t, len(w.Questions)+len(w.Handoffs), 0)
 		same(t, len(as("alex", m, back).waiting("alex").Sent), 0)
-		same(t, as("dana", m, back).news("dana")[0].Env.ID, back.Env.ID, "only this is news")
+		same(t, len(as("dana", m, back).Rings("dana", team)), 0, "nor does it ring")
 		forged := msg("renyi", Note, Envelope{To: []string{"dana"}, Re: m.Env.ID, Closes: Withdrawn})
 		same(t, len(as("alex", m, forged).waiting("alex").Sent), 1, "only its sender can")
 	}
-	what, about := Happened(msg("alex", Note, Envelope{Re: q.Env.ID, Closes: Withdrawn}), team, as("dana", q), "dana", English)
-	same(t, []string{what, about}, []string{"Alex Kim took this back", "Which port?"})
-	what, _ = Happened(msg("dana", Note, Envelope{Re: h.Env.ID, Closes: Declined}), team, as("alex", h), "alex", English)
-	same(t, what, "Dana cannot take this")
 }
 
 func TestUnfinishedWork(t *testing.T) {

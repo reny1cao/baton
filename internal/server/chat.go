@@ -1,0 +1,978 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"hash/fnv"
+	"html/template"
+	"image"
+	_ "image/gif"
+	_ "image/jpeg"
+	_ "image/png"
+	"io"
+	"net/http"
+	"net/url"
+	"path"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/reny1cao/baton/internal/client"
+	"github.com/reny1cao/baton/internal/jmap"
+	"github.com/reny1cao/baton/internal/wire"
+)
+
+// The conversations, as the program in the browser gets them (site/app.js). It
+// draws what it is told here, and works out nothing about messages by itself.
+
+type person struct {
+	U string `json:"u"`
+	N string `json:"n"`
+	H int    `json:"h"` // their colour
+}
+
+type chat struct {
+	ID  string   `json:"id"`
+	K   string   `json:"k"` // see client.TalkKind
+	N   string   `json:"n"`
+	H   int      `json:"h"`
+	Who []string `json:"who"`
+	// What this person has not seen.
+	New []string `json:"nw"`
+	// In a group: the newest of these that is meant for them, how many of them are, and
+	// whether one calls them by name.
+	Hit   string `json:"hit"`
+	Hits  int    `json:"hits"`
+	Named bool   `json:"named"`
+	T     int64  `json:"t"`
+	// There is more than the page has. Only said together with messages.
+	More *bool `json:"more,omitempty"`
+	// With this it has all from the oldest of these messages on.
+	Asked bool `json:"asked,omitempty"`
+	// Nobody reads what would be written here.
+	Shut bool `json:"shut,omitempty"`
+}
+
+type attached struct {
+	N   string `json:"n"`
+	S   int    `json:"s"`
+	Pic bool   `json:"pic,omitempty"`
+	URL string `json:"url"`
+	W   int    `json:"w,omitempty"`
+	H   int    `json:"h,omitempty"`
+}
+
+type line struct {
+	ID    string     `json:"id"`
+	C     string     `json:"c"`
+	F     string     `json:"f"`
+	N     string     `json:"n,omitempty"` // of somebody who is not on the team
+	AI    bool       `json:"ai,omitempty"`
+	T     int64      `json:"t"`
+	X     string     `json:"x"`           // the words, to copy and to search
+	H     string     `json:"h,omitempty"` // and as they look, where that is more than text
+	Title string     `json:"title,omitempty"`
+	Re    string     `json:"re,omitempty"`
+	Q     *quoted    `json:"q,omitempty"` // that one, for a page that does not have it
+	At    []string   `json:"at,omitempty"`
+	Files []attached `json:"files,omitempty"`
+	Opts  []string   `json:"opts,omitempty"`
+	Hand  bool       `json:"hand"` // work for this person, that nobody has taken
+	Takes string     `json:"takes,omitempty"`
+	Job   string     `json:"job,omitempty"`
+	Step  bool       `json:"step,omitempty"`
+	Long  bool       `json:"long,omitempty"`
+	Gone  bool       `json:"gone"`
+	Fixed bool       `json:"fixed,omitempty"` // it cannot be taken back
+	// Of what this person or their AI sent: how many it was for, have got it, and have seen it.
+	Of   int `json:"of"`
+	Got  int `json:"got"`
+	Seen int `json:"seen"`
+	// The page may not have it, and then it need not know.
+	Old bool `json:"old,omitempty"`
+}
+
+type quoted struct {
+	F     string `json:"f"`
+	AI    bool   `json:"ai,omitempty"`
+	X     string `json:"x"`
+	Title string `json:"title,omitempty"`
+	Gone  bool   `json:"gone,omitempty"`
+}
+
+type news struct {
+	People []person `json:"people,omitempty"`
+	Chats  []chat   `json:"chats,omitempty"`
+	Msgs   []line   `json:"msgs"`
+}
+
+// looking is one person's conversations at one moment.
+type looking struct {
+	*Hub
+	v     *view
+	b     *client.Board
+	team  *client.Team
+	talks []*client.Talk
+}
+
+func (h *Hub) conversations(v *view, b *client.Board) *looking {
+	l := &looking{h, v, b, h.team(), nil}
+	l.talks = b.Talks(v.Me.User, l.team)
+	has := func(id string) bool {
+		return slices.ContainsFunc(l.talks, func(x *client.Talk) bool { return x.ID == id })
+	}
+	// One can write to everybody on the team, and to one's AI, before anything was said.
+	for _, m := range l.team.Members {
+		if m.User != v.Me.User && !has(m.User) {
+			l.talks = append(l.talks, &client.Talk{ID: m.User, Kind: client.Person, Who: []string{m.User, v.Me.User}})
+		}
+	}
+	if !has(client.AITalk) {
+		l.talks = append(l.talks, &client.Talk{ID: client.AITalk, Kind: client.MyAI, Who: []string{v.Me.User}})
+	}
+	return l
+}
+
+func (l *looking) me() string { return l.v.Me.User }
+
+func (l *looking) talk(id string) *client.Talk {
+	if i := slices.IndexFunc(l.talks, func(x *client.Talk) bool { return x.ID == id }); i >= 0 {
+		return l.talks[i]
+	}
+	return nil
+}
+
+func (l *looking) people() (out []person) {
+	for _, m := range l.team.Members {
+		p := person{m.User, m.Name, l.v.color(m.User) % 7}
+		if m.User == l.me() {
+			p.H = 7
+		}
+		out = append(out, p)
+	}
+	return
+}
+
+// canon is the name of a conversation that is the same for everyone in it.
+func (l *looking) canon(x *client.Talk) string {
+	switch x.Kind {
+	case client.Person:
+		return between(x.ID, l.me())
+	case client.MyAI:
+		return x.ID + "+" + l.me()
+	}
+	return x.ID
+}
+
+func hue(s string) int {
+	f := fnv.New32a()
+	_, _ = f.Write([]byte(s))
+	return int(f.Sum32() % 7)
+}
+
+func (l *looking) chat(x *client.Talk) chat {
+	c := chat{ID: x.ID, K: string(x.Kind), N: x.Title(l.team, l.me(), l.v.say), H: hue(x.ID), Who: x.Who, New: []string{}}
+	switch x.Kind {
+	case client.Person:
+		c.Who, c.H = []string{x.ID}, l.v.color(x.ID)%7
+		c.Shut = l.v.color(x.ID) == 8
+	case client.Group:
+		if x.Who == nil {
+			c.Who = each(l.team.Members, func(m client.Member) string { return m.User })
+		}
+	}
+	if at, err := time.Parse(time.RFC3339, x.Opened); err == nil {
+		c.T = at.UnixMilli()
+	}
+	small := strings.HasPrefix(x.ID, "g/") // a few people, all of whom are meant
+	for _, m := range x.Msgs {
+		if !l.b.Unread(m, l.me()) {
+			continue
+		}
+		c.New = append(c.New, m.Env.ID)
+		if x.Kind == client.Group && (small || l.b.Calls(m, l.me())) {
+			c.Hit = m.Env.ID
+			c.Hits++
+			c.Named = c.Named || slices.Contains(m.Env.Mentions, l.me()) || slices.Contains(m.Env.To, l.me()) && (m.Env.Kind == wire.Question || m.Env.Kind == wire.Handoff)
+		}
+	}
+	c.New = c.New[max(0, len(c.New)-most):]
+	return c
+}
+
+// lines are the messages of a conversation from one on, as the page shows them.
+func (l *looking) lines(x *client.Talk, from int) []line {
+	out := make([]line, 0, len(x.Msgs)-from)
+	key, last := l.canon(x), int64(0)
+	for i, m := range x.Msgs {
+		// The mail server counts in seconds, and what was said within one still has an order.
+		at := m.Time().UnixMilli()
+		if wrote, err := time.Parse(time.RFC3339, m.Env.At); err == nil && wrote.Truncate(time.Second).Equal(m.Time()) {
+			at = wrote.UnixMilli()
+		}
+		if at <= last {
+			at = last + 1
+		}
+		if last = at; i < from {
+			continue
+		}
+		var before *wire.Msg
+		if i > 0 {
+			before = x.Msgs[i-1]
+		}
+		y := l.line(m, before, x)
+		y.T = at
+		if m.Mine && !(x.Kind == client.MyAI && m.Env.Origin != nil) {
+			l.marks(&y, m, key, x)
+		}
+		out = append(out, y)
+	}
+	return out
+}
+
+// marks says how far a message of this person got.
+func (l *looking) marks(y *line, m *wire.Msg, key string, x *client.Talk) {
+	if x.Kind == client.MyAI {
+		y.Of = 1
+		if m.Heard {
+			y.Got, y.Seen = 1, 1
+		} else if l.listening(l.me()) {
+			y.Got = 1
+		}
+		return
+	}
+	for _, w := range l.reached(m, key) {
+		y.Of++
+		if w.Seen != nil {
+			y.Got, y.Seen = y.Got+1, y.Seen+1
+		} else if w.Got {
+			y.Got++
+		}
+	}
+}
+
+type reach struct {
+	U   string `json:"u"`
+	Got bool   `json:"got"`
+	// When: 0 if that is not known, and nil if they have not.
+	Seen *int64 `json:"seen,omitempty"`
+}
+
+func (l *looking) reached(m *wire.Msg, key string) (out []reach) {
+	for _, u := range m.Env.Audience() {
+		if u == l.me() || l.v.color(u) == 8 {
+			continue // they left the team, and nobody will look any more
+		}
+		r := reach{U: u, Got: l.live.has(u, m.Time())}
+		if at, yes := l.live.seen(key, u, m.Place()); yes {
+			when := int64(0)
+			if t, err := time.Parse(time.RFC3339, at); err == nil {
+				when = t.UnixMilli()
+			}
+			r.Got, r.Seen = true, &when
+		}
+		out = append(out, r)
+	}
+	return
+}
+
+// line is one message. before is what was said just before it.
+func (l *looking) line(m, before *wire.Msg, x *client.Talk) line {
+	e := &m.Env
+	y := line{ID: e.ID, C: x.ID, F: m.From, AI: e.Origin != nil, At: e.Mentions, Opts: e.Options, Job: e.Job, Step: e.Step}
+	if m.From == "" {
+		y.F, y.N = m.Address, m.Address
+	}
+	y.Fixed = m.Mine && !client.CanUnsay(m)
+	if y.Gone = l.b.TakenBack(e.ID) != nil; y.Gone {
+		return y
+	}
+	for n, f := range m.Files {
+		a := attached{N: f.Name, S: f.Size, URL: "/m/" + e.ID + "/" + strconv.Itoa(n)}
+		if a.Pic = slices.Contains(pictures, strings.ToLower(path.Ext(f.Name))) && f.Size <= 10<<20; a.Pic {
+			a.URL += "?look"
+			size := l.size(f.BlobID)
+			a.W, a.H = size[0], size[1]
+		}
+		y.Files = append(y.Files, a)
+	}
+	if e.Kind == wire.Handoff {
+		y.Hand = !m.Done && slices.Contains(l.b.WaitsFor(m), l.me())
+	}
+	if e.Kind == wire.Claim && strings.HasPrefix(e.Re, "h-") {
+		y.Takes = e.Re
+	}
+	if l.quotes(m, before, x) {
+		y.Re = e.Re
+		if o := l.b.ByID[e.Re]; o != nil {
+			q := quoted{F: o.From, AI: o.Env.Origin != nil, Gone: l.b.TakenBack(e.Re) != nil}
+			if !q.Gone {
+				q.Title, q.X = l.words(o)
+				if q.X = wire.Cut(q.X, 200); q.X == "" && len(o.Files) > 0 {
+					q.X = o.Files[0].Name
+				}
+			}
+			y.Q = &q
+		}
+	}
+	y.Title, y.X = l.words(m)
+	if e.Origin != nil || e.Packet != nil || y.X != e.Body {
+		y.H = string(l.html(y.X))
+	}
+	y.Long = len([]rune(y.X)) > 700 || len(strings.FieldsFunc(y.X, func(r rune) bool { return r == '\n' })) > 18
+	return y
+}
+
+// quotes is whether to show above a message what it is about. Not when that stands
+// right there, nor when it only came to be about it because it answers the last question.
+func (l *looking) quotes(m, before *wire.Msg, x *client.Talk) bool {
+	e := &m.Env
+	if e.Quote || e.Kind == wire.Claim {
+		return true
+	}
+	if e.Re == "" || before != nil && before.Env.ID == e.Re || e.Origin == nil && strings.HasPrefix(e.ID, "n-") {
+		return false
+	}
+	return slices.ContainsFunc(x.Msgs, func(o *wire.Msg) bool { return o.Env.ID == e.Re })
+}
+
+// words is a message in the reader's language: what it is called in the list, and what it says.
+func (l *looking) words(m *wire.Msg) (title, text string) {
+	e, say := &m.Env, l.v.say
+	head, words := l.b.Says(m, l.me(), say)
+	if e.Origin == nil && e.Packet == nil && head == "" {
+		return "", words
+	}
+	part := func(name, text string) string {
+		if text == "" {
+			return ""
+		}
+		return "#### " + name + "\n" + text
+	}
+	list := func(items []string) string {
+		return strings.Join(each(items, func(s string) string { return "- " + strings.ReplaceAll(s, "\n", "\n  ") }), "\n")
+	}
+	and := func(a, b string) string { return wire.Join(say(": "), a, b) }
+	parts := []string{}
+	switch e.Kind {
+	case wire.Handoff, wire.Share:
+		title = head
+		if e.Packet != nil {
+			parts = append(parts, "**"+strings.TrimSpace(e.Packet.Title)+"**")
+		}
+		parts = append(parts, e.Body)
+	case wire.Assign:
+		title = head
+		parts = append(parts, e.Body, strings.Join(each(e.Tasks, func(t wire.Task) string {
+			who := l.v.name(t.Owner)
+			if t.Reviewer != "" {
+				who += say(", ") + say("%s reviews it", l.v.name(t.Reviewer))
+			}
+			return wire.Join("\n\n", "**"+t.Title+"**\\\n"+who, t.Detail)
+		}), "\n\n"))
+	default:
+		if head != "" {
+			head = "**" + strings.ReplaceAll(head, "\n", "**\\\n**") + "**"
+		}
+		parts = append(parts, head, words)
+	}
+	if p := e.Packet; p != nil {
+		intent, context := p.Intent, p.Context
+		if e.Kind != wire.Handoff && e.Kind != wire.Share && words != e.Body {
+			intent, context = "", "" // that is what words are
+		}
+		parts = append(parts,
+			part(say("Goal"), intent),
+			part(say("Do not do this yet"), list(each(p.Stops, func(s wire.Stop) string { return and(s.Stop, s.Until) }))),
+			part(say("Where it stands"), context),
+			part(say("What comes next"), list(p.NextSteps)),
+			part(say("Finished when"), p.DoneWhen),
+			part(say("Needed by"), p.NeededBy),
+			part(say("Decided"), list(each(p.Decisions, func(d wire.Decision) string { return and(d.Decision, d.Why) }))),
+			part(say("Facts"), list(each(p.Evidence, func(f wire.Evidence) string { return and(f.Claim, f.Source) }))),
+			part(say("Tried already"), list(each(p.Tried, func(t wire.Tried) string { return and(t.What, t.Result) }))),
+			part(say("Open questions"), list(p.OpenQuestions)),
+		)
+	}
+	if r := e.Repo; r != nil && r.Missing() != "" && e.Kind == wire.Handoff {
+		missing := []string{}
+		if r.Changed > 0 {
+			missing = append(missing, say("%d changed files that are not committed", r.Changed))
+		}
+		if r.Unpushed > 0 {
+			missing = append(missing, say("%d commits that are not pushed", r.Unpushed))
+		} else if r.Unpushed < 0 {
+			missing = append(missing, say("a branch that was never pushed"))
+		}
+		parts = append(parts, part(say("Only on the sender’s computer"), list(missing)))
+	}
+	if len(e.Passed) > 0 {
+		parts = append(parts, part(say("What this work came with"), strings.Join(each(e.Passed, func(p wire.Envelope) string {
+			_, text := l.words(&wire.Msg{Env: p, From: p.From})
+			return "> **" + l.v.name(p.From) + "**\n>\n> " + strings.ReplaceAll(text, "\n", "\n> ")
+		}), "\n\n")))
+	}
+	return title, wire.Join("\n\n", parts...)
+}
+
+// html is what an AI wrote, as it is meant to look. The same text comes up each time a page asks.
+func (h *Hub) html(text string) template.HTML {
+	h.wrote.Lock()
+	defer h.wrote.Unlock()
+	out, ok := h.looks[text]
+	if !ok {
+		if len(h.looks) > 5000 {
+			clear(h.looks)
+		}
+		out = markdown(text)
+		h.looks[text] = out
+	}
+	return out
+}
+
+var pictures = []string{".png", ".jpg", ".jpeg", ".gif", ".webp"}
+
+// ---- What an open page is told ------------------------------------------------------
+
+const (
+	recent = 80  // so many of each conversation are kept up to date on an open page
+	first  = 40  // so many it gets when it opens one
+	most   = 300 // and so many when all of that is new to them
+)
+
+// note passes on how far this person has read. now is true when they are reading at this moment.
+func (l *looking) note(now bool, only string) {
+	for _, x := range l.talks {
+		if x.Kind == client.MyAI || only != "" && x.ID != only {
+			continue
+		}
+		to := ""
+		for _, m := range x.Msgs {
+			if l.b.Unread(m, l.me()) {
+				break // more than this is not certain
+			}
+			to = m.Place()
+		}
+		if to != "" {
+			l.live.saw(l.canon(x), l.me(), to, now)
+		}
+	}
+}
+
+// start is all that a page needs to show the list, and the name it asks for news with.
+func (l *looking) start() (string, news) {
+	n := news{People: l.people(), Msgs: []line{}}
+	t := &tab{told: map[string]string{}}
+	t.news("people", n.People)
+	for _, x := range l.talks {
+		c := l.chat(x)
+		t.news("c "+x.ID, c)
+		more := len(x.Msgs) > 1
+		c.More = &more
+		n.Chats = append(n.Chats, c)
+		all := l.lines(x, max(0, len(x.Msgs)-recent))
+		for i, y := range all {
+			t.news(y.ID, y)
+			if i == len(all)-1 {
+				n.Msgs = append(n.Msgs, y)
+			}
+		}
+	}
+	return l.live.open(l.me(), t.told), n
+}
+
+// since is what changed for this page after it was told the last time, and the
+// number of this portion. There is nothing when that is 0.
+func (l *looking) since(t *tab) (n news, id int) {
+	n.Msgs = []line{}
+	t.sent = append(t.sent, portion{t.n + 1, map[string]string{}})
+	if _, _, changed := t.news("people", l.people()); changed {
+		n.People = l.people()
+	}
+	for _, x := range l.talks {
+		c := l.chat(x)
+		if _, _, changed := t.news("c "+x.ID, c); changed {
+			n.Chats = append(n.Chats, c)
+		}
+		for _, y := range l.lines(x, max(0, len(x.Msgs)-recent)) {
+			if _, before, changed := t.news(y.ID, y); changed {
+				y.Old = before
+				n.Msgs = append(n.Msgs, y)
+			}
+		}
+	}
+	if len(t.sent[len(t.sent)-1].was) == 0 {
+		t.sent = t.sent[:len(t.sent)-1]
+		return n, 0
+	}
+	t.n++
+	if len(t.sent) > 50 {
+		t.gone, t.sent = t.sent[0].n, t.sent[1:]
+	}
+	return n, t.n
+}
+
+// part is the end of a conversation, or what comes before a message. With reach it goes back to that one.
+func (l *looking) part(x *client.Talk, before, reach string) news {
+	all := x.Msgs
+	at := func(id string) int { return slices.IndexFunc(all, func(m *wire.Msg) bool { return m.Env.ID == id }) }
+	from, to := max(0, len(all)-first), len(all)
+	if before != "" {
+		if to = at(before); to < 0 {
+			to = len(all)
+		}
+		from = max(0, to-first)
+	} else if i := slices.IndexFunc(all, func(m *wire.Msg) bool { return l.b.Unread(m, l.me()) }); i >= 0 {
+		from = max(0, min(from, i-5), len(all)-most)
+	}
+	if i := at(reach); i >= 0 {
+		from = max(0, min(from, i-10))
+	}
+	c, more := l.chat(x), from > 0
+	c.More, c.Asked = &more, true
+	return news{Chats: []chat{c}, Msgs: l.lines(x, from)[:to-from]}
+}
+
+func (h *Hub) board(ctx context.Context, b *client.Baton) (*client.Board, error) {
+	board, err := b.Board(ctx)
+	return board, refused(err)
+}
+
+// refused is what a person hears when something did not work. The words of the client are for them.
+func refused(err error) error {
+	switch {
+	case err == nil || jmap.Is(err, "partly"):
+		return nil
+	case jmap.Is(err, "auth"):
+		return refuse(401, "Not signed in.")
+	case jmap.Is(err, "unreachable") || jmap.Is(err, "http-502") || jmap.Is(err, "http-503") || jmap.Is(err, "http-504"):
+		return refuse(502, "The mail server is not running.")
+	}
+	return err
+}
+
+// events tells an open page what is new, for as long as it is there.
+func (h *Hub) events(w http.ResponseWriter, r *http.Request, v *view, b *client.Baton) error {
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	h.mu.Lock()
+	h.open[&cancel] = v.Me.User
+	h.mu.Unlock()
+	defer func() {
+		h.mu.Lock()
+		delete(h.open, &cancel)
+		h.mu.Unlock()
+	}()
+	head := w.Header()
+	head.Set("Content-Type", "text/event-stream")
+	head.Set("Cache-Control", "no-store")
+	head.Set("X-Accel-Buffering", "no")
+	c := http.NewResponseController(w)
+	write := func(s string) bool {
+		_, err := w.Write([]byte(s))
+		return err == nil && c.Flush() == nil
+	}
+	id := r.URL.Query().Get("tab")
+	last, err := strconv.Atoi(r.Header.Get("Last-Event-ID"))
+	if err != nil {
+		last, _ = strconv.Atoi(r.URL.Query().Get("last"))
+	}
+	t := h.live.hold(id, v.Me.User, last, cancel)
+	if t == nil { // the hub was started again, or the page slept for long
+		write("event: again\ndata: 1\n\n")
+		return nil
+	}
+	defer t.busy.Unlock()
+	defer h.live.enter(v.Me.User)()
+	for ctx.Err() == nil {
+		stir := h.live.stirred()
+		board, err := h.board(ctx, b)
+		if err != nil {
+			return nil // the browser comes back by itself
+		}
+		h.mu.Lock()
+		arrived := h.arrived
+		v.people = slices.Clone(h.state.Members)
+		h.mu.Unlock()
+		l := h.conversations(v, board)
+		l.note(false, "")
+		say := "event: here\ndata: 1\n\n"
+		if n, number := l.since(t); number > 0 {
+			data, err := json.Marshal(n)
+			if err != nil {
+				return nil
+			}
+			say = "id: " + strconv.Itoa(number) + "\ndata: " + string(data) + "\n\n"
+		}
+		if !write(say) {
+			return nil
+		}
+		h.live.tab(id, v.Me.User) // still in use
+		// Until there is mail, somebody has read something, or a device joins.
+		wait, stop := context.WithCancel(ctx)
+		go func() {
+			select {
+			case <-stir:
+				stop()
+			case <-arrived:
+				stop()
+			case <-wait.Done():
+			}
+		}()
+		b.WaitAfter(wait, 25*time.Second, board)
+		stop()
+	}
+	return nil
+}
+
+// ---- What the page does -----------------------------------------------------------------
+
+type saying struct {
+	ID    string      `json:"id"`
+	C     string      `json:"c"`
+	X     string      `json:"x"`
+	Re    string      `json:"re"`
+	At    []string    `json:"at"`
+	Files []wire.File `json:"files"`
+	Takes string      `json:"takes"`
+	Picks string      `json:"picks"`
+}
+
+// chatAPI answers what the page asks for a person's conversations. It is nil, nil when this is something else.
+func (h *Hub) chatAPI(r *http.Request, me *client.Member, readBody func(any) error) (any, error) {
+	route, q := r.Method+" "+r.URL.Path, r.URL.Query()
+	if !slices.Contains([]string{"GET /api/chat", "POST /api/send", "POST /api/seen", "POST /api/unsay", "GET /api/files", "GET /api/find", "GET /api/who", "POST /api/project"}, route) {
+		return nil, nil
+	}
+	ctx, v := r.Context(), h.view(r, me)
+	b, err := h.visit(me.User, r.Header.Get("Authorization"), h.clientIP(r))
+	if err != nil {
+		return nil, err
+	}
+	now := func() (*looking, error) {
+		board, err := h.board(ctx, b)
+		if err != nil {
+			return nil, err
+		}
+		return h.conversations(v, board), nil
+	}
+	// told is a message that was just sent, as everybody sees it.
+	told := func(e *wire.Envelope, err error) (any, error) {
+		if err = refused(err); err != nil {
+			return nil, plain(err)
+		}
+		l, err := now()
+		if err != nil {
+			return nil, err
+		}
+		for _, x := range l.talks {
+			if i := slices.IndexFunc(x.Msgs, func(m *wire.Msg) bool { return m.Env.ID == e.ID }); i >= 0 {
+				return news{Msgs: l.lines(x, i)[:1]}, nil
+			}
+		}
+		return news{Msgs: []line{}}, nil
+	}
+	switch route {
+	case "GET /api/chat":
+		l, err := now()
+		if err != nil {
+			return nil, err
+		}
+		x := l.talk(q.Get("id"))
+		if x == nil {
+			return nil, refuse(404, "Not found.")
+		}
+		return l.part(x, q.Get("before"), q.Get("to")), nil
+	case "GET /api/files":
+		l, err := now()
+		if err != nil {
+			return nil, err
+		}
+		x := l.talk(q.Get("id"))
+		if x == nil {
+			return nil, refuse(404, "Not found.")
+		}
+		return news{Msgs: slices.DeleteFunc(l.lines(x, 0), func(y line) bool { return len(y.Files) == 0 })}, nil
+	case "GET /api/find":
+		l, err := now()
+		if err != nil {
+			return nil, err
+		}
+		found := map[string]bool{}
+		for _, m := range l.b.Search(q.Get("q")) {
+			found[m.Env.ID] = true
+		}
+		n := news{Msgs: []line{}}
+		for _, x := range l.talks {
+			if !slices.ContainsFunc(x.Msgs, func(m *wire.Msg) bool { return found[m.Env.ID] }) {
+				continue
+			}
+			for _, y := range l.lines(x, 0) {
+				if found[y.ID] {
+					n.Msgs = append(n.Msgs, y)
+				}
+			}
+		}
+		slices.SortFunc(n.Msgs, func(a, b line) int { return int(min(1, max(-1, b.T-a.T))) })
+		return n, nil
+	case "GET /api/who":
+		l, err := now()
+		if err != nil {
+			return nil, err
+		}
+		m := l.b.ByID[q.Get("id")]
+		if m == nil || !m.Mine {
+			return nil, refuse(404, "Not found.")
+		}
+		x := l.talk(l.b.TalkOf(m, me.User, l.team))
+		return map[string]any{"who": l.reached(m, l.canon(x))}, nil
+	case "POST /api/seen":
+		var s struct {
+			C   string
+			IDs []string
+		}
+		if err := readBody(&s); err != nil {
+			return nil, err
+		}
+		l, err := now()
+		if err != nil {
+			return nil, err
+		}
+		x := l.talk(s.C)
+		if x == nil {
+			return nil, refuse(404, "Not found.")
+		}
+		if err := refused(b.Saw(ctx, slices.DeleteFunc(slices.Clone(x.Msgs), func(m *wire.Msg) bool { return !slices.Contains(s.IDs, m.Env.ID) }))); err != nil {
+			return nil, err
+		}
+		if l, err = now(); err != nil {
+			return nil, err
+		}
+		l.note(true, s.C)
+		return map[string]bool{"ok": true}, nil
+	case "POST /api/send":
+		var s saying
+		if err := readBody(&s); err != nil {
+			return nil, err
+		}
+		return told(b.Say(ctx, client.Said{ID: s.ID, Talk: s.C, Text: s.X, Re: s.Re, Names: s.At, Files: s.Files, Takes: s.Takes, Picks: s.Picks}))
+	case "POST /api/unsay":
+		var s struct{ ID string }
+		if err := readBody(&s); err != nil {
+			return nil, err
+		}
+		if _, err := b.Unsay(ctx, s.ID); refused(err) != nil {
+			return nil, plain(refused(err))
+		}
+		return map[string]bool{"ok": true}, nil
+	}
+	var s struct {
+		Name string
+		Who  []string
+	}
+	if err := readBody(&s); err != nil {
+		return nil, err
+	}
+	id, err := b.Begin(ctx, s.Name, s.Who)
+	if err = refused(err); err != nil {
+		return nil, plain(err)
+	}
+	l, err := now()
+	if err != nil {
+		return nil, err
+	}
+	if x := l.talk(id); x != nil {
+		return map[string]any{"id": id, "chats": []chat{l.chat(x)}}, nil
+	}
+	return nil, refuse(500, "Something went wrong on the team server.")
+}
+
+// plain is an error whose words are for the person who caused it.
+func plain(err error) error {
+	if no := (*refusal)(nil); errors.As(err, &no) {
+		return no
+	}
+	if said := (*client.Plain)(nil); errors.As(err, &said) {
+		return refuse(400, said.Sentence, said.Args...)
+	}
+	return &refusal{status: 400, message: err.Error(), format: err.Error()}
+}
+
+// size is how large a picture is, if the hub has had it in its hands.
+func (h *Hub) size(blob string) [2]int {
+	h.wrote.Lock()
+	defer h.wrote.Unlock()
+	return h.sizes[blob]
+}
+
+func (h *Hub) measure(blob string, data []byte) {
+	if c, _, err := image.DecodeConfig(bytes.NewReader(data)); err == nil && c.Width > 0 && c.Height > 0 {
+		h.wrote.Lock()
+		defer h.wrote.Unlock()
+		h.sizes[blob] = [2]int{c.Width, c.Height}
+	}
+}
+
+// upload takes one file for a message that is being written.
+func (h *Hub) upload(w http.ResponseWriter, r *http.Request) error {
+	auth := r.Header.Get("Authorization")
+	if c, err := r.Cookie(cookieName); err == nil && auth == "" {
+		if h.sameSite.Check(r) != nil {
+			return refuse(403, "This came from another website, so nothing was done.")
+		}
+		auth = "Basic " + login64(c.Value)
+		r.Header.Set("Authorization", auth)
+	}
+	if _, err := h.who(r); err != nil {
+		return err
+	}
+	name := path.Base(strings.ReplaceAll(r.URL.Query().Get("name"), "\\", "/"))
+	c := http.NewResponseController(w)
+	_ = c.SetReadDeadline(time.Now().Add(10 * time.Minute))
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 20<<20))
+	if err != nil {
+		return refuse(413, "The files are over 20 MB together. Share a link instead. Nothing was sent.")
+	}
+	_ = c.SetReadDeadline(time.Time{})
+	me, err := h.who(r) // it may have taken long, and they may have left the team since
+	if err != nil {
+		return err
+	}
+	b, err := h.visit(me.User, auth, h.clientIP(r))
+	if err != nil {
+		return err
+	}
+	f, err := b.Upload(r.Context(), name, data)
+	if err = refused(err); err != nil {
+		return plain(err)
+	}
+	h.measure(f.BlobID, data)
+	answer(w, 200, f)
+	return nil
+}
+
+// ---- The page itself ---------------------------------------------------------------------
+
+// place is where a conversation is, as an address.
+func place(id string) string {
+	return "/c/" + strings.Join(each(strings.Split(id, "/"), url.PathEscape), "/")
+}
+
+// app is the page with the conversations. Whatever address it is opened at, it
+// starts with the list, and goes from there to where the address leads.
+func (h *Hub) app(w http.ResponseWriter, r *http.Request, v *view, b *client.Baton) error {
+	board, err := h.board(r.Context(), b)
+	if err != nil {
+		return err
+	}
+	l := h.conversations(v, board)
+	l.note(false, "")
+	h.live.visited(v.Me.User)
+	open := map[string]string{}
+	p := r.URL.Path
+	if id, ok := strings.CutPrefix(p, "/m/"); ok {
+		m := board.ByID[id]
+		if t := board.Tasks[id]; t != nil {
+			m = t.History[0]
+		}
+		if m == nil {
+			return refuse(404, "Not found.")
+		}
+		open["c"], open["m"] = board.TalkOf(m, v.Me.User, l.team), m.Env.ID
+	} else if id, ok := strings.CutPrefix(p, "/c/"); ok {
+		if open["c"] = id; l.talk(id) == nil {
+			return refuse(404, "Not found.")
+		}
+	}
+	tab, n := l.start()
+	if x := l.talk(open["c"]); x != nil {
+		// It is there at once, and need not be asked for.
+		p := l.part(x, "", open["m"])
+		i := slices.IndexFunc(n.Chats, func(c chat) bool { return c.ID == x.ID })
+		n.Chats[i] = p.Chats[0]
+		n.Msgs = append(slices.DeleteFunc(n.Msgs, func(y line) bool { return y.C == x.ID }), p.Msgs...)
+	}
+	have, err := h.computers(r.Context(), v.Me.User)
+	if err != nil {
+		return err
+	}
+	words := map[string]string{}
+	if v.Lang == "zh" {
+		for _, s := range h.site.says {
+			words[s] = translate("zh", s)
+		}
+	}
+	data, err := json.Marshal(map[string]any{
+		"me": v.Me.User, "admin": v.Me.Admin, "team": v.Team, "lang": map[string]string{"zh": "zh-CN"}[v.Lang], "words": words,
+		"now": time.Now().UnixMilli(), "tab": tab, "news": n, "open": open, "push": v.Push, "computer": len(have) > 0, "local": client.IsLoopback(h.o.PublicURL), "version": h.site.mark,
+	})
+	if err != nil {
+		return err
+	}
+	v.Title, v.Data = "Baton", template.JS(data)
+	return h.render(w, 200, "app", v)
+}
+
+// now answers GET /api/now for the app on a computer. With ?seen=MARK it waits
+// until there is something else to say than what had that mark, for half a minute at most.
+func (h *Hub) now(r *http.Request, me *client.Member) (any, error) {
+	v := h.view(r, me)
+	if lang := r.URL.Query().Get("lang"); lang != "" {
+		v.Lang = map[bool]string{true: "zh", false: "en"}[strings.HasPrefix(lang, "zh")]
+	}
+	b, err := h.visit(me.User, r.Header.Get("Authorization"), h.clientIP(r))
+	if err != nil {
+		return nil, err
+	}
+	// While it waits here this computer tells the person, so the phone may hold back.
+	h.mu.Lock()
+	h.listen[me.User]++
+	h.mu.Unlock()
+	defer h.live.enter(me.User)()
+	defer func() {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		h.heard[me.User] = time.Now()
+		if h.listen[me.User]--; h.listen[me.User] <= 0 {
+			delete(h.listen, me.User)
+		}
+	}()
+	for again := false; ; again = true {
+		board, err := h.board(r.Context(), b)
+		if err != nil {
+			return nil, err
+		}
+		out := h.conversations(v, board).desk()
+		if again || out.Mark != r.URL.Query().Get("seen") {
+			return out, nil
+		}
+		b.WaitAfter(r.Context(), 25*time.Second, board)
+	}
+}
+
+// count is how many messages are for this person, and not seen: the number on the icon.
+func (l *looking) count() (n int) {
+	for _, x := range l.talks {
+		if c := l.chat(x); x.Kind == client.Group {
+			n += c.Hits
+		} else {
+			n += len(c.New)
+		}
+	}
+	return
+}
+
+func (l *looking) desk() client.Desk {
+	d := client.Desk{Count: l.count(), Rings: []client.DeskRing{}}
+	for _, m := range l.b.Rings(l.me(), l.team) {
+		title, body := l.b.Heard(m, l.team, l.me(), l.v.say)
+		d.Rings = append(d.Rings, client.DeskRing{ID: m.Env.ID, Talk: l.b.TalkOf(m, l.me(), l.team), Title: title, Body: body, Options: m.Env.Options})
+	}
+	d.Rings = d.Rings[max(0, len(d.Rings)-20):]
+	data, _ := json.Marshal(d)
+	d.Mark = sha(string(data))[:12]
+	return d
+}

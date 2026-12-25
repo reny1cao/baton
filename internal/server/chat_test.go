@@ -1,0 +1,401 @@
+package server
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"image"
+	"image/png"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/reny1cao/baton/internal/client"
+	"github.com/reny1cao/baton/internal/wire"
+)
+
+// page is a person's open page, as its program sees the hub.
+type page struct {
+	t      *testing.T
+	hub    *httptest.Server
+	cookie string
+	tab    string
+	last   string
+	state  struct {
+		Tab, Me, Team string
+		News          news
+		Open          struct{ C, M string }
+		Words         map[string]string
+	}
+}
+
+func (p *page) get(path string) (code int, text string) {
+	p.t.Helper()
+	code, text, _ = surf(p.t, "GET", p.hub.URL+path, p.cookie, "", "Sec-Fetch-Site", "same-origin")
+	return
+}
+
+func (p *page) ask(path string, what any) (code int, text string) {
+	p.t.Helper()
+	body, _ := json.Marshal(what)
+	code, text, _ = surf(p.t, "POST", p.hub.URL+path, p.cookie, string(body), "Sec-Fetch-Site", "same-origin", "Accept", "*/*")
+	return
+}
+
+func into[T any](t *testing.T, text string) (out T) {
+	t.Helper()
+	if err := json.Unmarshal([]byte(text), &out); err != nil {
+		t.Fatalf("%v: %s", err, text)
+	}
+	return
+}
+
+var stated = regexp.MustCompile(`(?s)<script type="application/json" id="state">(.*?)</script>`)
+
+func at(t *testing.T, hub *httptest.Server, user, path string) *page {
+	t.Helper()
+	p := &page{t: t, hub: hub, cookie: signedIn(t, hub, user), last: "0"}
+	p.open(path)
+	return p
+}
+
+func (p *page) open(path string) {
+	p.t.Helper()
+	code, text := p.get(path)
+	m := stated.FindStringSubmatch(text)
+	if code != 200 || m == nil {
+		p.t.Fatal(code, text)
+	}
+	p.state.Open.C, p.state.Open.M, p.state.News = "", "", news{}
+	if err := json.Unmarshal([]byte(m[1]), &p.state); err != nil {
+		p.t.Fatal(err, m[1])
+	}
+	p.tab = p.state.Tab
+}
+
+func (n news) chat(id string) *chat {
+	if i := slices.IndexFunc(n.Chats, func(c chat) bool { return c.ID == id }); i >= 0 {
+		return &n.Chats[i]
+	}
+	return nil
+}
+func (n news) line(id string) *line {
+	if i := slices.IndexFunc(n.Msgs, func(m line) bool { return m.ID == id }); i >= 0 {
+		return &n.Msgs[i]
+	}
+	return nil
+}
+
+// listen is the connection for news. until says when enough has come.
+func (p *page) listen(until func(news) bool) (all news) {
+	p.t.Helper()
+	ctx, stop := context.WithTimeout(p.t.Context(), 8*time.Second)
+	defer stop()
+	req, _ := http.NewRequestWithContext(ctx, "GET", p.hub.URL+"/events?tab="+p.tab+"&last="+p.last, nil)
+	req.Header.Set("Cookie", p.cookie)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	defer res.Body.Close()
+	lines, id, kind := bufio.NewScanner(res.Body), "", ""
+	lines.Buffer(nil, 1<<20)
+	for lines.Scan() {
+		s := lines.Text()
+		if x, ok := strings.CutPrefix(s, "id: "); ok {
+			id = x
+		} else if x, ok := strings.CutPrefix(s, "event: "); ok {
+			kind = x
+		} else if x, ok := strings.CutPrefix(s, "data: "); ok {
+			if kind == "again" {
+				p.t.Fatal("the hub does not know this page")
+			}
+			if kind == "" {
+				n := into[news](p.t, x)
+				p.last = id
+				all.Chats, all.Msgs, all.People = append(n.Chats, all.Chats...), append(n.Msgs, all.Msgs...), append(all.People, n.People...)
+			}
+		} else if s == "" {
+			if kind = ""; until(all) {
+				return
+			}
+		}
+	}
+	p.t.Error("nothing came")
+	return
+}
+
+func TestTwoPeopleWriteToEachOther(t *testing.T) {
+	_, _, hub := harbor(t)
+	renyi := at(t, hub, "renyi", "/")
+	// Everybody is there before anything was said, and so is one's AI.
+	if c := renyi.state.News.chat("alex"); c == nil || c.N != "Alex Kim" || c.K != "person" || renyi.state.News.chat("@ai") == nil || renyi.state.News.chat("renyi") != nil {
+		t.Fatalf("%+v", renyi.state.News.Chats)
+	}
+	code, text := renyi.ask("/api/send", map[string]any{"id": "n-aaaaaaaa", "c": "alex", "x": "Is it <b>live</b>?"})
+	sent := into[news](t, text).line("n-aaaaaaaa")
+	if code != 200 || sent == nil || sent.X != "Is it <b>live</b>?" || sent.H != "" || sent.Of != 1 || sent.Got != 0 || sent.Seen != 0 {
+		t.Fatal(code, text)
+	}
+	// Trying again does not say it twice.
+	if code, _ := renyi.ask("/api/send", map[string]any{"id": "n-aaaaaaaa", "c": "alex", "x": "Is it <b>live</b>?"}); code != 200 {
+		t.Error(code)
+	}
+	// Alex opens the list. It has arrived, and is not seen. (Within the same second that is not certain.)
+	time.Sleep(1100 * time.Millisecond)
+	alex := at(t, hub, "alex", "/")
+	if c := alex.state.News.chat("renyi"); c == nil || len(c.New) != 1 || len(alex.state.News.Msgs) != 1 {
+		t.Errorf("%+v %+v", c, alex.state.News.Msgs)
+	}
+	got := renyi.listen(func(n news) bool { m := n.line("n-aaaaaaaa"); return m != nil && m.Got == 1 })
+	if m := got.line("n-aaaaaaaa"); m.Seen != 0 {
+		t.Errorf("%+v", m)
+	}
+	// Alex looks at it, and answers.
+	if code, text := alex.ask("/api/seen", map[string]any{"c": "renyi", "ids": []string{"n-aaaaaaaa"}}); code != 200 {
+		t.Error(code, text)
+	}
+	renyi.listen(func(n news) bool { m := n.line("n-aaaaaaaa"); return m != nil && m.Seen == 1 && m.Old })
+	_, text = renyi.get("/api/who?id=n-aaaaaaaa")
+	if w := into[struct{ Who []reach }](t, text).Who; len(w) != 1 || w[0].U != "alex" || w[0].Seen == nil || *w[0].Seen < time.Now().Add(-time.Minute).UnixMilli() {
+		t.Error(text)
+	}
+	alex.ask("/api/send", map[string]any{"id": "n-bbbbbbbb", "c": "renyi", "x": "Yes, since noon."})
+	n := renyi.listen(func(n news) bool { return n.line("n-bbbbbbbb") != nil })
+	if c := n.chat("alex"); c == nil || !slices.Equal(c.New, []string{"n-bbbbbbbb"}) || n.line("n-bbbbbbbb").Of != 0 {
+		t.Errorf("%+v", n)
+	}
+	// Dana sees nothing of it, wherever they look.
+	dana := at(t, hub, "dana", "/")
+	if len(dana.state.News.Msgs) != 0 {
+		t.Errorf("%+v", dana.state.News.Msgs)
+	}
+	for _, path := range []string{"/m/n-aaaaaaaa", "/api/who?id=n-aaaaaaaa", "/api/chat?id=renyi%2Balex"} {
+		if code, _ := dana.get(path); code != 404 {
+			t.Error(path, code)
+		}
+	}
+	if _, text := dana.get("/api/find?q=noon"); strings.Contains(text, "noon") {
+		t.Error(text)
+	}
+	if code, _ := dana.ask("/api/unsay", map[string]string{"id": "n-aaaaaaaa"}); code != 400 {
+		t.Error(code)
+	}
+	// Renyi takes back what they said. It is gone for Alex as well.
+	if code, text := renyi.ask("/api/unsay", map[string]string{"id": "n-aaaaaaaa"}); code != 200 {
+		t.Error(code, text)
+	}
+	_, text = alex.get("/api/chat?id=renyi")
+	if m := into[news](t, text).line("n-aaaaaaaa"); m == nil || !m.Gone || m.X != "" || strings.Contains(text, "live") {
+		t.Error(text)
+	}
+}
+
+func TestWhatWasLostOnTheWayIsToldAgain(t *testing.T) {
+	mail, h, hub := harbor(t)
+	p := at(t, hub, "renyi", "/")
+	mail.deliver(wire.Envelope{ID: "n-aaaaaaaa", Kind: wire.Note, From: "alex", To: []string{"renyi"}, Body: "One"})
+	p.listen(func(n news) bool { return n.line("n-aaaaaaaa") != nil })
+	one := p.last
+	mail.deliver(wire.Envelope{ID: "n-bbbbbbbb", Kind: wire.Note, From: "alex", To: []string{"renyi"}, Body: "Two"})
+	n := p.listen(func(n news) bool { return n.line("n-bbbbbbbb") != nil })
+	if n.line("n-aaaaaaaa") != nil {
+		t.Error("what it has already came again")
+	}
+	// The phone was in a tunnel, and that never reached it.
+	p.last = one
+	n = p.listen(func(n news) bool { return n.line("n-bbbbbbbb") != nil })
+	if n.line("n-bbbbbbbb").Old || n.chat("alex") == nil {
+		t.Errorf("%+v", n)
+	}
+	// A page of somebody else, and one that the hub never heard of, start over.
+	other := at(t, hub, "dana", "/")
+	for tab, cookie := range map[string]string{p.tab: other.cookie, "nonsense": p.cookie} {
+		if _, text, _ := surf(t, "GET", hub.URL+"/events?tab="+tab, cookie, ""); !strings.Contains(text, "event: again") {
+			t.Error(text)
+		}
+	}
+	// So does a page that says it has less than the hub can tell again.
+	h.live.mu.Lock()
+	h.live.tabs[p.tab].gone = 5
+	h.live.mu.Unlock()
+	if _, text, _ := surf(t, "GET", hub.URL+"/events?tab="+p.tab+"&last=1", p.cookie, ""); !strings.Contains(text, "event: again") {
+		t.Error(text)
+	}
+}
+
+func TestAProjectWithEveryone(t *testing.T) {
+	mail, _, hub := harbor(t)
+	renyi, dana := at(t, hub, "renyi", "/"), at(t, hub, "dana", "/")
+	code, text := renyi.ask("/api/project", map[string]any{"name": "Check out", "who": []string{"alex", "dana"}})
+	made := into[struct {
+		ID    string
+		Chats []chat
+	}](t, text)
+	if code != 200 || made.ID != "p/check-out" || made.Chats[0].N != "Check out" || len(made.Chats[0].Who) != 3 {
+		t.Fatal(code, text)
+	}
+	if code, text := renyi.ask("/api/project", map[string]any{"name": "check out", "who": []string{"alex"}}); code != 400 || !strings.Contains(text, "already") {
+		t.Error(code, text)
+	}
+	if code, _ := dana.get(place(made.ID)); code != 200 {
+		t.Error(code)
+	}
+	renyi.ask("/api/send", map[string]any{"id": "n-aaaaaaaa", "c": made.ID, "x": "@Dana can you look at the numbers?", "at": []string{"dana"}})
+	n := dana.listen(func(n news) bool { return n.line("n-aaaaaaaa") != nil })
+	if c := n.chat(made.ID); c.Hit != "n-aaaaaaaa" || c.Hits != 1 || !c.Named {
+		t.Errorf("%+v", c)
+	}
+	alex := at(t, hub, "alex", place(made.ID))
+	if c := alex.state.News.chat(made.ID); c.Hit != "" || len(c.New) != 1 || alex.state.Open.C != made.ID || !c.Asked {
+		t.Errorf("%+v", c)
+	}
+	// Work for Dana, in front of the others. Only Dana can take it.
+	mail.deliver(wire.Envelope{ID: "h-aaaaaaaa", Kind: wire.Handoff, In: wire.Everyone, Project: "check-out", From: "renyi", To: []string{"dana"}, Cc: []string{"alex"},
+		Packet: &wire.Packet{Title: "Export", Intent: "One file a month", NextSteps: []string{"Split it", "Test <it>"}, Stops: []wire.Stop{{Stop: "No launch", Until: "Alex agrees"}}}, Repo: &wire.Repo{Remote: "https://github.com/a/b", Changed: 3}})
+	hand := func(p *page) *line {
+		_, text := p.get("/api/chat?id=" + url.QueryEscape(made.ID))
+		return into[news](t, text).line("h-aaaaaaaa")
+	}
+	if m := hand(dana); !m.Hand || m.Title != "[Handoff] Export" || !strings.Contains(m.H, "<strong>Export</strong>") || !strings.Contains(m.H, "Test &lt;it&gt;") || !strings.Contains(m.H, "No launch: Alex agrees") || !strings.Contains(m.H, "3 changed files") {
+		t.Errorf("%+v", m)
+	}
+	if hand(alex).Hand || hand(renyi).Hand {
+		t.Error("others could take it too")
+	}
+	if code, text := alex.ask("/api/send", map[string]any{"id": "n-cccccccc", "c": made.ID, "x": "Mine", "takes": "h-aaaaaaaa"}); code != 400 {
+		t.Error(code, text)
+	}
+	code, text = dana.ask("/api/send", map[string]any{"id": "n-dddddddd", "c": made.ID, "x": "I’ll take it.", "takes": "h-aaaaaaaa"})
+	if m := into[news](t, text); code != 200 || len(m.Msgs) != 1 || m.Msgs[0].Takes != "h-aaaaaaaa" || hand(dana).Hand {
+		t.Error(code, text)
+	}
+	// All that is in a page's program is in the reader's language.
+	renyi.cookie += "; lang=zh"
+	if renyi.open("/"); renyi.state.Words["Let my AI go on with it"] == "" || renyi.state.News.chat("@ai").N != "我的 AI" {
+		t.Error("not in Chinese")
+	}
+	if _, text := renyi.ask("/api/project", map[string]any{"name": "Check out", "who": []string{"alex"}}); !strings.Contains(text, "已经") {
+		t.Error("an error is not in Chinese:", text)
+	}
+}
+
+func TestFilesInAConversation(t *testing.T) {
+	_, _, hub := harbor(t)
+	renyi, alex := at(t, hub, "renyi", "/"), at(t, hub, "alex", "/")
+	var picture bytes.Buffer
+	_ = png.Encode(&picture, image.NewRGBA(image.Rect(0, 0, 30, 20)))
+	up := func(name, data string) wire.File {
+		t.Helper()
+		code, text, _ := surf(t, "POST", hub.URL+"/api/upload?name="+url.QueryEscape(name), renyi.cookie, data, "Sec-Fetch-Site", "same-origin")
+		if code != 200 {
+			t.Fatal(code, text)
+		}
+		return into[wire.File](t, text)
+	}
+	one, two := up("a.png", picture.String()), up(`..\x<b>.html`, "<script>1</script>")
+	if code, text := renyi.ask("/api/send", map[string]any{"id": "n-aaaaaaaa", "c": "alex", "files": []wire.File{one, two}}); code != 200 {
+		t.Fatal(code, text)
+	}
+	_, text := alex.get("/api/files?id=renyi")
+	f := into[news](t, text).Msgs[0].Files
+	if len(f) != 2 || !f[0].Pic || f[0].W != 30 || f[0].H != 20 || f[1].Pic || f[1].N != "x<b>.html" {
+		t.Fatal(text)
+	}
+	if code, data, head := surf(t, "GET", hub.URL+f[0].URL, alex.cookie, ""); code != 200 || data != picture.String() || head.Get("Content-Type") != "image/png" {
+		t.Error(code, head)
+	}
+	if _, _, head := surf(t, "GET", hub.URL+f[1].URL, alex.cookie, ""); !strings.HasPrefix(head.Get("Content-Disposition"), "attachment") || head.Get("Content-Type") != "application/octet-stream" {
+		t.Error(head)
+	}
+	if code, _, _ := surf(t, "GET", hub.URL+f[0].URL, signedIn(t, hub, "dana"), ""); code != 404 {
+		t.Error("Dana gets a file that was not for them", code)
+	}
+}
+
+func TestTheAppOnAComputerIsTold(t *testing.T) {
+	mail, _, hub := harbor(t)
+	p := at(t, hub, "renyi", "/")
+	now := func(seen string) client.Desk {
+		_, text := p.get("/api/now?lang=en&seen=" + seen)
+		return into[client.Desk](t, text)
+	}
+	mail.deliver(wire.Envelope{ID: "n-aaaaaaaa", Kind: wire.Note, From: "alex", To: []string{"renyi"}, Body: "Lunch?"})
+	mail.deliver(wire.Envelope{ID: "n-bbbbbbbb", Kind: wire.Note, In: wire.Everyone, Project: "p", From: "alex", To: []string{"renyi", "dana"}, Body: "For all"})
+	d := now("")
+	if d.Count != 1 || len(d.Rings) != 1 || d.Rings[0].Talk != "alex" || d.Rings[0].Title != "Alex Kim" || d.Rings[0].Body != "Lunch?" {
+		t.Errorf("%+v", d)
+	}
+	// It hears at once that it was seen on another device.
+	soon := make(chan client.Desk, 1)
+	go func() { soon <- now(d.Mark) }()
+	time.Sleep(100 * time.Millisecond)
+	p.ask("/api/seen", map[string]any{"c": "alex", "ids": []string{"n-aaaaaaaa"}})
+	select {
+	case d = <-soon:
+		if d.Count != 0 || len(d.Rings) != 0 {
+			t.Errorf("%+v", d)
+		}
+	case <-time.After(10 * time.Second):
+		t.Error("it was not told")
+	}
+}
+
+func TestWhoHasSeenItIsKept(t *testing.T) {
+	path := t.TempDir() + "/live.json"
+	l, err := newLive(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.saw("a+b", "a", "2026-12-25T08:00:00Z 1", false)
+	l.saw("a+b", "a", "2026-12-25T09:00:00Z 1", true)
+	l.saw("a+b", "a", "2026-12-25T07:00:00Z 1", true) // reading an old one again changes nothing
+	sent := time.Now()
+	l.visited("b")
+	if err := l.flush(); err != nil {
+		t.Fatal(err)
+	}
+	if l, err = newLive(path); err != nil {
+		t.Fatal(err)
+	}
+	for place, want := range map[string][2]bool{"2026-12-25T07:30:00Z 1": {true, false}, "2026-12-25T08:30:00Z 1": {true, true}, "2026-12-25T09:30:00Z 1": {false, false}} {
+		if at, yes := l.seen("a+b", "a", place); yes != want[0] || (at != "") != want[1] {
+			t.Error(place, at, yes)
+		}
+	}
+	if !l.has("b", sent.Add(-time.Minute)) || l.has("b", sent.Add(time.Minute)) || l.has("c", sent) {
+		t.Error("who has it")
+	}
+	leave := l.enter("c")
+	if !l.has("c", sent.Add(time.Hour)) {
+		t.Error("an open page gets everything")
+	}
+	leave()
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
+		t.Error(err, info.Mode())
+	}
+}
+
+// Taking work and taking it back at the same moment: one of the two.
+func TestTakenAndTakenBack(t *testing.T) {
+	_, h, _ := harbor(t)
+	if err := h.claim("alex", "h-bbbbbbbb", "alex", true); err != nil {
+		t.Error(err)
+	}
+	if err := h.claim("renyi", "h-bbbbbbbb", "alex", false); err == nil || !strings.Contains(err.Error(), "took this back a moment ago") {
+		t.Error("picked up after it was taken back:", err)
+	}
+	if err := h.claim("renyi", "h-cccccccc", "alex", false); err != nil {
+		t.Error(err)
+	}
+	if err := h.claim("alex", "h-cccccccc", "alex", true); err == nil || !strings.Contains(err.Error(), "picked this up a moment ago") {
+		t.Error("taken back after it was picked up:", err)
+	}
+}

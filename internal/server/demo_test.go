@@ -1,9 +1,14 @@
 package server
 
 import (
+	"bytes"
 	"fmt"
+	"image"
+	"image/color"
+	"image/png"
 	"net/http"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,13 +17,13 @@ import (
 )
 
 // TestDemo is not a test. It is a team with a day's work in it, to look at the
-// pages and at the app in the menu bar without a server. Everything is made up.
+// conversations without a server. Everything in it is made up.
 //
 //	BATON_DEMO=7999 go test -timeout 0 -run TestDemo ./internal/server
 //
-// Then http://localhost:7999 is that day, signed in as Renyi. /demo/clear leaves
-// nothing waiting, /demo/one a single thing, /demo/more brings a new question,
-// and /demo/day is where it starts.
+// Then http://localhost:7999 is that day, signed in as Lin. /demo/as/dana signs
+// this browser in as Dana, /demo/more brings a new question from Alex, and
+// /demo/step lets the AI go one step further.
 func TestDemo(t *testing.T) {
 	port := os.Getenv("BATON_DEMO")
 	if port == "" {
@@ -26,81 +31,168 @@ func TestDemo(t *testing.T) {
 	}
 	s, h, hub := harbor(t)
 	h.o.PublicURL = "http://localhost:" + port
-	h.state.Members = append(h.state.Members, client.Member{User: "mei", Name: "Mei Chen", JoinedAt: h.state.Members[0].JoinedAt})
-	s.boxes["mei"] = &postbox{}
-	n := 0
-	send := func(old time.Duration, e wire.Envelope) {
-		n++
-		s.deliver(e)
+	since := h.state.Members[0].JoinedAt
+	h.state.Team = "海港"
+	h.state.Members = []client.Member{{User: "dana", Name: "Dana", Role: "产品", JoinedAt: since}, {User: "alex", Name: "Alex", Role: "后端", Knows: []string{"支付"}, JoinedAt: since}, {User: "mei", Name: "Mei", Role: "设计", JoinedAt: since}, {User: "lin", Name: "林一", Admin: true, JoinedAt: since}}
+	s.boxes["mei"], s.boxes["lin"] = &postbox{}, &postbox{}
+
+	names := map[string]string{"dana": "Dana", "alex": "Alex", "mei": "Mei", "lin": "林一"}
+	pay, web := "p/jie-zhang", "p/guan-wang"
+	who := map[string][]string{pay: {"dana", "alex", "mei", "lin"}, web: {"dana", "mei", "lin"}}
+	type said struct {
+		id, c, f, at, x string
+		ai, step, open  bool // open: Lin has not seen it
+		re              string
+		to              []string
+		job             string
+		opts            []string
+		files           []string
+	}
+	clock := func(at string) time.Time { // "1 15:04" is yesterday, "0 9:30" today, with the day ending now
+		day, hm, _ := strings.Cut(at, " ")
+		x, _ := time.Parse("15:04", hm)
+		end, _ := time.Parse("15:04", "17:40")
+		return time.Now().Add(x.Sub(end) - map[string]time.Duration{"1": 24 * time.Hour, "2": 48 * time.Hour}[day])
+	}
+	var shot bytes.Buffer
+	img := image.NewRGBA(image.Rect(0, 0, 640, 300))
+	for i := range img.Pix {
+		img.Pix[i] = 0xf6
+	}
+	for y := 190; y < 250; y++ {
+		for x := 220; x < 420; x++ {
+			img.Set(x, y, color.RGBA{0xa8, 0x46, 0x1c, 0xff})
+		}
+	}
+	_ = png.Encode(&shot, img)
+	put := func(m said, e wire.Envelope) {
+		e.ID, e.From, e.Body, e.Re, e.Mentions, e.Options, e.Job, e.Step, e.Quote = m.id, m.f, m.x, m.re, m.to, m.opts, m.job, m.step, m.re != ""
+		if e.Kind == "" {
+			e.Kind = wire.Note
+		}
+		if m.ai {
+			e.Origin = &wire.Origin{Client: "claude-code"}
+		}
+		switch {
+		case m.c == "@ai":
+			e.In, e.To = wire.OwnAI, []string{"lin"}
+		case who[m.c] != nil:
+			e.In, e.Project = wire.Everyone, m.c[2:]
+			for _, u := range who[m.c] {
+				if u != m.f {
+					if e.Kind == wire.Handoff {
+						e.Cc = append(e.Cc, u)
+					} else {
+						e.To = append(e.To, u)
+					}
+				}
+			}
+		default:
+			if e.To = []string{m.c}; m.f != "lin" {
+				e.To = []string{"lin"}
+			}
+		}
+		if e.In == wire.OwnAI {
+			e.V, e.At, e.Thread = 1, time.Now().UTC().Format(time.RFC3339), e.ID
+			data, _ := wire.Encode(&e)
+			s.mu.Lock()
+			s.put("lin", &post{box: "sent", from: "lin", data: string(data)})
+			s.mu.Unlock()
+		} else {
+			s.deliver(e)
+		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		at := time.Now().Add(-old).UTC().Format(time.RFC3339)
 		for _, box := range s.boxes {
-			for _, p := range box.mail[max(0, len(box.mail)-1):] {
-				if p.from == e.From && p.at > at {
-					p.at = at
+			for _, p := range box.mail {
+				if !strings.Contains(p.data, `"id":"`+m.id+`"`) {
+					continue
+				}
+				if m.at != "" {
+					p.at = clock(m.at).UTC().Format(time.RFC3339)
+				}
+				p.keywords["$seen"] = m.at != "" && !m.open
+				p.keywords["baton-heard"] = true
+				for _, name := range m.files {
+					data := []byte(strings.Repeat("x", 12000+len(name)*900))
+					if strings.HasSuffix(name, ".png") {
+						data = shot.Bytes()
+					}
+					s.blobs[name] = data
+					p.files = append(p.files, obj{"type": "application/octet-stream", "name": name, "disposition": "attachment", "blobId": name, "size": len(data)})
 				}
 			}
 		}
 	}
-	zh := os.Getenv("BATON_DEMO_LANG") != "en"
-	say := func(chinese, english string) string {
-		if zh {
-			return chinese
+	for i, name := range map[string]string{pay: "结账改版", web: "官网首页"} {
+		put(said{id: "n-open" + i[2:5] + "00", c: i, f: "dana", at: "2 9:00"}, wire.Envelope{Opens: &wire.Opening{Name: name}})
+	}
+	for _, m := range []said{
+		{id: "n-day00001", c: pay, f: "dana", at: "1 16:20", x: "这周把新的结账页放上去。目标：少一步。"},
+		{id: "n-day00002", c: pay, f: "alex", at: "1 16:41", x: "支付那块我来，退款接口先让我的 AI 写。"},
+		{id: "n-day00003", c: web, f: "mei", at: "1 17:30", x: "首页的大图我换了一版，更亮一点。"},
+		{id: "n-day00004", c: "alex", f: "alex", at: "1 17:52", x: "明天见。"},
+		{id: "n-day00005", c: pay, f: "mei", at: "0 9:38", x: "@Dana 付款按钮用蓝色还是品牌红？", to: []string{"dana"}},
+		{id: "n-day00006", c: pay, f: "dana", at: "0 9:46", x: "品牌红，和官网一致。", re: "n-day00005"},
+		{id: "n-day00007", c: pay, f: "lin", at: "0 9:52", x: "早。优惠码今天我来。"},
+		{id: "n-day00008", c: pay, f: "dana", at: "0 10:10", x: "@林一 周五上线前，要不要先把优惠码入口关掉？关了少一处会出错的地方，但老客户会来问。", to: []string{"lin"}},
+		{id: "n-day00009", c: "@ai", f: "lin", at: "0 10:24", x: "把优惠码校验写了，说明在项目里。"},
+		{id: "n-day00010", c: "@ai", f: "lin", ai: true, at: "0 11:00", job: "coupon", x: "优惠码校验写完大半，卡在一处：**过期的优惠码怎么处理？**说明里没写，两种做法付的钱不一样。\n\n- **提示已过期**：让人自己删掉。多一步，但总价变了人会知道。\n- **自动去掉**：按原价继续。快一步，但有人会以为已经打了折。\n\n我倾向第一种。", opts: []string{"提示已过期", "自动去掉"}},
+		{id: "n-day00011", c: "@ai", f: "lin", at: "0 11:02", x: "提示已过期"},
+		{id: "n-day00012", c: pay, f: "alex", at: "0 11:05", x: "新的测试卡下来了。"},
+		{id: "n-day00013", c: pay, f: "mei", at: "0 11:48", x: "@林一 购物袋空着的时候，那句话你来写？一句就行。", to: []string{"lin"}},
+		{id: "n-day00014", c: pay, f: "alex", at: "0 12:15", x: "@Dana 退款要不要支持只退一部分？", to: []string{"dana"}},
+		{id: "n-day00015", c: pay, f: "dana", at: "0 12:21", x: "先不支持，只做整单退。", re: "n-day00014"},
+		{id: "n-day00016", c: web, f: "dana", at: "0 12:40", x: "新的大图好看，就用这版。"},
+		{id: "n-day00017", c: pay, f: "alex", ai: true, at: "0 13:28", x: "退款接口写好了，只做整单退。重复点两次只退一次。\n\n- 42 条测试都过\n- **还没在真的银行卡上试**", files: []string{"refund.patch"}},
+		{id: "n-day00018", c: pay, f: "dana", at: "0 13:50", x: "好，我从头走一遍。"},
+		{id: "n-day00019", c: pay, f: "lin", at: "0 14:03", x: "先关掉。给老客户的说明我来写。", re: "n-day00008"},
+		{id: "n-day00020", c: pay, f: "lin", at: "0 14:08", x: "“还没有选东西”，按钮写“去逛逛”。", re: "n-day00013"},
+		{id: "n-day00021", c: "@ai", f: "lin", ai: true, at: "0 14:30", job: "coupon", x: "优惠码校验写好了，测试都过。", files: []string{"coupon.patch"}},
+		{id: "h-day00022", c: "alex", f: "alex", at: "0 15:00", x: "报表交给你，我做到一半。", files: []string{"导出报表-做到这里.md", "orders-export.patch"}, open: true},
+		{id: "n-day00023", c: pay, f: "mei", at: "0 16:20", x: "@林一 空状态画好了。话是不是你要的意思？按钮用品牌红会不会抢？", to: []string{"lin"}, files: []string{"空状态.png"}},
+		{id: "n-day00024", c: pay, f: "lin", at: "0 16:26", x: "可以。按钮不抢，因为这时没有付款按钮。", re: "n-day00023"},
+		{id: "n-day00025", c: "dana", f: "dana", at: "0 16:40", x: "明天 10 点和财务过一遍金额，你在吗？"},
+		{id: "n-day00026", c: "dana", f: "lin", at: "0 16:42", x: "在。"},
+		{id: "n-day00027", c: "dana", f: "dana", at: "0 17:05", x: "好。顺便问一下，导出报表的金额含不含运费？", open: true},
+		{id: "n-day00028", c: "dana", f: "dana", at: "0 17:06", x: "财务那边两种都用过，我想统一成含运费。", open: true},
+		{id: "n-day00029", c: pay, f: "alex", at: "0 17:20", x: "测试环境重启完了。", open: true},
+		{id: "n-day00030", c: pay, f: "dana", at: "0 17:31", x: "@林一 老客户的说明今天能给我看一眼吗？", to: []string{"lin"}, open: true},
+	} {
+		e := wire.Envelope{}
+		if strings.HasPrefix(m.id, "h-") {
+			e.Kind = wire.Handoff
+			e.Packet = &wire.Packet{Title: "订单导出报表", Intent: "财务每月能自己导出一份订单表。", Context: "按月筛选好了。超过一万行会超时。", NextSteps: []string{"分批导出", "加一个进度条"}, Stops: []wire.Stop{{Stop: "先别上线", Until: "Dana 看过金额那一列"}}}
+			e.Repo = &wire.Repo{Remote: "https://github.com/harbor/shop", Branch: "orders-export"}
 		}
-		return english
+		put(m, e)
 	}
-	id := func(kind string) string { return fmt.Sprintf("%s-demo%04d", kind, 2000+n) }
-	me := []string{"renyi"}
-	question := func() {
-		send(50*time.Hour, wire.Envelope{ID: id("q"), Kind: wire.Question, From: "dana", To: me, Project: "login", Body: say("登录页要让人保持登录 30 天，还是每次都问？", "Should the login page keep people signed in for 30 days, or ask each time?"),
-			Packet: &wire.Packet{Context: say("银行客户的安全部门倾向每次都问，但测试时一半的人忘了密码。", "The bank's security team would rather ask each time, but half of the people forgot their password in our test.")}})
-	}
-	day := func() {
-		question()
-		send(20*time.Hour, wire.Envelope{ID: id("h"), Kind: wire.Handoff, From: "alex", To: me, Project: "checkout", Repo: &wire.Repo{Remote: "https://github.com/harbor/shop", Branch: "retry-queue"},
-			Packet: &wire.Packet{Title: say("支付重试的后半部分", "Payment retries, second half"), Intent: say("扣款失败后自动再试，但绝不能重复扣款。", "Try a failed card payment again, and never charge twice."),
-				Context: say("前半部分在分支 retry-queue 上，队列已经能跑，还差次数上限。", "The first half is on the branch retry-queue. The queue runs, the limit is missing."),
-				Stops:   []wire.Stop{{Stop: say("Dana 同意之前不要合并。", "Do not merge before Dana has agreed.")}}, NextSteps: []string{say("加上最多 3 次的上限", "Add a limit of 3 tries"), say("跑一遍压力测试", "Run the load test")}}})
-		task := id("t")
-		send(26*time.Hour, wire.Envelope{ID: id("a"), Kind: wire.Assign, From: "renyi", To: []string{"mei"}, Project: "launch", Tasks: []wire.Task{{ID: task, Title: say("落地页", "Landing page"), Owner: "mei", Reviewer: "renyi", Acceptance: say("手机和电脑上都能看", "Works on a phone and on a computer")}}})
-		send(3*time.Hour, wire.Envelope{ID: id("u"), Kind: wire.TaskUpdate, From: "mei", To: me, Project: "launch", Re: task, Thread: id("a"), Status: "ready_for_review", Body: say("做完了，手机和电脑都看过。标题还想听听你的意见。", "Done, and looked at on a phone and a computer. I would like your view on the headline.")})
-		send(5*time.Hour, wire.Envelope{ID: id("s"), Kind: wire.Share, From: "alex", To: []string{"renyi", "dana", "mei"}, Project: "checkout", Share: &wire.ShareInfo{Type: "research"}, Packet: &wire.Packet{Title: say("三家支付通道的对比", "Three payment providers compared")}})
-		send(30*time.Hour, wire.Envelope{ID: id("q"), Kind: wire.Question, From: "renyi", To: []string{"alex"}, Body: say("沙盒环境的密钥什么时候到期？", "When does the sandbox key expire?")})
-	}
-	wipe := func() {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		for user, box := range s.boxes {
-			for _, p := range box.mail {
-				s.touch(user, p)
-			}
-			box.mail = nil
+	for _, u := range []string{"dana", "alex", "mei"} {
+		for _, c := range []string{pay, between("lin", u)} {
+			h.live.saw(c, u, clock("0 16:30").UTC().Format(time.RFC3339), true)
 		}
-		h.mu.Lock()
-		defer h.mu.Unlock()
-		clear(h.visits)
+		h.live.visited(u)
 	}
-	day()
-	cookie := signedIn(t, hub, "renyi")
-	s.logins = append(s.logins, device{"mac", devicePrefix + "Renyi's MacBook Air", "renyi", "mac", h.state.Members[0].JoinedAt})
+	n, steps := 0, []string{"拿到 Alex 的订单导出报表了，在读他写到的地方。", "在写分批导出。", "分批导出写好了，在跑测试。"}
+	cookies := map[string]string{}
+	for u := range names {
+		cookies[u] = signedIn(t, hub, u)
+	}
+	s.logins = append(s.logins, device{"mac", devicePrefix + "林一的 MacBook Air", "lin", "mac", since})
 	t.Log(http.ListenAndServe("127.0.0.1:"+port, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/demo/clear":
-			wipe()
-		case "/demo/one":
-			wipe()
-			question()
-		case "/demo/day":
-			wipe()
-			day()
+		if user, ok := strings.CutPrefix(r.URL.Path, "/demo/as/"); ok {
+			w.Header().Set("Set-Cookie", cookies[user]+"; Path=/")
+			http.Redirect(w, r, "/", http.StatusSeeOther)
+			return
+		}
+		switch n++; r.URL.Path {
 		case "/demo/more":
-			send(0, wire.Envelope{ID: id("q"), Kind: wire.Question, From: "alex", To: me, Body: say("今天下午能上线吗？", "Can we go live this afternoon?")})
-		case "/demo/cookie":
-			fmt.Fprint(w, cookie)
+			put(said{id: fmt.Sprintf("n-more%04d", n), c: "alex", f: "alex", x: "今天下午能上线吗？"}, wire.Envelope{})
+		case "/demo/step":
+			put(said{id: fmt.Sprintf("n-step%04d", n), c: "@ai", f: "lin", ai: true, job: "export", step: true, x: steps[n%len(steps)]}, wire.Envelope{})
 		default:
 			if _, err := r.Cookie(cookieName); err != nil && r.Header.Get("Authorization") == "" {
-				r.Header.Add("Cookie", cookie)
+				r.Header.Add("Cookie", cookies["lin"])
 			}
 			h.ServeHTTP(w, r)
 		}

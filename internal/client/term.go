@@ -55,24 +55,6 @@ func (t *Team) paint(user, s string) string {
 	return bold(s)
 }
 
-// lane draws where a task is: the baton on its way from the owner to the reviewer.
-func (t *Team) lane(x *TaskNow, me string) string {
-	const long = 14
-	at := map[State]int{Blocked: 4, InProgress: 5, ChangesRequested: 5, InReview: 9, Done: long - 4}[x.State]
-	stick := t.paint(x.Owner, "━━") + t.paint(first(x.Reviewer, x.Owner), "━━")
-	state := map[State]string{Open: "not started", InReview: "in review", ChangesRequested: "changes wanted", Blocked: "stuck", InProgress: "under way"}[x.State]
-	if state == "" {
-		state = Words(string(x.State))
-	}
-	if x.State == InReview && x.Reviewer == me {
-		state = "with you for review"
-	}
-	if w := x.Waits(); len(w) > 0 {
-		state = "waits for " + t.Named(w[0].Owner)
-	}
-	return dim("│"+strings.Repeat("·", at)) + stick + dim(strings.Repeat("·", long-4-at)+"│") + " " + state
-}
-
 // plain leaves out what could give a terminal orders: other people wrote this.
 func plain(s string) string {
 	return strings.Map(func(r rune) rune {
@@ -83,64 +65,34 @@ func plain(s string) string {
 	}, s)
 }
 
-// forPerson is the inbox as a person reads it. AI tools get ids first and one line each.
-func (t *Team) forPerson(b *Board, w Waiting, me string) string {
+// unread is what this person has not seen, one conversation after the other.
+func (t *Team) unread(b *Board, me string) string {
 	var parts []string
-	entry := func(who, what, title, meta string) string {
-		who, what, title, meta = plain(who), plain(what), plain(title), plain(meta)
-		if what != "" {
-			return "  " + strings.Replace(what, who, t.paint(userOf(t, who), who), 1) + dim(" · "+meta) + "\n" + indent(titled(title), "  ")
+	n := 0
+	for _, x := range b.Talks(me, t) {
+		msgs := slices.DeleteFunc(slices.Clone(x.Msgs), func(m *Msg) bool { return !b.Unread(m, me) })
+		if n += len(msgs); len(msgs) == 0 {
+			continue
 		}
-		return indent(titled(title), "  ") + "\n  " + dim(meta)
-	}
-	about := func(m *Msg) string { return Join(" · ", m.Env.ID, m.Env.Project, lately(age(m))) }
-	said := func(m *Msg) string {
-		what, title := Happened(m, t, b, me, English)
-		if m.Env.Kind == Answer || m.Env.Kind == Note {
-			title = m.Env.Body
+		lines := []string{bold(plain(x.Title(t, me, English)))}
+		if hidden := len(msgs) - 5; hidden > 0 {
+			lines, msgs = append(lines, dim(fmt.Sprintf("  %d earlier", hidden))), msgs[hidden:]
 		}
-		title = unfence(flat(title))
-		if k := m.Env.Kind; (k == Claim || k == Review || k == TaskUpdate) && m.Env.Body != "" {
-			title += "\n" + unfence(Cut(flat(m.Env.Body), 140))
-		}
-		return entry(t.Named(m.From), what, title, about(m))
-	}
-	task := func(what string) func(x *TaskNow) string {
-		return func(x *TaskNow) string {
-			return entry(t.Named(x.Owner), what, unfence(x.Title), Join(" · ", x.ID, x.Project)) + "\n  " + t.lane(x, me)
-		}
-	}
-	block := func(title string, items ...[]string) {
-		if all := slices.Concat(items...); len(all) > 0 {
-			if more := len(all) - 10; more > 1 {
-				all = append(all[:10], fmt.Sprintf("  and %d more", more))
+		for _, m := range msgs {
+			who := ""
+			if x.Kind == Group {
+				who = t.paint(m.From, plain(t.Named(m.From))) + ": "
 			}
-			parts = append(parts, bold(title)+"\n\n"+strings.Join(all, "\n\n"))
+			line, words := b.Says(m, me, English)
+			lines = append(lines, "  "+who+unfence(Cut(flat(plain(Join(". ", line, words))), 200))+dim(" · "+m.Env.ID+" · "+lately(age(m))))
 		}
+		parts = append(parts, strings.Join(lines, "\n"))
 	}
-	var reviews []string
-	for _, x := range w.Reviews {
-		reviews = append(reviews, task(t.Named(x.Owner)+" wants your review")(x))
+	if n == 0 {
+		return Headline("Nothing new.")
 	}
-	if n := len(w.Questions) + len(w.Handoffs) + len(w.Reviews); n > 0 {
-		parts = append(parts, Headline(fmt.Sprintf("Waiting for you: %d", n)))
-	} else {
-		parts = append(parts, Headline("Nobody waits for you."))
-	}
-	if all := slices.Concat(each(w.Questions, said), each(w.Handoffs, said), reviews); len(all) > 0 {
-		parts = append(parts, strings.Join(all, "\n\n"))
-	}
-	block("Answers", each(w.Answers, said))
-	block("Your tasks", each(w.Tasks, task("")))
-	block("New since you last looked", each(w.Updates, said))
-	block("Waiting on others", each(w.Sent, func(m *Msg) string {
-		who, what := b.silent(m)
-		_, title := Happened(m, t, b, me, English)
-		return entry(t.Named(who[0]), t.names(who)+" "+what, unfence(flat(title)), about(m))
-	}), each(w.Given, func(x *TaskNow) string {
-		return entry(t.Named(x.Reviewer), t.Named(x.Reviewer)+" has your work to review", unfence(x.Title), Join(" · ", x.ID, x.Project))
-	}))
-	return strings.Join(parts, "\n\n") + "\n\n" + dim("Read one: "+CommandName()+" read ID     Answer: tell your AI, or "+CommandName()+" open")
+	slices.Reverse(parts) // what is newest stands last, just above where they type
+	return Headline(map[bool]string{true: "1 new message", false: fmt.Sprintf("%d new messages", n)}[n == 1]) + "\n\n" + strings.Join(parts, "\n\n") + "\n\n" + dim("Read one: "+CommandName()+" read ID     Answer: tell your AI, or "+CommandName()+" open")
 }
 
 // Row is one line of a list: what it is, and dim what to know about it.
@@ -157,41 +109,6 @@ func lately(d time.Duration) string {
 		return fmt.Sprintf("%d h ago", int(d.Hours()))
 	}
 	return ago(d)
-}
-
-// titled is a title in bold, and what was said about it.
-func titled(s string) string {
-	title, said, _ := strings.Cut(s, "\n")
-	if title = bold(wrap(title, 74)); said != "" {
-		title += "\n" + wrap(said, 74)
-	}
-	return title
-}
-
-func userOf(t *Team, name string) string {
-	if i := slices.IndexFunc(t.Members, func(m Member) bool { return m.Name == name }); i >= 0 {
-		return t.Members[i].User
-	}
-	return ""
-}
-
-func indent(s, by string) string { return by + strings.ReplaceAll(s, "\n", "\n"+by) }
-
-func wrap(s string, most int) string {
-	var b strings.Builder
-	n := 0
-	for i, w := range strings.Fields(s) {
-		if long := len([]rune(w)); i > 0 && n+1+long > most {
-			b.WriteString("\n")
-			n = 0
-		} else if i > 0 {
-			b.WriteString(" ")
-			n++
-		}
-		b.WriteString(w)
-		n += len([]rune(w))
-	}
-	return b.String()
 }
 
 // ---- The pages, from here ----------------------------------------------------------

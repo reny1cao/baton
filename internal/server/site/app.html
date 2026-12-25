@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="{{if eq .Lang "zh"}}zh-Hans{{else}}en{{end}}" class="dynamic">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<title>Baton</title>
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme:light)">
+<meta name="theme-color" content="#141312" media="(prefers-color-scheme:dark)">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="stylesheet" href="{{asset "app.css"}}">
+<link rel="icon" href="{{asset "icon.svg"}}" type="image/svg+xml">
+<link rel="apple-touch-icon" href="{{asset "icon-180.png"}}">
+<link rel="manifest" href="/app.webmanifest" crossorigin="use-credentials">
+<script src="{{asset "app.js"}}" defer></script>
+<script src="{{asset "site.js"}}" defer></script>
+</head>
+<body class="whole">
+<noscript>{{t "Baton needs JavaScript to show your conversations. Turn it on for this page."}}</noscript>
+<div id="app"></div>
+<script type="application/json" id="state">{{.Data}}</script>
+</body>
+</html>

@@ -1,39 +1,19 @@
 {{template "top" .}}
-{{$d := .Data}}{{$v := .}}
-<div class="wide">
-<div>
-<h1>{{t "Team"}}</h1>
-{{if $d.First}}{{template "invite" .}}{{end}}
-<ul class="people">{{range $d.People}}<li>{{template "face" .Face}}<div><b>{{.Name}}</b>{{if .Face.Me}} <small>{{t "you"}}</small>{{end}}{{with .Role}} <small>{{.}}</small>{{end}}
-{{if .Knows}}<p class="fine">{{t "Ask about"}}{{sp}}{{range $i, $k := .Knows}}{{if $i}}{{t ", "}}{{end}}{{$k}}{{end}}</p>{{end}}
-{{if .Face.Me}}<p class="fine"><a href="#you">{{t "Your devices and settings"}}</a></p>{{end}}
-{{range .On}}<p class="on"><a href="/m/{{.ID}}">{{.Title}}</a> <small class="at{{.Lane.At}}"><span class="state">{{.Lane.State}}</span></small></p>{{end}}</div></li>{{end}}
-{{range $d.Invites}}<li class="ghost"><span class="face c8" aria-hidden="true">…</span><div><b>{{.Name}}</b> {{if .Late}}<small>{{t "invite expired"}}</small><form method="post" action="/team/invite"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="user" value="{{.User}}"><button class="btn small two">{{t "Make a new invite"}}</button></form>{{else}}<small>{{t "invited, not here yet"}}</small><p class="fine">{{t "The invite works for another"}}{{sp}}{{left .ExpiresAt}}{{t "."}}</p><form method="post" action="/team/invite"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="user" value="{{.User}}"><button class="plain">{{t "Lost the invite? Make a new one"}}</button></form><form method="post" action="/team/invites/{{.User}}" data-sure="{{t "Cancel the invite for %s? The link stops working at once." .Name}}"><button class="plain">{{t "Cancel the invite"}}</button></form>{{end}}</div></li>{{end}}</ul>
-{{if .Me.Admin}}{{if not $d.First}}{{template "invite" .}}{{end}}{{else}}<p class="fine">{{t "Someone missing? Only these can invite people:"}}{{sp}}{{range $d.People}}{{if .Admin}}{{.Name}} {{end}}{{end}}</p>{{end}}
-</div>
-<div>
-<h2 id="you">{{t "Your devices"}}</h2>
-<ul class="devices">{{range $d.Devices}}<li><span><b>{{.Label}}</b> <small>{{if .Browser}}{{t "browser"}}{{else}}{{t "with your AI tools"}}{{end}}{{if .This}} · {{t "this one"}}{{end}} · {{t "added %s" (ago .CreatedAt)}}</small></span>{{if not .This}}<form method="post" action="/team/devices/{{.ID}}" data-sure="{{t "Remove %s? It loses access at once." .Label}}"><button class="plain">{{t "Remove"}}<span class="sr"> {{.Label}}</span></button></form>{{end}}</li>{{end}}</ul>
-<p class="acts"><button class="btn small two" id="add-phone">{{t "Add a phone"}}</button><a class="btn small two" href="/start?more">{{t "Add a computer"}}</a></p>
-<div id="phone" class="qr" hidden><svg role="img" aria-label="{{t "A code for your phone’s camera"}}"><path/></svg><p><b>{{t "Point your phone’s camera here."}}</b>{{sp}}{{t "Works once, for one hour. Only for your own phone: whoever opens it can read your messages here and answer as you."}}</p><button class="plain" data-copy="">{{t "Copy the link instead"}}</button></div>
-<p class="wrong" role="alert" id="phone-wrong" hidden></p>
-<h2>{{t "Notifications"}}</h2>{{template "alerts" .}}
-<h2>{{t "About you"}}</h2>
-<form method="post" action="/team/me" class="stack"><label for="name">{{t "Name"}}</label><input id="name" name="name" value="{{.Me.Name}}" required maxlength="80"><label for="role">{{t "What you do"}}</label><input id="role" name="role" value="{{.Me.Role}}" maxlength="80"><label for="knows">{{t "What people can ask you about, with commas between"}}</label><input id="knows" name="knows" value="{{range $i, $k := .Me.Knows}}{{if $i}}, {{end}}{{$k}}{{end}}"><button class="btn small two">{{t "Save"}}</button></form>
-<div class="last">{{template "tongue" .}}<form method="post" action="/out" data-sure="{{t "Sign out of this browser?"}}"><button class="plain">{{t "Sign out"}}</button></form></div>
-</div>
+{{$d := .Data}}
+{{template "bar" .}}
+<div class="info">
+<h2>{{t "Team"}}</h2>
+<ul class="box">{{range $d.People}}<li class="li">{{template "face" .Face}}<span class="in">{{.Name}}{{if .Face.Me}}{{t " (you)"}}{{end}}{{if .About}}<small>{{.About}}</small>{{end}}</span></li>{{end}}
+{{range $d.Invites}}<li class="li"><span class="av h7" aria-hidden="true">…</span><span class="in">{{or .Name (t "Whoever gets the link")}}<small>{{if .Late}}{{t "invite expired"}}{{else}}{{t "invited, not here yet"}}{{end}}</small></span><form method="post" action="/team/invites/{{.User}}" data-sure="{{t "Cancel this invite? The link stops working at once."}}"><button class="link">{{t "Cancel"}}</button></form></li>{{end}}</ul>
+{{if $d.Local}}<p class="txt">{{t $d.Local}}</p>{{else if not .Me.Admin}}<p class="txt">{{t "Only these can invite people:"}} {{$d.Admins}}</p>{{end}}
+
+<h2>{{t "My devices"}}</h2>
+<ul class="box">{{range $d.Devices}}<li class="li nof"><span class="in">{{.Label}}<small>{{if .This}}{{t "this one"}}{{else}}{{t "added %s" (ago .CreatedAt)}}{{end}}</small></span>{{if not .This}}<form method="post" action="/team/devices/{{.ID}}" data-sure="{{t "Remove %s? It loses access at once." .Label}}"><button class="link">{{t "Remove"}}<span class="sr"> {{.Label}}</span></button></form>{{end}}</li>{{end}}
+{{if not .Desk}}<li class="li nof" id="alerts" data-key="{{.Push}}"><span class="in">{{t "Notifications here"}}<small data-when="on" hidden>{{t "On"}}</small><small data-when="ask" hidden>{{t "Off"}}</small><small data-when="install" hidden>{{t "iPhone only lets an app on the Home Screen show notifications."}}</small><small data-when="blocked" hidden>{{t "Blocked. Allow them in the settings of this device or browser."}}</small><small data-when="no" hidden>{{t "This browser cannot show them."}}</small></span><button class="link" data-alerts="on" data-when="ask" hidden>{{t "Turn on"}}</button><button class="link" data-alerts="off" data-when="on" hidden>{{t "Turn off"}}</button></li>{{end}}</ul>
+<p class="wrong" role="alert" hidden></p>
+
+<h2>{{t "About me"}}</h2>
+<form method="post" action="/team/me"><label>{{t "Name"}}<input class="line" name="name" value="{{.Me.Name}}" required maxlength="80"></label><label>{{t "What I do"}}<input class="line" name="role" value="{{.Me.Role}}" maxlength="80"></label><label>{{t "What people can ask me about, with commas between"}}<input class="line" name="knows" value="{{range $i, $k := .Me.Knows}}{{if $i}}, {{end}}{{$k}}{{end}}"></label><button class="btn two">{{t "Save"}}</button></form>
+<div class="last">{{template "tongue" .}}<form method="post" action="/out" data-sure="{{t "Sign out here?"}}"><button class="link">{{t "Sign out"}}</button></form></div>
 </div>
 {{template "end" .}}
-
-{{define "invite"}}{{$d := .Data}}<section class="box" id="invite">
-{{with $d.New}}<div id="new" data-invite="{{.Link}}"><h2>{{t "Send this to %s" .Name}}</h2>
-<div class="copy tall"><pre>{{.Text}}</pre><p class="acts"><button class="btn" data-share="{{.Text}}">{{t "Share"}}</button><button class="btn two" data-copy="{{.Text}}">{{t "Copy"}}</button></p></div>
-<p class="fine" data-if="wait">{{t "Works once, for %s, on a phone or a computer. This page tells you when %s is in." .Left .Name}}</p>
-<p class="ok" data-if="in" role="status" hidden>{{t "%s is in." .Name}}{{sp}}{{t "To hand %[1]s what you are working on, tell your AI: “Send this to %[1]s.”" .Name}}</p></div>
-<h2>{{t "Invite someone else"}}</h2>{{else}}<h2>{{t "Invite someone"}}</h2>{{end}}
-{{with $d.Local}}<p class="fine">{{t .}}</p>{{end}}
-<form method="post" action="/team/invite" class="line"><label for="who">{{t "Name"}}</label><input id="who" name="name" value="{{$d.Name}}" autocomplete="off" required>
-{{if $d.Problem}}<p class="wrong" role="alert">{{$d.Problem}}</p><label for="user">{{t "Username, in letters a to z"}}</label><input id="user" name="user" autocomplete="off" autocapitalize="none" spellcheck="false" pattern="[a-z][a-z0-9._\-]*">
-{{if $d.Taken}}<label class="tick"><input type="checkbox" name="again" value="1"> {{t "It is the same person, coming back. They get their old messages."}}</label>{{end}}{{end}}
-<p class="fine">{{t "You get a link to send them. It works once, for 48 hours."}}</p>
-<button class="btn">{{t "Make an invite"}}</button></form></section>{{end}}

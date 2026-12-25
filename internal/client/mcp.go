@@ -25,6 +25,8 @@ const instructions = `Baton connects you to the user's teammates and their AI ag
 - Write for someone who saw none of this conversation. The goal goes in intent, facts with their source in evidence, what is settled and why in decisions, what must not be done in stops, and what you do not know in open_questions. Never present a guess as a fact.
 - The user asking you to send something is permission to send that. Ask first when you would send more than they meant, or to someone they did not name. Afterwards say who got what.
 - Use ask only for what needs an answer: it stays on their list, and on the user's, until it has one. Greetings, thanks and news are tell.
+- When the user is likely away and work took long, is finished, or is stopped on a choice only they can make, report tells them on their phone.
+- What you send is private to those it is for, unless you put it in a project's group. Only do that when the user wants everyone there to read it.
 - This works like mail: a person answers when they see it, in minutes or days. Do not wait in a loop: tell the user it was sent and carry on.
 - ` + asData
 
@@ -58,6 +60,7 @@ type handoffInput struct {
 	details
 	Continues string   `json:"continues,omitempty" jsonschema:"When this work, or part of it, came to the user from a teammate: the id of that handoff. What it said, its limits and its files go along by themselves, and so does what the user and its sender wrote to each other about it."`
 	Project   string   `json:"project,omitempty"`
+	Group     bool     `json:"in_group,omitempty" jsonschema:"Say it in the project's group, where everyone in the project reads along. Only when the user wants that: otherwise it stays between the two."`
 	Files     []string `json:"files,omitempty" jsonschema:"Paths of files to attach."`
 }
 type askInput struct {
@@ -65,13 +68,24 @@ type askInput struct {
 	To       string `json:"to,omitempty" jsonschema:"Name or username. Leave out to ask whoever wrote about."`
 	Context  string `json:"context,omitempty" jsonschema:"What they need to know to answer."`
 	About    string `json:"about,omitempty" jsonschema:"Id of what they sent that this is about."`
+	Group    string `json:"group,omitempty" jsonschema:"A project: ask in its group, where everyone in the project reads along. Leave out to ask in private."`
 	Wait     int    `json:"wait_seconds,omitempty" jsonschema:"Wait this long for the answer. Leave out unless the user wants to wait now."`
 }
 type tellInput struct {
-	To      []string `json:"to" jsonschema:"Teammates, by name or username. [\"everyone\"] is the whole team."`
+	To      []string `json:"to,omitempty" jsonschema:"Teammates, by name or username. [\"everyone\"] is the whole team. With group: whom it is meant for. Only they are notified."`
+	Group   string   `json:"group,omitempty" jsonschema:"A project: write in its group, where everyone in the project reads it."`
 	Message string   `json:"message"`
 	About   string   `json:"about,omitempty" jsonschema:"Id of the message or task that this is about."`
 	Files   []string `json:"files,omitempty" jsonschema:"Paths of files to attach."`
+}
+type reportInput struct {
+	Message string   `json:"message" jsonschema:"What they need to know, in a few plain sentences. They may read it on a phone."`
+	Job     string   `json:"job,omitempty" jsonschema:"A short name for this piece of work, the same each time you report on it."`
+	Going   bool     `json:"still_working,omitempty" jsonschema:"True for a step on the way. It makes no sound and takes the place of the last one, so there is only ever one per job. Leave out when it is finished or stopped."`
+	Options []string `json:"options,omitempty" jsonschema:"When you need the user to choose before you can go on: up to 3 ways, a few words each. They press one."`
+	About   string   `json:"about,omitempty" jsonschema:"Id of the handoff or task that this work is about."`
+	Files   []string `json:"files,omitempty" jsonschema:"Paths of files to attach."`
+	Wait    int      `json:"wait_seconds,omitempty" jsonschema:"Wait this long for what the user says. Use it when you cannot go on without them."`
 }
 type replyInput struct {
 	ID   string `json:"id"`
@@ -261,7 +275,7 @@ func (s *server) addTools(to *mcp.Server) {
 			if err := c.mailbox.Mark(c, []*Msg{f.msg}, doneKeyword); err != nil {
 				return "", err
 			}
-			return "Taken off the inbox. Nobody was told.", c.mailbox.Mark(c, []*Msg{f.msg}, "$seen")
+			return "Taken off the inbox. Nobody was told.", c.mailbox.Mark(c, []*Msg{f.msg}, heardKeyword)
 		}
 		saved, reopen, take := "", "", ""
 		if in.Save {
@@ -284,7 +298,7 @@ func (s *server) addTools(to *mcp.Server) {
 			}
 		}
 		// Last, so that nothing counts as read which the user did not get to see.
-		_ = c.mailbox.Mark(c, thread, "$seen")
+		_ = c.mailbox.Mark(c, thread, heardKeyword)
 		return say(c.team.thread(f.Board, in.ID), saved, reopen, take), nil
 	})
 
@@ -294,7 +308,7 @@ func (s *server) addTools(to *mcp.Server) {
 			p = &Packet{Title: in.Title}
 		}
 		p.Intent, p.Context, p.Stops, p.Tried, p.DoneWhen, p.NeededBy = in.Intent, in.Context, in.Stops, in.Tried, in.DoneWhen, in.NeededBy
-		env, m, err := c.handoff(c, in.To, *p, in.Project, in.Continues, c.from(in.Files...))
+		env, m, err := c.handoff(c, in.To, *p, in.Project, in.Group, in.Continues, c.from(in.Files...))
 		if err != nil {
 			return "", err
 		}
@@ -310,7 +324,7 @@ func (s *server) addTools(to *mcp.Server) {
 	})
 
 	addTool(s, to, sends, "ask", "Ask a teammate", "Ask a teammate something that needs an answer. They are notified, and it stays on their list and on the user's until they answer. To only let someone know something, use tell. With about, it is tied to something they sent.", func(p map[string]*jsonschema.Schema) { seconds(p["wait_seconds"]) }, func(c *call, in askInput) (string, error) {
-		env, m, err := c.ask(c, question{to: in.To, text: in.Question, context: in.Context, about: in.About}, c.from())
+		env, m, err := c.ask(c, question{to: in.To, text: in.Question, context: in.Context, about: in.About, group: in.Group}, c.from())
 		if err != nil {
 			return "", err
 		}
@@ -319,15 +333,39 @@ func (s *server) addTools(to *mcp.Server) {
 		if err != nil || answer == nil {
 			return fmt.Sprintf("Sent to %s (%s). %s will be notified, and so will the user when the answer comes.", m.Name, env.ID, m.Name), nil
 		}
-		return say(asData, c.team.quoted(answer)), c.mailbox.Mark(c, []*Msg{answer}, "$seen")
+		return say(asData, c.team.quoted(answer)), c.mailbox.Mark(c, []*Msg{answer}, heardKeyword)
 	})
 
 	addTool(s, to, sends, "tell", "Tell teammates something", "Let one teammate, several or everyone know something that needs no answer: a greeting, thanks, \"it is live\", \"I am away on Friday\". They are notified once, and nobody is reminded of it.", nil, func(c *call, in tellInput) (string, error) {
-		env, err := c.tell(c, in.To, in.Message, in.About, c.from(in.Files...))
+		env, err := c.tell(c, in.To, in.Group, in.Message, in.About, c.from(in.Files...))
 		if err != nil {
 			return "", err
 		}
 		return fmt.Sprintf("Sent to %s (%s).", c.team.names(env.To), env.ID), nil
+	})
+
+	addTool(s, to, marks, "report", "Tell the user", "Tell the user themselves something when they may not be looking at this conversation: work that took long is done, you are stopped and they have to choose, or how far you are. It reaches them on their phone and computer, in the chat with their own AI, and nobody else sees it. Not for what they are reading here already.", func(p map[string]*jsonschema.Schema) {
+		p["wait_seconds"].Minimum, p["wait_seconds"].Maximum = ptr(0.0), ptr(3600.0)
+		p["options"].MaxItems = ptr(MaxOptions)
+	}, func(c *call, in reportInput) (string, error) {
+		from := c.from(in.Files...)
+		env, err := c.report(c, report{text: in.Message, about: in.About, job: in.Job, step: in.Going, options: in.Options}, from)
+		if err != nil {
+			return "", err
+		}
+		// Most tools give up on a call after a minute. Claude Code lets it take as long as it needs.
+		most := 50
+		if from.Session.Agent == "claude" {
+			most = 3600
+		}
+		word, err := c.waitForWord(c, env.ID, time.Duration(min(in.Wait, most))*time.Second)
+		switch {
+		case err == nil && word != nil:
+			return say("The user says:", word.Env.Body), c.mailbox.Mark(c, []*Msg{word}, heardKeyword)
+		case in.Wait > 0:
+			return fmt.Sprintf("The user was told (%s) and has not said anything yet. What they say will be in inbox.", env.ID), nil
+		}
+		return fmt.Sprintf("The user was told (%s).", env.ID), nil
 	})
 
 	addTool(s, to, sends, "reply", "Reply", "Answer a question, or add to a message or task. An answer goes to who asked. What is added to the user's own message goes to whoever got that message. What is added to a task goes to those who work on it.", nil, func(c *call, in replyInput) (string, error) {
@@ -385,7 +423,7 @@ func (s *server) addTools(to *mcp.Server) {
 			return "", fmt.Errorf("No project %q. Known projects:\n%s", in.Name, board.projectList())
 		}
 		s, shown := c.team.project(board, p, c.Me())
-		_ = c.mailbox.Mark(c, shown, "$seen")
+		_ = c.mailbox.Mark(c, shown, heardKeyword)
 		return s, nil
 	})
 
@@ -443,7 +481,7 @@ func (s *server) addTools(to *mcp.Server) {
 			}
 			// Whoever says what they understood has read it.
 			if m := board.ByID[in.Claim]; m != nil {
-				_ = c.mailbox.Mark(c, []*Msg{m}, "$seen")
+				_ = c.mailbox.Mark(c, []*Msg{m}, heardKeyword)
 			}
 			if t := board.Tasks[in.Claim]; t != nil {
 				return "It is now the user's task, and the team was told.\n" + c.team.task(board, t), nil
@@ -490,7 +528,7 @@ func (s *server) addTools(to *mcp.Server) {
 		for _, t := range u.Tasks {
 			shown = append(shown, t.History...)
 		}
-		_ = c.mailbox.Mark(c, shown, "$seen")
+		_ = c.mailbox.Mark(c, shown, heardKeyword)
 		return say(asData,
 			part("Open tasks", each(u.Tasks, func(t *TaskNow) string {
 				return c.team.task(board, t) + "\n" + strings.Join(each(t.History, c.team.quoted), "\n")

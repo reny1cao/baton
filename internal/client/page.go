@@ -1,11 +1,12 @@
 package client
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
-	"strings"
 
 	"github.com/reny1cao/baton/internal/jmap"
 	. "github.com/reny1cao/baton/internal/wire"
@@ -46,84 +47,35 @@ func Visiting(v Visit) *Baton {
 	return b
 }
 
-// For is what this person should look at.
-func (b *Board) For(me string) Waiting { return b.waiting(me) }
-
-// News is what they have not read.
-func (b *Board) News(me string) []*Msg { return b.news(me) }
-
-// About is a message or a task with everything said about it.
-func (b *Board) About(id string) []*Msg { return b.about(id) }
-
-func (b *Board) Search(words string) []*Msg               { return b.search(words, 50) }
-func (b *Board) Open(q *Msg) bool                         { return b.open(q) }
-func (b *Board) TakenBack(id string) *Msg                 { return b.withdrawn[id] }
-func (b *Board) Declined(id, user string) bool            { return slices.Contains(b.declined[id], user) }
-func (b *Board) WaitsFor(m *Msg) []string                 { return b.waitsFor(m) }
-func (b *Board) PickedUp(id string) *Msg                  { return b.taken[id] }
-func (b *Board) AllProjects() []*Project                  { return b.projects }
-func (b *Board) AllTasks() []*TaskNow                     { return b.tasks }
-func (b *Baton) Read(ctx context.Context, m []*Msg) error { return b.mailbox.Mark(ctx, m, "$seen") }
-
-// Handled takes something off a person's list. Nobody is told.
-func (b *Baton) Handled(ctx context.Context, m *Msg) error {
-	return b.mailbox.Mark(ctx, []*Msg{m}, doneKeyword)
-}
-
-// NotHandled puts it back.
-func (b *Baton) NotHandled(ctx context.Context, m *Msg) error {
-	return b.mailbox.mark(ctx, []*Msg{m}, doneKeyword, false)
-}
-
-// Write is a reply typed by the person: an answer when id is a question.
-func (b *Baton) Write(ctx context.Context, id, text string) error {
-	if strings.TrimSpace(text) == "" {
-		return errors.New("Nothing was written.")
-	}
-	_, err := b.reply(ctx, id, text, nil, From{})
-	return err
-}
-
-// Decline says that this person will not take a handoff.
-func (b *Baton) Decline(ctx context.Context, m *Msg, text string) error {
-	_, err := b.decline(ctx, m.Env.ID, text, nil, From{})
-	if err == nil || jmap.Is(err, "partly") {
-		// Versions before 0.2.2 on their computers do not know what a no is, but they know this.
-		_ = b.Handled(ctx, m)
-	}
-	return err
-}
-
-// TakeBack takes back a question or handoff of theirs.
-func (b *Baton) TakeBack(ctx context.Context, id, text string) error {
-	_, err := b.withdraw(ctx, id, text, From{})
-	return err
-}
-
-// Judge is a review typed by the person.
-func (b *Baton) Judge(ctx context.Context, id, verdict, text string) error {
-	if !slices.Contains(Verdicts, verdict) {
-		return errors.New("Say approve or request_changes.")
-	}
-	_, err := b.review(ctx, id, verdict, text, From{})
-	return err
-}
+func (b *Board) Search(words string) []*Msg    { return b.search(words, 50) }
+func (b *Board) TakenBack(id string) *Msg      { return b.withdrawn[id] }
+func (b *Board) Declined(id, user string) bool { return slices.Contains(b.declined[id], user) }
+func (b *Board) WaitsFor(m *Msg) []string      { return b.waitsFor(m) }
+func (b *Board) PickedUp(id string) *Msg       { return b.taken[id] }
 
 // File is the content of a file that came with a message.
 func (b *Baton) File(ctx context.Context, m *Msg, f File) ([]byte, error) {
 	return b.box(m).Download(ctx, f.BlobID, f.Type)
 }
 
-// Late is what this person sent that nobody has reacted to for days.
-func (b *Board) Late(me string) []*Msg { return b.late(me) }
-
-// Silent is who has not reacted to it.
-func (b *Board) Silent(m *Msg) []string {
-	who, _ := b.silent(m)
-	return who
-}
-
-// Heard is one notification for these messages, in the reader's words.
-func Heard(msgs []*Msg, t *Team, b *Board, me string, say Say) (title, body string) {
-	return popupText(msgs, t, b, me, say)
+// Upload puts a file on the mail server, to go with a message that is still being
+// written. What must not leave is stopped here, as in every message.
+func (b *Baton) Upload(ctx context.Context, name string, data []byte) (*File, error) {
+	if IsSecretFile(name) {
+		return nil, fmt.Errorf("Not sent: %s usually holds credentials.", name)
+	}
+	if len(data) > maxBytes {
+		return nil, errors.New("The files are over 20 MB together. Share a link instead. Nothing was sent.")
+	}
+	if !bytes.Contains(data[:min(len(data), 8000)], []byte{0}) {
+		if err := NoSecret(string(data), name, b.allow); err != nil {
+			return nil, err
+		}
+	}
+	kind := fileType(name)
+	blob, err := b.mailbox.Upload(ctx, data, kind)
+	if err != nil {
+		return nil, err
+	}
+	return &File{Name: name, Type: kind, Size: len(data), BlobID: blob}, nil
 }

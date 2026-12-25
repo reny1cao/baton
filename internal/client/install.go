@@ -559,7 +559,7 @@ func (b *Baton) show(ctx context.Context, what, arg string) (string, error) {
 	}
 	switch {
 	case what == "inbox":
-		return t.forPerson(board, board.waiting(b.Me()), b.Me()), nil
+		return t.unread(board, b.Me()), nil
 	case what == "search" && arg != "":
 		if hits := board.search(arg, 20); len(hits) > 0 {
 			return strings.Join(each(hits, t.line), "\n"), nil

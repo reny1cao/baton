@@ -134,6 +134,7 @@ func (t *Team) waiting(b *Board, w Waiting) string {
 		news, title = news[n-20:], fmt.Sprintf("Other news, the last 20 of %d (inbox with query finds the others):", n)
 	}
 	s := Join("\n\n",
+		list("Written to you by the user, in Baton:", each(b.told(), t.line)),
 		list("Questions for you:", each(w.Questions, t.line)),
 		list("Handed to you, and not picked up yet:", each(w.Handoffs, t.line)),
 		list("Answers to your questions:", each(w.Answers, t.line)),

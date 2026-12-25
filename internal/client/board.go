@@ -78,7 +78,7 @@ type Board struct {
 	taken map[string]*Msg
 	// Who said that they will not take a handoff.
 	declined map[string][]string
-	// The questions and handoffs that their sender took back, and with which message.
+	// What its sender took back, and with which message.
 	withdrawn map[string]*Msg
 	// Who said something about a message, so they have seen it.
 	replied map[string][]string
@@ -118,12 +118,34 @@ func newBoard(input []*Msg) *Board {
 	// old news would undo what happened since.
 	slices.SortFunc(b.Msgs, byTime(func(m *Msg) string { return first(m.SentAt, m.ReceivedAt) }))
 	for _, m := range b.Msgs {
-		// Only verified teammates change shared state.
-		if m.From != "" {
+		b.unsay(m)
+	}
+	for _, m := range b.Msgs {
+		// Only verified teammates change shared state, and what was taken back changes nothing.
+		if m.From != "" && !b.Blank(m) {
 			b.apply(m)
 		}
 	}
 	return b
+}
+
+// unsay takes the words out of what m takes back, if it takes something back.
+// Questions and handoffs keep theirs: somebody's AI may be at work on one, and
+// has to know what is off.
+func (b *Board) unsay(m *Msg) {
+	old := b.ByID[m.Env.Re]
+	if m.From == "" || m.Env.Closes != Withdrawn || old == nil || old.From != m.From || old.Hidden() || !slices.Contains([]Kind{Note, Answer, Share}, old.Env.Kind) {
+		return
+	}
+	c := *old // the mailbox still holds the old one
+	c.Env.Body, c.Env.Packet, c.Env.Passed, c.Env.Mentions, c.Env.Options, c.Files = "", nil, nil, nil, nil, nil
+	b.ByID[c.Env.ID], b.Msgs[slices.Index(b.Msgs, old)] = &c, &c
+	b.withdrawn[c.Env.ID] = m
+}
+
+// Blank is true for a message that has no words any more, because they were taken back.
+func (b *Board) Blank(m *Msg) bool {
+	return b.withdrawn[m.Env.ID] != nil && m.Env.Kind != Question && m.Env.Kind != Handoff
 }
 
 // byTime orders messages by the mail server's clock, because senders' clocks
@@ -355,6 +377,9 @@ func (b *Board) concerns(m *Msg, me string) bool {
 	if slices.ContainsFunc(b.unblocked[env.ID], func(t *TaskNow) bool { return t.Owner == me }) {
 		return true
 	}
+	if env.In != "" && (env.Kind == Note || env.Kind == Answer) && env.Closes == "" {
+		return b.Calls(m, me) // the rest of what is said in a group is there to be looked at
+	}
 	switch env.Kind {
 	case Assign:
 		return slices.ContainsFunc(env.Tasks, func(t Task) bool { return t.Owner == me || t.Reviewer == me })
@@ -433,7 +458,9 @@ func (b *Board) waiting(me string) (w Waiting) {
 			if slices.Contains(b.waitsFor(m), me) && !m.Done {
 				w.Handoffs = append(w.Handoffs, m)
 			}
-		case m.Seen:
+		case m.Seen || m.Heard || m.Env.Opens != nil || b.Blank(m):
+		case m.Env.Closes == Withdrawn && b.withdrawn[m.Env.Re] == m && b.Blank(b.ByID[m.Env.Re]):
+			// Nothing is left of either.
 		case k == Answer:
 			w.Answers = append(w.Answers, m)
 		case b.concerns(m, me):

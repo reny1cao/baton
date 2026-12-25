@@ -13,76 +13,85 @@ import (
 	. "github.com/reny1cao/baton/internal/wire"
 )
 
-func TestPeopleHearAboutWhatInvolvesThem(t *testing.T) {
+func TestAGroupRingsOnlyForWhoIsMeant(t *testing.T) {
+	private := msg("alex", Note, Envelope{To: []string{"dana"}, Body: "Lunch?"})
 	all := []*Msg{
-		assigned(), status("alex", api, "in_progress"), status("sam", "t-zzzzzzzz", "done"),
+		assigned(), status("alex", api, "in_progress"), status("alex", api, "ready_for_review"),
 		msg("alex", Share, Envelope{Project: "p", Packet: packet("Findings")}), msg("", Handoff, Envelope{Packet: packet("fake")}),
+		msg("renyi", Note, Envelope{Project: "p", In: Everyone, Body: "Nobody in particular"}),
+		msg("renyi", Note, Envelope{Project: "p", In: Everyone, Body: "@Dana look", Mentions: []string{"dana"}}),
+		private,
 	}
 	kinds := func(me string) (out []Kind) {
-		for _, m := range as(me, all...).news(me) {
+		for _, m := range as(me, all...).Rings(me, team) {
 			out = append(out, m.Env.Kind)
 		}
 		return
 	}
-	same(t, kinds("dana"), []Kind{Assign, TaskUpdate, Share}, "the reviewer")
-	same(t, kinds("alex"), []Kind{Assign}, "the owner, who wrote the rest")
-	same(t, kinds("kim"), []Kind{Share}, "someone with no part in the task, and never an unverified sender")
+	same(t, kinds("dana"), []Kind{Note, TaskUpdate, Note}, "a private one, work to review, and where they are named")
+	same(t, kinds("alex"), []Kind{Assign}, "the owner")
 	for _, m := range all {
 		m.Seen = true
 	}
-	same(t, len(as("dana", all...).news("dana")), 0, "nothing once read")
+	same(t, len(as("dana", all...).Rings("dana", team)), 0, "nothing once read")
+	private.Seen, private.Heard = false, true
+	same(t, len(as("dana", all...).Rings("dana", team)), 0, "nor what their AI read to them")
+	same(t, as("dana", all...).Unread(private, "dana"), true, "which they have not seen all the same")
 }
 
-func TestANotificationReadsLikeMail(t *testing.T) {
-	handoff := msg("alex", Handoff, Envelope{Packet: &Packet{Title: "Retry logic", Intent: "## Goal\nStop losing webhooks"}})
-	question := msg("renyi", Question, Envelope{Re: handoff.Env.ID, Body: "When do retries stop?"})
+func TestANotificationReadsLikeAChat(t *testing.T) {
+	handoff := msg("alex", Handoff, Envelope{To: []string{"renyi"}, Packet: &Packet{Title: "Retry logic", Intent: "## Goal\nStop losing webhooks"}})
+	question := msg("renyi", Question, Envelope{To: []string{"alex"}, Re: handoff.Env.ID, Body: "When do retries stop?"})
 	a := assigned()
-	board := newBoard([]*Msg{a, handoff, question})
-	shown := func(m *Msg) [2]string {
-		title, body := popupText([]*Msg{m}, team, board, "alex", English)
-		return [2]string{title, body}
-	}
+	open := msg("renyi", Note, Envelope{Project: "check-out", In: Everyone, Opens: &Opening{Name: "Check out"}})
+	board := newBoard([]*Msg{open, a, handoff, question})
+	ai := &Origin{Client: "Codex"}
 	for _, c := range []struct {
 		m           *Msg
 		title, body string
 	}{
-		{handoff, "Alex Kim hands you work", "Retry logic\nStop losing webhooks"},
-		{question, "Renyi asks you", "When do retries stop?\nAbout: Retry logic"},
-		// What was said comes first, and then what it is about.
-		{msg("alex", Answer, Envelope{Re: question.Env.ID, Body: "After 5 attempts."}), "Alex Kim answers you", "After 5 attempts.\nAbout: When do retries stop?"},
-		{msg("alex", Handoff, Envelope{Packet: &Packet{Title: "Fix", Intent: "Ship", NeededBy: "Friday"}}), "Alex Kim hands you work", "Fix\nNeeded by Friday. Ship"},
-		{a, "Renyi gives you a task", "API"},
-		{msg("alex", TaskUpdate, Envelope{Re: api, Status: "blocked", Body: "No access yet"}), "Alex Kim is stuck", "API\nNo access yet"},
-		{msg("dana", Review, Envelope{Re: api, Verdict: "request_changes", Body: "Add a test"}), "Dana asks for changes", "API\nAdd a test"},
-		{msg("dana", Review, Envelope{Re: api, Verdict: "comment", Body: "Nice"}), "Dana comments", "API\nNice"},
+		{msg("alex", Note, Envelope{To: []string{"dana"}, Body: "Lunch?"}), "Alex Kim", "Lunch?"},
+		{handoff, "Alex Kim", "[Handoff] Retry logic\nStop losing webhooks"},
+		{msg("alex", Answer, Envelope{To: []string{"dana"}, Re: question.Env.ID, Body: "After 5 attempts.", Origin: ai}), "Alex Kim’s AI", "After 5 attempts."},
+		{a, "Renyi · p", "[Task] API"},
+		{msg("alex", TaskUpdate, Envelope{Project: "p", Re: api, Status: "blocked", Body: "No access yet"}), "Alex Kim · p", "Stuck: API\nNo access yet"},
+		{msg("dana", Review, Envelope{Project: "p", Re: api, Verdict: "request_changes", Body: "Add a test"}), "Dana · p", "Asks for changes: API\nAdd a test"},
+		{msg("alex", Note, Envelope{Project: "check-out", In: Everyone, Body: "@Dana is it live?", Mentions: []string{"dana"}}), "Alex Kim · Check out", "is it live?"},
+		{msg("alex", Note, Envelope{In: Everyone, Body: "Hello"}), "Alex Kim · T", "Hello"},
 	} {
-		same(t, shown(c.m), [2]string{c.title, c.body})
+		title, body := board.Heard(c.m, team, "dana", English)
+		same(t, [2]string{title, body}, [2]string{c.title, c.body})
 	}
-	// The one who can start now hears that, not that some other task is done.
+	// The one who can start now hears that too.
 	plan := assigned(Task{ID: "t-11111111", Title: "Schema", Owner: "alex"}, Task{ID: "t-22222222", Title: "Page", Owner: "dana", DependsOn: []string{"t-11111111"}})
 	done := status("alex", "t-11111111", "done")
-	title, body := popupText([]*Msg{done}, team, newBoard([]*Msg{plan, done}), "dana", English)
-	same(t, title+" | "+body, "You can start now | Page")
+	_, body := newBoard([]*Msg{plan, done}).Heard(done, team, "dana", English)
+	same(t, body, "Done: Schema\nYou can start now: Page")
 }
 
 func TestManyMessagesAreOneNotification(t *testing.T) {
-	msgs := []*Msg{msg("alex", Handoff, Envelope{Packet: packet("Retry")}), msg("dana", Question, Envelope{Body: "Which port?"}), msg("alex", Note, Envelope{Body: "a"}), msg("alex", Note, Envelope{Body: "b"})}
-	title, body := popupText(msgs, team, newBoard(nil), "renyi", English)
-	same(t, title, "4 new from Alex Kim, Dana")
-	same(t, strings.Count(body, "\n"), 2)
+	private := func(from, body string) *Msg {
+		return msg(from, Note, Envelope{To: []string{"renyi"}, Body: body})
+	}
+	msgs := []*Msg{private("alex", "a"), private("dana", "b"), private("alex", "c"), private("alex", "d")}
+	title, body := newBoard(msgs).HeardAll(msgs, team, "renyi", English)
+	same(t, title, "4 new messages")
+	same(t, body, "Dana: b\nAlex Kim: c\nAlex Kim: d")
 }
 
 func TestWhatWasAnsweredIsNoNewsAnyMore(t *testing.T) {
+	rings := func(me string, m ...*Msg) (out []string) {
+		return each(as(me, m...).Rings(me, team), func(m *Msg) string { return m.Env.ID })
+	}
 	q := msg("alex", Question, Envelope{To: []string{"renyi"}, Body: "Which port?"})
-	same(t, len(as("renyi", q).news("renyi")), 1)
+	same(t, len(rings("renyi", q)), 1)
 	// Nobody opened it first: the answer came straight from the inbox, or from another device.
 	a := msg("renyi", Answer, Envelope{To: []string{"alex"}, Re: q.Env.ID, Body: "7460"})
-	same(t, len(as("renyi", q, a).news("renyi")), 0)
-	same(t, len(as("alex", q, a).news("alex")), 1, "the answer is news to who asked")
+	same(t, len(rings("renyi", q, a)), 0)
+	same(t, len(rings("alex", q, a)), 1, "the answer is news to who asked")
 	// Someone else's answer does not mean that this person has seen the question.
 	both := msg("alex", Question, Envelope{To: []string{"renyi", "dana"}, Body: "Lunch?"})
-	b := as("renyi", both, msg("dana", Answer, Envelope{To: []string{"alex"}, Re: both.Env.ID, Body: "Yes"}))
-	same(t, b.news("renyi")[0].Env.ID, both.Env.ID)
+	same(t, rings("renyi", both, msg("dana", Answer, Envelope{To: []string{"alex"}, Re: both.Env.ID, Body: "Yes"}))[0], both.Env.ID)
 }
 
 // screen stands in for this computer's. While it is broken, nothing gets out.
@@ -119,19 +128,19 @@ func TestANotificationThatFailedComesAgain(t *testing.T) {
 	same(t, s.take(), nil)
 	s.broken = false
 	showAll(as("renyi", q), team, "renyi")
-	same(t, s.take(), []string{"Alex Kim asks you | Which port?"})
+	same(t, s.take(), []string{"Alex Kim | Which port?"})
 	showAll(as("renyi", q), team, "renyi")
 	same(t, s.take(), nil, "once it is out, never again")
 
 	// What came in the meantime goes along, and what was read in the meantime does not.
 	s.broken = true
-	h, n := msg("alex", Handoff, Envelope{Packet: packet("Retry")}), msg("dana", Question, Envelope{Body: "Lunch?"})
+	h, n := msg("alex", Handoff, Envelope{To: []string{"renyi"}, Packet: packet("Retry")}), msg("dana", Question, Envelope{To: []string{"renyi"}, Body: "Lunch?"})
 	showAll(as("renyi", q, h), team, "renyi")
 	s.broken = false
 	showAll(as("renyi", q, h, n), team, "renyi")
-	same(t, s.take(), []string{"2 new from Dana, Alex Kim | Dana asks you: Lunch?\nAlex Kim hands you work: Retry"})
+	same(t, s.take(), []string{"2 new messages | Alex Kim: [Handoff] Retry\nDana: Lunch?"})
 	s.broken = true
-	late := msg("alex", Question, Envelope{Body: "Still there?"})
+	late := msg("alex", Question, Envelope{To: []string{"renyi"}, Body: "Still there?"})
 	showAll(as("renyi", late), team, "renyi")
 	late.Seen, s.broken = true, false
 	showAll(as("renyi", late), team, "renyi")
@@ -150,34 +159,6 @@ func TestTheInviterHearsThatSomeoneCame(t *testing.T) {
 	showAll(newBoard(nil), &now, "renyi")
 	showAll(newBoard(nil), &now, "renyi")
 	same(t, s.take(), []string{"Kim joined " + team.Name + " | Say to your AI: “Send this to Kim.”"})
-}
-
-func TestTheSenderHearsOnceThatNobodyReacted(t *testing.T) {
-	s := newScreen(t)
-	old := func(m *Msg, days int) *Msg {
-		m.ReceivedAt = time.Now().Add(-time.Duration(days) * 24 * time.Hour).UTC().Format(time.RFC3339)
-		m.Env.At = m.ReceivedAt
-		return m
-	}
-	h := msg("renyi", Handoff, Envelope{To: []string{"dana"}, Packet: packet("Retry")})
-	old(h, 1)
-	showAll(as("renyi", h), team, "renyi")
-	same(t, s.take(), nil, "not on the first day")
-	old(h, 4)
-	s.broken = true
-	showAll(as("renyi", h), team, "renyi")
-	s.broken = false
-	showAll(as("renyi", h), team, "renyi")
-	same(t, s.take(), []string{"Dana has not picked it up yet | Retry\nYou sent this 4 days ago."})
-	showAll(as("renyi", h), team, "renyi")
-	same(t, s.take(), nil, "once")
-
-	q, p := old(msg("renyi", Question, Envelope{To: []string{"alex"}, Body: "Which port?"}), 5), old(msg("renyi", Question, Envelope{To: []string{"dana"}, Body: "Lunch?"}), 4)
-	showAll(as("renyi", q, p), team, "renyi")
-	same(t, s.take(), []string{"2 things you sent are still waiting | Alex Kim: Which port?\nDana: Lunch?"})
-	a := old(msg("renyi", Question, Envelope{To: []string{"alex"}, Body: "And now?"}), 4)
-	showAll(as("renyi", a, msg("alex", Answer, Envelope{To: []string{"renyi"}, Re: a.Env.ID, Body: "Now"})), team, "renyi")
-	same(t, s.take(), []string{"Alex Kim answers you | Now\nAbout: And now?"}, "an answer is a reaction")
 }
 
 func TestOnlyOneToolListens(t *testing.T) {

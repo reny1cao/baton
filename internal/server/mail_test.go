@@ -26,10 +26,12 @@ type post struct {
 	id, box, from, at, data string
 	arrived                 bool // and not written here
 	keywords                map[string]bool
+	files                   []obj
 	changed                 int
 }
 type postbox struct {
 	mail  []*post
+	gone  []string
 	state int
 }
 type device struct{ id, name, user, secret, at string }
@@ -41,6 +43,7 @@ type mailServer struct {
 	boxes   map[string]*postbox
 	logins  []device
 	count   int
+	blobs   map[string][]byte
 	changed chan struct{}
 }
 
@@ -49,7 +52,7 @@ const rightPassword = "right"
 // harbor is a team of three on such a server. Renyi is its admin.
 func harbor(t *testing.T) (*mailServer, *Hub, *httptest.Server) {
 	t.Helper()
-	s := &mailServer{boxes: map[string]*postbox{}, changed: make(chan struct{})}
+	s := &mailServer{boxes: map[string]*postbox{}, blobs: map[string][]byte{}, changed: make(chan struct{})}
 	s.Server = httptest.NewServer(s)
 	t.Cleanup(func() { s.CloseClientConnections(); s.Close() })
 	dir, since := t.TempDir(), time.Now().Add(-240*time.Hour).UTC().Format(time.RFC3339)
@@ -96,7 +99,7 @@ func (s *mailServer) deliver(e wire.Envelope) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.put(e.From, &post{box: "sent", from: e.From, data: string(data)})
-	for _, to := range e.To {
+	for _, to := range append(slices.Clone(e.To), e.Cc...) {
 		s.put(to, &post{box: "inbox", from: e.From, data: string(data), arrived: true})
 	}
 }
@@ -157,7 +160,18 @@ func (s *mailServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case !known:
 		w.WriteHeader(401)
 	case r.URL.Path == "/jmap/session":
-		fmt.Fprintf(w, `{"username":%q,"accounts":{%q:{}},"apiUrl":"/jmap/","eventSourceUrl":"/jmap/eventsource/"}`, address, user)
+		fmt.Fprintf(w, `{"username":%q,"accounts":{%q:{}},"apiUrl":"/jmap/","eventSourceUrl":"/jmap/eventsource/","uploadUrl":"/jmap/upload/","downloadUrl":"/jmap/download/{blobId}"}`, address, user)
+	case r.URL.Path == "/jmap/upload/":
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.count++
+		id := fmt.Sprint("b", s.count)
+		s.blobs[id] = body
+		fmt.Fprintf(w, `{"blobId":%q}`, id)
+	case strings.HasPrefix(r.URL.Path, "/jmap/download/"):
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		_, _ = w.Write(s.blobs[strings.TrimPrefix(r.URL.Path, "/jmap/download/")])
 	case r.URL.Path == "/jmap/eventsource/":
 		s.stream(w, r, user)
 	default:
@@ -228,7 +242,7 @@ func (s *mailServer) do(user, name string, args json.RawMessage) any {
 				ids = append(ids, p.id)
 			}
 		}
-		return obj{"created": ids, "newState": fmt.Sprint(box.state)}
+		return obj{"created": ids, "destroyed": box.gone, "newState": fmt.Sprint(box.state)}
 	case "Email/get":
 		for _, p := range box.mail {
 			if slices.Contains(a.IDs, p.id) {
@@ -237,27 +251,43 @@ func (s *mailServer) do(user, name string, args json.RawMessage) any {
 					heads = append(heads, obj{"name": "Return-Path", "value": "<" + p.from + "@t.i>"})
 				}
 				list = append(list, obj{"id": p.id, "receivedAt": p.at, "sentAt": p.at, "keywords": p.keywords, "mailboxIds": obj{p.box: true}, "headers": heads,
-					"attachments": []obj{{"partId": "data", "name": wire.DataName, "type": wire.DataType}}, "bodyValues": obj{"data": obj{"value": p.data}}})
+					"attachments": append([]obj{{"partId": "data", "name": wire.DataName, "type": wire.DataType}}, p.files...), "bodyValues": obj{"data": obj{"value": p.data}}})
 			}
 		}
 		return obj{"list": list, "state": fmt.Sprint(box.state)}
 	case "Email/set":
 		for _, p := range box.mail {
 			for key, on := range a.Update[p.id] {
+				if !strings.HasPrefix(key, "keywords/") {
+					continue
+				}
 				p.keywords[strings.TrimPrefix(key, "keywords/")] = on == true
 				s.touch(user, p)
 			}
 		}
+		if len(a.Destroy) > 0 {
+			box.mail = slices.DeleteFunc(box.mail, func(p *post) bool { return slices.Contains(a.Destroy, p.id) })
+			box.gone = append(box.gone, a.Destroy...)
+		}
 		if m := a.Create["m"]; m != nil {
 			p := &post{box: "sent", from: user, data: m["bodyValues"].(obj)["data"].(obj)["value"].(string)}
+			for _, x := range m["bodyStructure"].(obj)["subParts"].([]any) {
+				if f := x.(obj); f["blobId"] != nil {
+					f["size"] = len(s.blobs[f["blobId"].(string)])
+					p.files = append(p.files, f)
+				}
+			}
 			s.put(user, p)
+			if m["keywords"].(obj)["$seen"] != true {
+				p.keywords["$seen"] = false
+			}
 			return obj{"created": obj{"m": obj{"id": p.id}}}
 		}
 	case "EmailSubmission/set":
 		for _, x := range a.Create {
 			for _, to := range x["envelope"].(obj)["rcptTo"].([]any) {
 				who, _, _ := strings.Cut(to.(obj)["email"].(string), "@")
-				s.put(who, &post{box: "inbox", from: user, data: box.mail[len(box.mail)-1].data, arrived: true})
+				s.put(who, &post{box: "inbox", from: user, data: box.mail[len(box.mail)-1].data, files: box.mail[len(box.mail)-1].files, arrived: true})
 			}
 		}
 	case "x:Account/query":

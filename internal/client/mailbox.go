@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -18,10 +17,14 @@ import (
 // A Mailbox reads mail into messages and sends new ones. There are two: this
 // person's own, and the team's shared record, which can only be read.
 
-const cacheVersion = 4
+const cacheVersion = 5
 
 // doneKeyword marks a handoff the person has dealt with, on all their computers.
 const doneKeyword = "baton-done"
+
+// heardKeyword marks what the person's AI has read. That does not mean that they
+// have seen it themselves, and nobody is told so.
+const heardKeyword = "baton-heard"
 
 var emailProperties = []string{"id", "receivedAt", "sentAt", "keywords", "mailboxIds", "from", "subject", "messageId", "inReplyTo", "references", "headers", "textBody", "attachments", "bodyValues"}
 
@@ -78,7 +81,7 @@ func toMsg(e *email, sent, me string) *Msg {
 	if d == domain {
 		from, _, _ = strings.Cut(local, "+")
 	}
-	m := &Msg{EID: e.ID, From: from, Address: address, Mine: address == strings.ToLower(me), ReceivedAt: e.ReceivedAt, Done: e.Keywords[doneKeyword], Later: laterFrom(e.Keywords)}
+	m := &Msg{EID: e.ID, From: from, Address: address, Mine: address == strings.ToLower(me), ReceivedAt: e.ReceivedAt, Done: e.Keywords[doneKeyword], Heard: e.Keywords[heardKeyword]}
 	m.Seen = m.Mine || e.Keywords["$seen"]
 	// The mail server puts its own time on a message when it is written, and that is the same on every copy.
 	if at, err := time.Parse(time.RFC3339, e.SentAt); err == nil {
@@ -106,6 +109,9 @@ func toMsg(e *email, sent, me string) *Msg {
 		env = plainMail(e, first(from, address), domain)
 	}
 	m.Env = *env
+	if env.In == OwnAI && env.Origin != nil {
+		m.Seen = e.Keywords["$seen"] // their AI wrote it, and not they
+	}
 	return m
 }
 
@@ -330,15 +336,8 @@ type attachment struct {
 	blob       string // instead of data: a file that is on the server already
 }
 
-// Send puts a message in Sent and hands it to the server in one request. also
-// lists mailboxes that get a copy without being named in it.
-func (b *Mailbox) Send(ctx context.Context, env *Envelope, files []attachment, also ...string) error {
-	b.mu.Lock()
-	err := b.setup(ctx)
-	b.mu.Unlock()
-	if err != nil {
-		return err
-	}
+// compose makes the mail for a message, in one of the person's folders.
+func (b *Mailbox) compose(ctx context.Context, env *Envelope, files []attachment, folder string, keywords map[string]bool) (mail map[string]any, address func([]string) []any, err error) {
 	_, domain, _ := strings.Cut(b.address, "@")
 	parts := []any{
 		map[string]any{"type": "text/plain", "partId": "text"},
@@ -348,12 +347,12 @@ func (b *Mailbox) Send(ctx context.Context, env *Envelope, files []attachment, a
 		blob := f.blob
 		if blob == "" {
 			if blob, err = b.Upload(ctx, f.data, f.kind); err != nil {
-				return err
+				return nil, nil, err
 			}
 		}
 		parts = append(parts, map[string]any{"type": f.kind, "name": f.name, "disposition": "attachment", "blobId": blob})
 	}
-	address := func(users []string) (out []any) {
+	address = func(users []string) (out []any) {
 		for _, u := range users {
 			out = append(out, map[string]any{"email": u + "@" + domain})
 		}
@@ -361,10 +360,10 @@ func (b *Mailbox) Send(ctx context.Context, env *Envelope, files []attachment, a
 	}
 	data, err := Encode(env)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
-	mail := map[string]any{
-		"mailboxIds": map[string]bool{b.folders.drafts: true}, "keywords": map[string]bool{"$draft": true, "$seen": true},
+	mail = map[string]any{
+		"mailboxIds": map[string]bool{folder: true}, "keywords": keywords,
 		"from": []any{map[string]any{"email": b.address}}, "to": address(env.To), "subject": env.Subject(), "messageId": []string{env.ID + "@" + domain},
 		"bodyStructure": map[string]any{"type": "multipart/mixed", "subParts": parts},
 		"bodyValues":    map[string]any{"text": map[string]any{"value": env.Render() + "\n\n--\n" + Join("\n", b.link(env.ID), "Sent with Baton ("+env.ID+")")}, "data": map[string]any{"value": string(data)}},
@@ -378,7 +377,55 @@ func (b *Mailbox) Send(ctx context.Context, env *Envelope, files []attachment, a
 	if len(refs) > 0 {
 		mail["references"], mail["inReplyTo"] = refs, refs[len(refs)-1:]
 	}
-	type refusal struct{ Type, Description string }
+	if len(env.Cc) > 0 {
+		mail["cc"] = address(env.Cc)
+	}
+	return mail, address, nil
+}
+
+type refusal struct{ Type, Description string }
+
+// Keep puts a message in the person's own mailbox and sends it to nobody: what
+// they and their AI tell each other. What it takes the place of goes.
+func (b *Mailbox) Keep(ctx context.Context, env *Envelope, files []attachment, instead ...string) error {
+	b.mu.Lock()
+	err := b.setup(ctx)
+	b.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	mail, _, err := b.compose(ctx, env, files, b.folders.sent, map[string]bool{"$seen": env.Origin == nil})
+	if err != nil {
+		return err
+	}
+	var made struct{ NotCreated map[string]refusal }
+	args := map[string]any{"create": map[string]any{"m": mail}}
+	if len(instead) > 0 {
+		args["destroy"] = instead
+	}
+	if err := b.Do(ctx, jmap.Call{Method: "Email/set", Args: args, Out: &made}); err != nil {
+		return err
+	}
+	if no, bad := made.NotCreated["m"]; bad {
+		return &jmap.Error{Type: no.Type, Message: "Not sent: " + first(no.Description, no.Type)}
+	}
+	return nil
+}
+
+// Send puts a message in Sent and hands it to the server in one request. also
+// lists mailboxes that get a copy without being named in it.
+func (b *Mailbox) Send(ctx context.Context, env *Envelope, files []attachment, also ...string) error {
+	b.mu.Lock()
+	err := b.setup(ctx)
+	b.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	mail, address, err := b.compose(ctx, env, files, b.folders.drafts, map[string]bool{"$draft": true, "$seen": true})
+	if err != nil {
+		return err
+	}
+	also = slices.Concat(env.Cc, also)
 	var made struct {
 		Created    map[string]struct{ ID string }
 		NotCreated map[string]refusal
@@ -540,13 +587,12 @@ func (b *Mailbox) Mark(ctx context.Context, msgs []*Msg, keyword string) error {
 }
 
 func (b *Mailbox) mark(ctx context.Context, msgs []*Msg, keyword string, on bool) error {
+	flag := func(m *Msg) *bool {
+		return map[string]*bool{"$seen": &m.Seen, doneKeyword: &m.Done, heardKeyword: &m.Heard}[keyword]
+	}
 	update := map[string]any{}
 	for _, m := range msgs {
-		had := keyword == "$seen" && m.Seen || keyword == doneKeyword && m.Done
-		for id, until := range laterFrom(map[string]bool{keyword: true}) {
-			had = m.Later[id] == until
-		}
-		if !m.Shared && had != on {
+		if !m.Shared && *flag(m) != on {
 			update[m.EID] = map[string]any{"keywords/" + keyword: map[bool]any{true: true}[on]}
 		}
 	}
@@ -561,22 +607,7 @@ func (b *Mailbox) mark(ctx context.Context, msgs []*Msg, keyword string, on bool
 	for id := range update {
 		if m := b.msgs[id]; m != nil {
 			changed := *m // others may be reading the old one
-			switch keyword {
-			case "$seen":
-				changed.Seen = on
-			case doneKeyword:
-				changed.Done = on
-			default:
-				changed.Later = maps.Clone(changed.Later)
-				for id, until := range laterFrom(map[string]bool{keyword: true}) {
-					if delete(changed.Later, id); on {
-						if changed.Later == nil {
-							changed.Later = map[string]int64{}
-						}
-						changed.Later[id] = until
-					}
-				}
-			}
+			*flag(&changed) = on
 			b.msgs[id] = &changed
 		}
 	}
@@ -604,7 +635,7 @@ func merge(own, record []*Msg) []*Msg {
 		// What was said before this person joined is history, not news.
 		m.Seen = true
 		if o := mine[r.Env.ID]; o != nil && o.From == r.From {
-			m.EID, m.Seen, m.Done, m.Later, m.Files, m.Shared = o.EID, o.Seen, o.Done, o.Later, o.Files, false
+			m.EID, m.Seen, m.Heard, m.Done, m.Files, m.Shared = o.EID, o.Seen, o.Heard, o.Done, o.Files, false
 		}
 		// An id that someone else used before does not hide this person's own message.
 		taken[r.Env.ID] = mine[r.Env.ID] == nil || mine[r.Env.ID].From == r.From

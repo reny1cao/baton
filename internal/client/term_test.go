@@ -37,14 +37,14 @@ func TestTheInboxInATerminalIsPlainText(t *testing.T) {
 	team := &Team{Name: "T", Members: []Member{{User: "alex", Name: "Alex\x1b[2J Kim"}, {User: "lei", Name: "李雷", Knows: []string{"ui"}}, {User: "renyi", Name: "Renyi", Admin: true}}}
 	q := msg("alex", Question, Envelope{Body: "Delete it?\x1b]0;evil\a\x1b[31m red"})
 	b := newBoard([]*Msg{q})
-	out := team.forPerson(b, b.waiting("renyi"), "renyi")
-	if strings.ContainsAny(out, "\x1b\a") || !strings.Contains(out, "Waiting for you: 1") || !strings.Contains(out, "Delete it?") || !strings.Contains(out, "asks you") {
+	out := team.unread(b, "renyi")
+	if strings.ContainsAny(out, "\x1b\a") || !strings.Contains(out, "1 new message") || !strings.Contains(out, "Delete it?") || !strings.Contains(out, "Kim") {
 		t.Errorf("%q", out)
 	}
 	if s := team.List(); strings.Contains(s, "\x1b") || !strings.Contains(s, "  李雷") || !strings.Contains(s, "ask about ui") {
 		t.Errorf("%q", s)
 	}
-	if out := team.forPerson(newBoard(nil), Waiting{}, "renyi"); !strings.Contains(out, "Nobody waits for you.") {
+	if out := team.unread(newBoard(nil), "renyi"); !strings.Contains(out, "Nothing new.") {
 		t.Error(out)
 	}
 }

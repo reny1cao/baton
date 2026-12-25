@@ -1,6 +1,8 @@
 {{template "top" .}}
-<div class="split" data-again>
-<div class="hero dropped">{{template "track" .}}<span class="mark">Baton</span></div>
-<div class="say"><h1>{{t "No connection."}}</h1><p class="lead">{{t "Nothing is lost: your messages wait on the team server. This page comes back by itself."}}</p><p class="acts"><a class="btn" href="">{{t "Try again"}}</a></p></div>
+<div class="sheet" data-again>
+{{template "logo" .}}
+<h1>{{t "No network"}}</h1>
+<p>{{t "Nothing is lost. This page comes back by itself."}}</p>
+<a class="btn" href="">{{t "Try again"}}</a>
 </div>
 {{template "end" .}}

@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html/template"
 	"io"
 	"log"
 	"net"
@@ -107,6 +108,7 @@ type Hub struct {
 	shim  string
 	site  *site
 	push  *pusher
+	live  *live
 	// Refuses what another website makes a browser send here.
 	sameSite *http.CrossOriginProtection
 
@@ -125,6 +127,10 @@ type Hub struct {
 
 	joins sync.Mutex // one join or removal at a time, so one invite can never create two devices
 
+	wrote sync.Mutex               // guards what follows
+	looks map[string]template.HTML // what AI tools wrote, as it looks
+	sizes map[string][2]int        // of pictures, by blob
+
 	health   sync.Mutex // guards what follows
 	healthAt time.Time
 	healthy  bool
@@ -133,7 +139,7 @@ type Hub struct {
 func NewHub(o Options) (*Hub, error) {
 	h := &Hub{
 		o: o, mail: newStalwart(o.StalwartURL, adminUser, o.AdminPassword), http: &http.Client{Timeout: 10 * time.Second},
-		logins: map[string]cachedLogin{}, claims: map[string]claim{}, open: map[*context.CancelFunc]string{}, listen: map[string]int{}, heard: map[string]time.Time{}, visits: map[string]*visit{}, sameSite: http.NewCrossOriginProtection(), arrived: make(chan struct{}),
+		logins: map[string]cachedLogin{}, claims: map[string]claim{}, open: map[*context.CancelFunc]string{}, listen: map[string]int{}, heard: map[string]time.Time{}, visits: map[string]*visit{}, looks: map[string]template.HTML{}, sizes: map[string][2]int{}, sameSite: http.NewCrossOriginProtection(), arrived: make(chan struct{}),
 		state: state{Team: o.Team, Members: []client.Member{}, Invites: []invite{}},
 	}
 	data, err := os.ReadFile(h.statePath())
@@ -150,6 +156,9 @@ func NewHub(o Options) (*Hub, error) {
 		return nil, err
 	}
 	if h.push, err = newPusher(h); err != nil {
+		return nil, err
+	}
+	if h.live, err = newLive(filepath.Join(o.Data, "live.json")); err != nil {
 		return nil, err
 	}
 	target, err := url.Parse(o.StalwartURL)
@@ -211,11 +220,18 @@ func sha(s string) string {
 type refusal struct {
 	status  int
 	message string
+	// Its parts, to say it in another language.
+	format string
+	args   []any
 }
 
 func (r *refusal) Error() string { return r.message }
 func refuse(status int, format string, args ...any) error {
-	return &refusal{status, fmt.Sprintf(format, args...)}
+	r := &refusal{status: status, message: format, format: format, args: args}
+	if len(args) > 0 {
+		r.message = fmt.Sprintf(format, args...)
+	}
+	return r
 }
 
 func answer(w http.ResponseWriter, status int, body any) {
@@ -236,6 +252,8 @@ type inviteRequest struct {
 	Hours int       `json:"hours"`
 	// The person is meant who has this mailbox already.
 	Again bool `json:"again"`
+	// For whoever gets the link: they say themselves who they are.
+	Open bool `json:"open"`
 	// The member who asks. Empty: whoever runs the server.
 	by string
 	// For a link to oneself.
@@ -286,7 +304,9 @@ func (h *Hub) member(user string) *client.Member {
 // Invite returns the join link. The token is stored only as a hash and shown once.
 func (h *Hub) Invite(ctx context.Context, r inviteRequest) (string, error) {
 	user := strings.ToLower(r.User)
-	if err := usernameProblem(user); err != nil {
+	if r.Open {
+		user, r.Name, r.Admin, r.Again = openMark+strings.ToLower(rand.Text()[:8]), nil, nil, true
+	} else if err := usernameProblem(user); err != nil {
 		return "", err
 	}
 	if r.Hours == 0 {
@@ -316,6 +336,9 @@ func (h *Hub) Invite(ctx context.Context, r inviteRequest) (string, error) {
 		}
 	}
 	who := client.Member{User: user, Name: strings.ToUpper(user[:1]) + user[1:], Knows: []string{}}
+	if r.Open {
+		who.Name = ""
+	}
 	if m := h.member(user); m != nil {
 		who = *m
 	} else if at := slices.IndexFunc(h.state.Invites, func(i invite) bool { return i.User == user && (r.Name == nil || i.Name == *r.Name) }); at >= 0 {
@@ -361,6 +384,11 @@ func (h *Hub) Invite(ctx context.Context, r inviteRequest) (string, error) {
 	return h.o.PublicURL + "/join#" + token, h.save()
 }
 
+// openMark starts what stands for the username in an invite for whoever gets it. No username does.
+const openMark = "~"
+
+func (i invite) open() bool { return strings.HasPrefix(i.User, openMark) }
+
 func expired(i invite) bool {
 	at, err := time.Parse(time.RFC3339, i.ExpiresAt)
 	return err != nil || time.Now().After(at)
@@ -396,7 +424,7 @@ func (h *Hub) look(token string) (*invite, *spent) {
 	return nil, nil
 }
 
-func (h *Hub) join(ctx context.Context, token, device string) (map[string]string, error) {
+func (h *Hub) join(ctx context.Context, token, device, name string) (map[string]string, error) {
 	device, err := short("Device", device, 60)
 	if err != nil || device == "" {
 		return nil, refuse(400, "Give this device a name of at most 60 characters.")
@@ -415,6 +443,17 @@ func (h *Hub) join(ctx context.Context, token, device string) (map[string]string
 	}
 	i := h.state.Invites[at]
 	h.mu.Unlock()
+	if i.open() {
+		if i.Name, err = short("Your name", name, 80); err != nil {
+			return nil, err
+		}
+		if i.Name == "" {
+			return nil, refuse(400, "Open this link in a browser first, and write your name there.")
+		}
+		if i.User, err = h.newUser(ctx, i.Name); err != nil {
+			return nil, err
+		}
+	}
 	password, id, err := h.mail.addDevice(ctx, login{i.User, i.Name, h.o.Domain, device, devicePermissions})
 	if err != nil {
 		return nil, err
@@ -599,7 +638,7 @@ func (h *Hub) api(w http.ResponseWriter, r *http.Request) (any, error) {
 		if err := readBody(&b); err != nil {
 			return nil, err
 		}
-		return h.join(r.Context(), b.Token, b.Device)
+		return h.join(r.Context(), b.Token, b.Device, "")
 	}
 	if route == "POST /api/look" {
 		var b struct{ Token string }
@@ -683,7 +722,7 @@ func (h *Hub) api(w http.ResponseWriter, r *http.Request) (any, error) {
 		}
 		list := []map[string]any{}
 		for _, i := range h.pending() { // never with the hash
-			list = append(list, map[string]any{"user": i.User, "name": i.Name, "late": i.Late})
+			list = append(list, map[string]any{"user": i.User, "name": firstOf(i.Name, "whoever gets the link"), "late": i.Late})
 		}
 		return map[string]any{"invites": list}, nil
 	case "POST /api/claims":
@@ -695,6 +734,9 @@ func (h *Hub) api(w http.ResponseWriter, r *http.Request) (any, error) {
 			return nil, err
 		}
 		return map[string]bool{"yours": true}, h.claim(me.User, b.ID, b.Holder, b.Back)
+	}
+	if out, err := h.chatAPI(r, me, readBody); out != nil || err != nil {
+		return out, err
 	}
 	if user, ok := strings.CutPrefix(route, "DELETE /api/invites/"); ok {
 		if !me.Admin {
@@ -735,6 +777,37 @@ func (h *Hub) edit(me *client.Member, name, role *string, knows *[]string) error
 }
 
 const onlyHere = "Only the computer that runs this team server can reach it for now. To let phones and teammates in, run deploy there again with --domain or --url."
+
+// newUser is a username for somebody new, that belongs to nobody and never did.
+func (h *Hub) newUser(ctx context.Context, name string) (string, error) {
+	h.mu.Lock()
+	same := slices.ContainsFunc(h.state.Members, func(m client.Member) bool { return strings.EqualFold(m.Name, name) })
+	h.mu.Unlock()
+	if same {
+		return "", refuse(409, "There is a %s on the team already. Add something to your name, so that people can tell you apart.", name)
+	}
+	try := usernamesFor(name)
+	last := firstOf(append(try, "member")...)
+	for n := 2; n < 40; n++ {
+		try = append(try, fmt.Sprintf("%s%d", last[:min(len(last), 28)], n))
+	}
+	for _, user := range try {
+		h.mu.Lock()
+		used := h.member(user) != nil || slices.ContainsFunc(h.state.Invites, func(i invite) bool { return i.User == user })
+		h.mu.Unlock()
+		if used || usernameProblem(user) != nil {
+			continue
+		}
+		taken, _, err := h.mail.account(ctx, user, h.o.Domain)
+		if err != nil {
+			return "", err
+		}
+		if taken == "" {
+			return user, nil
+		}
+	}
+	return "", refuse(409, "Baton found no free username for that name. Try it with a last name.")
+}
 
 // pending are the invites of people who are not on the team yet.
 func (h *Hub) pending() (out []openInvite) {
@@ -789,6 +862,7 @@ func (h *Hub) signOut(ctx context.Context, user, device string) (any, error) {
 		}
 	}
 	h.push.drop(func(s subscriber) bool { return s.User == user && (device == "" || s.Device == device) })
+	h.live.forget(user)
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	clear(h.logins)
@@ -821,7 +895,9 @@ func (h *Hub) pass(w http.ResponseWriter, r *http.Request, user string) error {
 	known := h.member(user) != nil
 	h.mu.Unlock()
 	stream := false
+	leave := func() {}
 	defer func() {
+		leave()
 		h.mu.Lock()
 		delete(h.open, &cancel)
 		if stream {
@@ -834,11 +910,14 @@ func (h *Hub) pass(w http.ResponseWriter, r *http.Request, user string) error {
 	}()
 	if strings.Contains(r.URL.Path, "eventsource") {
 		ctx = context.WithValue(ctx, streamKey{}, func() {
+			leave = h.live.enter(user)
 			h.mu.Lock()
 			defer h.mu.Unlock()
 			stream = true
 			h.listen[user]++
 		})
+	} else {
+		ctx = context.WithValue(ctx, streamKey{}, func() { h.live.visited(user) })
 	}
 	if !known {
 		return refuse(401, "Not signed in.")
@@ -895,6 +974,9 @@ func (h *Hub) handle(w http.ResponseWriter, r *http.Request) error {
 		r.URL.Path, r.URL.RawPath = rest, ""
 		r.Header.Set("Authorization", auth)
 		return h.pass(w, r, me.User)
+	}
+	if r.Method == "POST" && path == "/api/upload" {
+		return h.upload(w, r)
 	}
 	if strings.HasPrefix(path, "/api/") {
 		body, err := h.api(w, r)

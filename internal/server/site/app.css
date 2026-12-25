@@ -143,6 +143,8 @@ font:400 var(--t)/var(--lh) var(--font);color:var(--ink);background:var(--bg);po
 .app .m.gone .b{padding:calc(var(--t)*.4) calc(var(--t)*.75);background:none;box-shadow:inset 0 0 0 1px var(--line);color:var(--soft);font-size:var(--s)}
 .app .q{display:block;width:100%;margin:2px 0 5px;position:relative;overflow:hidden;padding:4px 9px 5px 11px;border-radius:7px;background:var(--press);font-size:var(--s);line-height:1.35;text-align:left}.app .q b{font-weight:600}.app .q span{color:var(--soft)}.app .me .q span{color:var(--onout)}
 .app .q:before{content:"";position:absolute;inset:0 auto 0 0;width:3px;background:currentColor}.app .me .q{background:#ffffff80}@media (prefers-color-scheme:dark){.app .me .q{background:#00000038}}
+.app .msgs>section{display:flex;flex-direction:column}.app .tks{display:flex}
+.app .page.photo,.app .page.photo .bar{background:#000;color:#fff;box-shadow:none}.app .photo .ib{color:#fff}.app .photo .fit{flex:1;min-height:0;display:grid;place-items:center;padding:0 0 calc(20px + var(--sb))}.app .photo :is(img,svg){display:block;max-width:100%;max-height:100%}.app .photo svg{width:100%}
 .app .pic{display:block;margin:calc(var(--t)*-.2) calc(var(--t)*-.5) 5px;width:calc(100% + var(--t));max-width:300px;border-radius:calc(var(--r) - 5px);overflow:hidden;background:var(--fill)}.app .pic img,.app .pic svg{display:block;width:100%;height:auto;max-height:340px;object-fit:cover}
 .app .nm+.pic,.app .q+.pic{margin-top:4px}.app .b:has(.pic){max-width:min(100%,calc(300px + var(--t)*.5))}
 .app .fl{display:flex;align-items:center;gap:10px;width:100%;min-height:48px;margin:4px 0 0;padding:7px 10px 7px 8px;border-radius:10px;background:var(--press);text-align:left}.app .fl .ext{flex:none;width:34px;height:34px;border-radius:8px;background:var(--in);box-shadow:0 0 0 .5px var(--line);display:grid;place-items:center;font-size:10px;font-weight:700;letter-spacing:.02em;color:var(--soft)}.app .fl .ext .i{width:19px;height:19px}
@@ -188,7 +190,8 @@ font:400 var(--t)/var(--lh) var(--font);color:var(--ink);background:var(--bg);po
 /* ---- States */
 .app .net{flex:none;display:flex;align-items:center;justify-content:center;gap:7px;min-height:30px;padding:4px var(--pad);font-size:var(--s);color:var(--soft);background:var(--fill)}.app .net .i{width:15px;height:15px}
 .app[data-os=ios] .page.log .net{position:relative;z-index:2;margin-top:calc(var(--bar) + 8px + var(--st));background:none}
-.app .none{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;min-height:100%;padding:32px 36px;text-align:center;color:var(--soft);font-size:var(--s)}.app .none b{color:var(--ink);font-size:var(--l);font-weight:600}.app .none .btn{margin-top:14px}.app .none .av{--av:64px;margin-bottom:10px}
+.app .none{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;min-height:100%;padding:32px 36px;text-align:center;color:var(--soft);font-size:var(--s)}.app .none.part{min-height:250px}.app .none b{color:var(--ink);font-size:var(--l);font-weight:600}.app .none .btn{margin-top:14px}.app .none .av{--av:64px;margin-bottom:10px}
+.app .ghost{flex:1;display:flex;flex-direction:column;justify-content:flex-end}.app .ghost .b{width:58%}.app .ghost .m:nth-child(2) .b{width:74%}.app .ghost .m:nth-child(3) .b{width:40%}.app .ghost .m:nth-child(4) .b{width:66%}.app .ghost i{margin:6px 0;width:92%}.app .ghost i+i{width:60%}
 .app .ghost .av,.app .ghost i{background:var(--fill);animation:wait 1.4s ease-in-out infinite alternate}.app .ghost i{display:block;height:.72em;border-radius:5px}@keyframes wait{to{opacity:.45}}
 .app .btn{display:flex;align-items:center;justify-content:center;gap:8px;min-height:var(--tap);padding:8px 20px;border-radius:calc(var(--tap)/2);background:var(--ink);color:var(--bg);font-weight:600;text-align:center;transition:transform .12s}.app .btn:active{transform:scale(.98)}.app .btn.two{background:var(--fill);color:var(--ink)}.app .btn[disabled]{opacity:.4}
 .app[data-os=win] .btn{border-radius:4px}.app[data-os=mac] .btn{border-radius:8px}.app .btn.wide{width:100%}.app:is([data-os=mac],[data-os=win]) .btn.wide{width:max-content;margin-left:auto}
@@ -217,6 +220,7 @@ font:400 var(--t)/var(--lh) var(--font);color:var(--ink);background:var(--bg);po
 .app .li+.li:before{content:"";position:absolute;left:calc(26px + var(--lav));right:0;top:0;border-top:.5px solid var(--line)}.app .li.nof+.li.nof:before{left:14px}@media (hover:hover){.app button.li:hover,.app label.li:hover{background:var(--press)}}
 .app .li .fl{margin:0;padding:0;background:none;min-height:40px}
 .app .info h3{font-size:var(--s);font-weight:600;color:var(--soft);padding:0 4px 7px}
+.app .info .mid{text-align:center}.app [data-fill=qr]{min-height:230px}
 .app .info .txt{color:var(--soft);font-size:var(--s);padding:0 4px;margin:10px 0 16px;text-wrap:pretty}
 .app .line{display:block;width:100%;height:calc(var(--tap) + 6px);padding:0 14px;border:0;border-radius:12px;background:var(--fill);margin-bottom:18px}.app[data-os=win] .line{border-radius:4px}.app[data-os=mac] .line{border-radius:8px}
 .app .li input[type=checkbox]{flex:none;width:16px;height:16px;accent-color:var(--tint);margin-right:2px}
@@ -232,3 +236,31 @@ font:400 var(--t)/var(--lh) var(--font);color:var(--ink);background:var(--bg);po
 @media (forced-colors:active){.app .b,.app .n,.app .btn{border:1px solid}}
 /* Windows draws thick bars that push the text aside */
 .app[data-os=win] ::-webkit-scrollbar{width:12px}.app[data-os=win] ::-webkit-scrollbar-thumb{border:4px solid transparent;border-radius:6px;background:var(--quiet) padding-box}.app[data-os=win] textarea::-webkit-scrollbar{width:0}
+
+/* ---- Pages around it: an invite, connecting a computer, the team */
+.alone{margin:0;background:#fff}
+.alone .app{height:auto;min-height:100dvh;overflow:visible;padding-bottom:var(--sb);box-sizing:border-box;line-height:1.45}
+.app h1,.app h2{font-weight:600;text-wrap:balance}
+.app .bar h1{font-size:var(--l);padding-left:4px}.alone .bar{position:sticky;top:0;box-shadow:0 .5px 0 var(--line)}
+.alone .bar~.info{max-width:560px;margin:auto}.alone .info h2{font-size:var(--s);color:var(--soft);padding:10px 4px 7px}
+.app .sheet{max-width:380px;min-height:calc(100dvh - var(--sb));margin:auto;padding:calc(40px + var(--st)) 24px 32px;display:flex;flex-direction:column;justify-content:center;gap:14px;text-align:center}
+.app .sheet h1{font-size:calc(var(--t)*1.6);line-height:1.25;letter-spacing:-.01em;margin-bottom:10px}
+.app .sheet p{color:var(--soft);text-wrap:pretty}.app .sheet .logo{margin:0 auto 6px;border-radius:15px}
+.app .sheet [data-state],.app .sheet form,.app .sheet [data-pane]{display:grid;gap:14px}.app .sheet .btn{width:100%;margin-top:4px}
+.app label{display:block;text-align:left;font-size:var(--s);color:var(--soft)}.app label .line{font-size:var(--t);color:var(--ink);margin:6px 0 14px}.app .sheet label .line{margin-bottom:0}
+.app .sheet .box{text-align:left;list-style:none;margin:4px 0}.app .li b{font-weight:600}.app .sheet .li:before{left:14px!important}
+.app .crew{display:flex;justify-content:center;gap:6px}.app .crew .av{--av:38px}
+.app .fine{font-size:var(--s)}.app .fine a,.app .link{color:var(--tint);text-decoration:none}.app .link{padding:6px 4px;font-weight:500}
+.app .wrong{color:var(--warn)!important;font-size:var(--s)}
+.app .tabs{display:flex;padding:3px;border-radius:11px;background:var(--fill)}.app .tabs button{flex:1;padding:7px 8px;border-radius:8px;text-align:center;font-weight:500;color:var(--soft)}.app .tabs [aria-pressed=true]{background:var(--raise);color:var(--ink);box-shadow:0 1px 3px #0000001f}
+.app .code{border-radius:12px;background:var(--fill);text-align:left}.app .code pre,.app code{font:500 13px/1.5 ui-monospace,"SF Mono",Consolas,monospace}.app .code pre{padding:14px 16px;max-height:220px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;-webkit-user-select:all;user-select:all}
+.app select{font:inherit;color:var(--ink);background:none;border:0}
+.app .last{display:flex;justify-content:space-between;margin-top:26px}
+.alone .btn:not(.sheet .btn){width:max-content}
+@media (prefers-color-scheme:dark){.alone{background:#141312}}
+
+/* ---- The page it fills. A phone's keyboard makes the page smaller, not the messages */
+.whole{margin:0;overflow:hidden;overscroll-behavior:none;background:#fff}
+.whole>.app{position:fixed;inset:0 0 auto;height:var(--tall,100dvh)}.whole>.app.typing{--sb:0px}
+.whole noscript{display:block;max-width:32em;margin:20vh auto;padding:0 20px;font:16px/1.5 system-ui}
+@media (prefers-color-scheme:dark){.whole{background:#141312;color:#f3efec}}

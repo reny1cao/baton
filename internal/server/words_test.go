@@ -4,9 +4,17 @@ import (
 	"io/fs"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
+
+// What only a program or a terminal is told, in English.
+var programs = []string{"zh", "%s", "Only an AI can report.", "%q is reserved.", "An invite lasts 1 to 720 hours.", "Give this device a name of at most 60 characters.", "That is not the JSON this expects.", "Say what to claim.", "Bad path.",
+	"%q is taken by %s. Whoever joins with this invite gets that mailbox and reads everything in it. If it is for the same person, add --again. For someone else, pick another username."}
+
+// These are said through a name in the code.
+var also = []string{onlyHere}
 
 // Every sentence the pages and notifications can say is there in Chinese, with the same things filled in.
 func TestEverySentenceIsInChinese(t *testing.T) {
@@ -23,14 +31,24 @@ func TestEverySentenceIsInChinese(t *testing.T) {
 		}
 		return nil
 	})
-	for _, f := range []string{"site.go", "push.go", "hub.go", "../client/notice.go"} {
+	// What went wrong with something that a person did in a conversation is said to them as well.
+	inErrors := regexp.MustCompile(`(?:refuse\(\d+, |errors\.New\(|&Plain\{)` + sentence)
+	inPrograms := regexp.MustCompile(`\bt\('((?:[^'\\]|\\.)*)'`)
+	for f, how := range map[string][]*regexp.Regexp{"site.go": {inCode}, "push.go": {inCode, inErrors}, "hub.go": {inCode, inErrors}, "chat.go": {inCode, inErrors}, "../client/notice.go": {inCode}, "../client/chat.go": {inCode}, "../client/say.go": {inErrors}, "site/app.js": {inPrograms}, "site/site.js": {inPrograms}} {
 		data, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, m := range inCode.FindAllStringSubmatch(string(data), -1) {
-			seen[m[1]+m[2]] = true
+		for _, find := range how {
+			for _, m := range find.FindAllStringSubmatch(string(data), -1) {
+				if s := strings.Join(m[1:], ""); !slices.Contains(programs, s) {
+					seen[s] = true
+				}
+			}
 		}
+	}
+	for _, s := range []string{"Not sent", "Not sent yet", "Seen", "Delivered", "Sent"} { // app.js: said
+		seen[s] = true
 	}
 	if len(seen) < 200 {
 		t.Fatal("too few found:", len(seen))
@@ -46,6 +64,11 @@ func TestEverySentenceIsInChinese(t *testing.T) {
 			n[m[1]]++
 		}
 		return strings.Repeat("s", n["s"]) + strings.Repeat("d", n["d"])
+	}
+	for s := range chinese {
+		if !seen[s] && !slices.Contains(also, s) {
+			t.Errorf("nobody says this any more: %q", s)
+		}
 	}
 	for s := range seen {
 		if zh, ok := chinese[s]; !ok {
