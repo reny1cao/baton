@@ -24,4 +24,4 @@
 
 {{define "back"}}<li><b>{{if .Phone}}{{t "Already use Baton on your computer?"}}{{else}}{{t "Already use Baton on this computer?"}}{{end}}</b>{{sp}}
 <span>{{if .Phone}}{{t "There, open Team, choose “Add a phone”, and scan the QR code with this phone. Or type this in a terminal:"}}{{else}}{{t "Then type this in a terminal, and this browser is signed in:"}}{{end}}</span>
-<span class="copy"><code>{{if .Phone}}baton phone{{else}}baton open{{end}}</code>{{if not .Phone}}<button class="btn small two" data-copy="baton open">{{t "Copy"}}</button>{{end}}</span></li>{{end}}
+<span class="copy"><code>{{if .Phone}}baton phone{{else}}baton open browser{{end}}</code>{{if not .Phone}}<button class="btn small two" data-copy="baton open browser">{{t "Copy"}}</button>{{end}}</span></li>{{end}}

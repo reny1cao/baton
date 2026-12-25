@@ -69,7 +69,8 @@ Your AI does the work, and you can always look without asking it:
 
 | | |
 |---|---|
-| `baton open` | The team in your browser, signed in: what waits for you, who does what, what was decided. Answer and review there too. |
+| The menu bar of your Mac | What waits for you stands there until it is dealt with: “Alex asks you · 2 days”. Click it to read, answer, review or put it off. |
+| `baton open` | The same window. `baton open browser` opens it in your browser, signed in: also on Windows and Linux |
 | `baton phone` | A square in your terminal. Point your phone's camera at it, and the phone is in. |
 | `baton inbox` | What waits for you, in the terminal |
 
@@ -77,16 +78,23 @@ The pages are in English and Chinese, light and dark, and show what is new by th
 
 ## How you find out
 
-It works like mail: nothing is answered for you, and nothing gets lost.
+A notification is over in seconds, so it is never the only place where something is. What waits for you stays in sight until you have dealt with it, in the menu bar of a Mac, on the first page, and as the number on the phone's icon.
 
-| When | What you see |
+| What | Where you find it |
 |---|---|
-| An AI tool with Baton is open | A notification on the computer as it arrives. If the computer could not show it, it tries again. |
-| Your phone has notifications on | The same there, also when every computer is off. If a computer is on, the phone waits a minute, and stays silent if you have read it by then. |
-| Nobody has reacted to what you sent for 3 days | A notification on the computer, once |
-| You ask your AI “Anything for me?” | Everything that waits for you |
+| Somebody needs you: a question, a handoff, a review, a new task, changes to make | It waits, first things first. One notification, and a click on it opens that thing |
+| Somebody answers you, or cannot take what you handed over | The same, until you have read it |
+| Somebody writes to you and needs no answer | It waits without a sound, until you have read it |
+| News about tasks, and what the team shares | On the first page under “Meanwhile”, for a day. No sound |
+| Nobody has reacted to what you sent for 3 days | One notification |
 
-Each message is shown once on each screen. Your AI does not bring it up by itself, so new mail never interrupts other work. A question stays on your list until it is answered. A handoff stays until your AI goes on with it or you say that you cannot take it: “I will look tomorrow” does not take it off. Until then, the person who sent it sees that it is waiting, and can take it back. Task news reaches only the people involved in that task.
+**Not now?** Press **Later**: in an hour, tomorrow or on Monday it comes back by itself, or before that when somebody writes about it. Until then it is listed under “Put off”.
+
+A question waits until it is answered. A handoff waits until your AI goes on with it or you say that you cannot take it: “I will look tomorrow” does not take it off, and neither does time. Until then, the person who sent it sees that it is waiting, and can take it back.
+
+If a computer shows it, the phone waits a minute, and stays silent if you have dealt with it by then. On Windows and Linux, a notification comes only while an AI tool with Baton is open. Your AI does not bring anything up by itself, so new mail never interrupts other work. Ask it “Anything for me?” whenever you like.
+
+In a menu bar without room, on a Mac with a notch, Baton moves to the Dock while something waits.
 
 On an iPhone, add the page to the Home Screen first: Apple allows notifications only there. The page shows how.
 
