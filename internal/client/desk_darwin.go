@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unsafe"
 
 	"github.com/ebitengine/purego"
 	"github.com/ebitengine/purego/objc"
@@ -61,6 +62,13 @@ func text8(o objc.ID) string {
 		return ""
 	}
 	return objc.Send[string](o, sel("UTF8String"))
+}
+
+// tell calls a block that macOS made. purego's own Invoke knows only those made in Go.
+// Where the code of a block stands in it is fixed: https://clang.llvm.org/docs/Block-ABI-Apple.html
+func tell(b objc.Block, args ...uintptr) {
+	code := *(*uintptr)(unsafe.Add(*(*unsafe.Pointer)(unsafe.Pointer(&b)), 16))
+	purego.SyscallN(code, append([]uintptr{uintptr(b)}, args...)...)
 }
 func nsURL(s string) objc.ID { return send(class("NSURL"), "URLWithString:", ns(s)) }
 
@@ -153,7 +161,7 @@ func (d *desk) build(app objc.ID) error {
 		}),
 		on("webView:decidePolicyForNavigationAction:decisionHandler:", func(_ objc.ID, _ objc.SEL, _, action objc.ID, decide objc.Block) {
 			to := text8(send(send(send(action, "request"), "URL"), "absoluteString"))
-			decide.Invoke(map[bool]int{true: 1}[d.stays(to, objc.Send[bool](action, sel("shouldPerformDownload")))])
+			tell(decide, map[bool]uintptr{true: 1}[d.stays(to, objc.Send[bool](action, sel("shouldPerformDownload")))])
 		}),
 		on("webView:didFinishNavigation:", func(_ objc.ID, _ objc.SEL, _, _ objc.ID) { d.loaded = !d.out }),
 		on("webView:didFailProvisionalNavigation:withError:", func(_ objc.ID, _ objc.SEL, _, _, err objc.ID) { d.failed(err) }),
@@ -164,7 +172,7 @@ func (d *desk) build(app objc.ID) error {
 			send(alert, "setMessageText:", message)
 			send(alert, "addButtonWithTitle:", ns(d.say("Yes", "确定")))
 			send(alert, "addButtonWithTitle:", ns(d.say("Cancel", "取消")))
-			answer.Invoke(int(send(alert, "runModal")) == 1000)
+			tell(answer, map[bool]uintptr{true: 1}[int(send(alert, "runModal")) == 1000])
 		}),
 		// The page says how tall it is, so that one short thing does not sit in a big empty window.
 		on("userContentController:didReceiveScriptMessage:", func(_ objc.ID, _ objc.SEL, _, message objc.ID) {
@@ -176,10 +184,10 @@ func (d *desk) build(app objc.ID) error {
 		on("userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:", func(_ objc.ID, _ objc.SEL, _, response objc.ID, done objc.Block) {
 			id := text8(send(send(send(response, "notification"), "request"), "identifier"))
 			d.show(pageOf(id))
-			done.Invoke()
+			tell(done)
 		}),
 		on("userNotificationCenter:willPresentNotification:withCompletionHandler:", func(_ objc.ID, _ objc.SEL, _, _ objc.ID, show objc.Block) {
-			show.Invoke(1<<1 | 1<<3 | 1<<4) // sound, list and banner, also while the window is open
+			tell(show, 1<<1|1<<3|1<<4) // sound, list and banner, also while the window is open
 		}),
 	})
 	if err != nil {
