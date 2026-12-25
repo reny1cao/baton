@@ -3,7 +3,6 @@ package client
 import (
 	"context"
 	_ "embed"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -13,9 +12,9 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unsafe"
 
@@ -26,9 +25,9 @@ import (
 	. "github.com/reny1cao/baton/internal/wire"
 )
 
-// Baton in the menu bar. What waits stands there for as long as it waits, and a
-// click opens it, ready to be dealt with. The words come from the hub, and so
-// does the page, so there is nothing here to keep in step.
+// Baton in the menu bar: how many messages there are, and under it the
+// conversations. The words come from the hub, and so does the page, so there is
+// nothing here to keep in step.
 //
 // All of it is done with what macOS brings, called directly: the program stays
 // one file that any computer can build. AppKit wants to be called from the
@@ -46,8 +45,6 @@ type rect struct {
 	Origin point
 	Size   size
 }
-
-const deskWidth, deskMost, deskLeast = 440.0, 660.0, 220.0
 
 func sel(name string) objc.SEL                   { return objc.RegisterName(name) }
 func class(name string) objc.ID                  { return objc.ID(objc.GetClass(name)) }
@@ -73,38 +70,25 @@ func tell(b objc.Block, args ...uintptr) {
 func nsURL(s string) objc.ID { return send(class("NSURL"), "URLWithString:", ns(s)) }
 
 type desk struct {
-	b        *Baton
-	password string
-	version  string
-	claude   bool
-	zh       bool
+	*deskApp
+	open atomic.Bool // the window
 
 	// Only the first thread touches these.
 	me, item, button, popover, controller, web, window objc.ID
 	loaded, dock, out                                  bool
-	height                                             float64
-	want                                               string // the page to open once there is a connection
+	want                                               string  // the page to open once there is a connection
+	kinds                                              objc.ID // of notifications, by the buttons they have
 
-	mu   sync.Mutex
-	todo []func()
-	now  Desk
+	todoMu sync.Mutex
+	todo   []func()
 }
-
-var theDesk *desk
 
 // onMain runs f on the first thread, soon.
 func (d *desk) onMain(f func()) {
-	d.mu.Lock()
+	d.todoMu.Lock()
 	d.todo = append(d.todo, f)
-	d.mu.Unlock()
+	d.todoMu.Unlock()
 	send(d.me, "performSelectorOnMainThread:withObject:waitUntilDone:", sel("batonRun:"), objc.ID(0), false)
-}
-
-func (d *desk) say(en, zh string) string {
-	if d.zh {
-		return zh
-	}
-	return en
 }
 
 // RunDesk is the app in the menu bar. It returns when the person quits it.
@@ -114,18 +98,13 @@ func RunDesk(version string) error {
 			return err
 		}
 	}
-	b, err := Load()
-	if err != nil {
-		return err
-	}
-	password, err := LoadPassword(b.Config.Address)
+	shared, err := newDesk(strings.HasPrefix(text8(send(send(class("NSLocale"), "preferredLanguages"), "firstObject")), "zh"))
 	if err != nil {
 		return err
 	}
 	defer register(version)()
-	d := &desk{b: b, password: password, version: version, height: deskMost, claude: exists(userHome("Applications", "Claude Code URL Handler.app"))}
-	theDesk = d
-	d.zh = strings.HasPrefix(text8(send(send(class("NSLocale"), "preferredLanguages"), "firstObject")), "zh")
+	d := &desk{deskApp: shared}
+	d.on = d
 
 	app := send(class("NSApplication"), "sharedApplication")
 	send(app, "setActivationPolicy:", 1) // no Dock icon, no menu of its own
@@ -136,6 +115,11 @@ func RunDesk(version string) error {
 	defer stop()
 	go d.follow(ctx)
 	go d.watchRoom(ctx)
+	if first := Home("desk-seen"); !exists(first) {
+		// Nobody looks for a new mark in the menu bar, so the first time it shows itself.
+		_ = writePrivate(first, nil)
+		time.AfterFunc(1500*time.Millisecond, func() { d.onMain(func() { d.show("") }) })
+	}
 	send(app, "run")
 	return nil
 }
@@ -144,10 +128,10 @@ func (d *desk) build(app objc.ID) error {
 	on := func(name string, fn any) objc.MethodDef { return objc.MethodDef{Cmd: sel(name), Fn: fn} }
 	kind, err := objc.RegisterClass("BatonDesk", objc.GetClass("NSObject"), nil, nil, []objc.MethodDef{
 		on("batonRun:", func(_ objc.ID, _ objc.SEL, _ objc.ID) {
-			d.mu.Lock()
+			d.todoMu.Lock()
 			todo := d.todo
 			d.todo = nil
-			d.mu.Unlock()
+			d.todoMu.Unlock()
 			for _, f := range todo {
 				f()
 			}
@@ -156,14 +140,16 @@ func (d *desk) build(app objc.ID) error {
 		on("batonBrowser:", func(_ objc.ID, _ objc.SEL, _ objc.ID) { go d.b.Open(context.Background(), func(string, ...any) {}) }),
 		// Someone opened the app again: from Spotlight, the Dock, or with "baton open".
 		on("applicationShouldHandleReopen:hasVisibleWindows:", func(_ objc.ID, _ objc.SEL, _ objc.ID, _ bool) bool {
-			d.show("/")
+			d.show("")
 			return false
 		}),
 		on("webView:decidePolicyForNavigationAction:decisionHandler:", func(_ objc.ID, _ objc.SEL, _, action objc.ID, decide objc.Block) {
 			to := text8(send(send(send(action, "request"), "URL"), "absoluteString"))
 			tell(decide, map[bool]uintptr{true: 1}[d.stays(to, objc.Send[bool](action, sel("shouldPerformDownload")))])
 		}),
-		on("webView:didFinishNavigation:", func(_ objc.ID, _ objc.SEL, _, _ objc.ID) { d.loaded = !d.out }),
+		on("webView:didFinishNavigation:", func(_ objc.ID, _ objc.SEL, web, _ objc.ID) {
+			_, d.loaded = d.outside(text8(send(send(web, "URL"), "absoluteString")))
+		}),
 		on("webView:didFailProvisionalNavigation:withError:", func(_ objc.ID, _ objc.SEL, _, _, err objc.ID) { d.failed(err) }),
 		on("webView:didFailNavigation:withError:", func(_ objc.ID, _ objc.SEL, _, _, err objc.ID) { d.failed(err) }),
 		on("webViewWebContentProcessDidTerminate:", func(_ objc.ID, _ objc.SEL, _ objc.ID) { d.loaded = false }),
@@ -174,16 +160,40 @@ func (d *desk) build(app objc.ID) error {
 			send(alert, "addButtonWithTitle:", ns(d.say("Cancel", "取消")))
 			tell(answer, map[bool]uintptr{true: 1}[int(send(alert, "runModal")) == 1000])
 		}),
-		// The page says how tall it is, so that one short thing does not sit in a big empty window.
+		on("webView:runOpenPanelWithParameters:initiatedByFrame:completionHandler:", func(_ objc.ID, _ objc.SEL, _, how, _ objc.ID, chosen objc.Block) {
+			panel := send(class("NSOpenPanel"), "openPanel")
+			send(panel, "setAllowsMultipleSelection:", objc.Send[bool](how, sel("allowsMultipleSelection")))
+			send(d.popover, "setBehavior:", 0) // or a click in the panel would close the window
+			files := objc.ID(0)
+			if int(send(panel, "runModal")) == 1 {
+				files = send(panel, "URLs")
+			}
+			send(d.popover, "setBehavior:", 1)
+			tell(chosen, uintptr(files))
+			d.focus()
+		}),
+		on("popoverDidClose:", func(_ objc.ID, _ objc.SEL, _ objc.ID) { d.open.Store(false) }),
+		// What the page has to say, see site.js.
 		on("userContentController:didReceiveScriptMessage:", func(_ objc.ID, _ objc.SEL, _, message objc.ID) {
-			if h := objc.Send[float64](send(message, "body"), sel("doubleValue")); h > 0 {
-				d.height = min(deskMost, max(deskLeast, h))
-				d.resize()
+			what := send(message, "body")
+			switch text8(send(what, "firstObject")) {
+			case "hide":
+				d.close()
+			case "count":
+				d.stand(int(send(send(what, "lastObject"), "intValue")))
 			}
 		}),
 		on("userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:", func(_ objc.ID, _ objc.SEL, _, response objc.ID, done objc.Block) {
-			id := text8(send(send(send(response, "notification"), "request"), "identifier"))
-			d.show(pageOf(id))
+			request := send(send(response, "notification"), "request")
+			r := DeskRing{ID: text8(send(request, "identifier")), Talk: text8(send(send(request, "content"), "threadIdentifier"))}
+			switch action := text8(send(response, "actionIdentifier")); {
+			case action == "reply":
+				go d.answer(r, text8(send(response, "userText")), false)
+			case strings.HasPrefix(action, "pick:"):
+				go d.answer(r, strings.TrimPrefix(action, "pick:"), true)
+			default:
+				d.show(talkPath(r.Talk))
+			}
 			tell(done)
 		}),
 		on("userNotificationCenter:willPresentNotification:withCompletionHandler:", func(_ objc.ID, _ objc.SEL, _, _ objc.ID, show objc.Block) {
@@ -197,7 +207,7 @@ func (d *desk) build(app objc.ID) error {
 	send(app, "setDelegate:", d.me)
 	d.editMenu(app)
 
-	// The mark, and beside it the words.
+	// The mark, and beside it the number.
 	d.item = send(send(send(class("NSStatusBar"), "systemStatusBar"), "statusItemWithLength:", -1.0), "retain")
 	send(d.item, "setAutosaveName:", ns("baton")) // it stays where the person puts it
 	d.button = send(d.item, "button")
@@ -212,33 +222,35 @@ func (d *desk) build(app objc.ID) error {
 	send(d.button, "sendActionOn:", 1<<2|1<<4) // either button, when it goes up
 	send(d.button, "setAccessibilityLabel:", ns("Baton"))
 
-	// The page. It keeps nothing on disk: the password is in the keychain and nowhere else.
+	// The page. What was written and not sent stays on this computer, as in a browser. The
+	// password does not: its cookie has no end date, and such a one is never written down.
 	config := made("WKWebViewConfiguration")
-	store := send(class("WKWebsiteDataStore"), "nonPersistentDataStore")
+	store := send(class("WKWebsiteDataStore"), "defaultDataStore")
 	send(config, "setWebsiteDataStore:", store)
-	send(config, "setApplicationNameForUserAgent:", ns("BatonDesk"+map[bool]string{true: "+Claude"}[d.claude]))
+	send(config, "setApplicationNameForUserAgent:", ns("BatonDesk"))
 	send(send(config, "userContentController"), "addScriptMessageHandler:name:", d.me, ns("baton"))
-	d.web = send(send(class("WKWebView"), "alloc"), "initWithFrame:configuration:", rect{Size: size{deskWidth, d.height}}, config)
+	d.web = send(send(class("WKWebView"), "alloc"), "initWithFrame:configuration:", rect{Size: size{deskWidth, deskHeight}}, config)
 	send(d.web, "setNavigationDelegate:", d.me)
 	send(d.web, "setUIDelegate:", d.me)
+	send(d.web, "setValue:forKey:", send(class("NSNumber"), "numberWithBool:", false), ns("drawsBackground")) // no white flash at night
 	d.controller = made("NSViewController")
 	send(d.controller, "setView:", d.web)
 	d.popover = made("NSPopover")
 	send(d.popover, "setContentViewController:", d.controller)
-	send(d.popover, "setContentSize:", size{deskWidth, d.height})
+	send(d.popover, "setDelegate:", d.me)
+	send(d.popover, "setContentSize:", size{deskWidth, deskHeight})
 	send(d.popover, "setBehavior:", 1) // a click elsewhere closes it
 
 	// This computer is signed in already, and so is its page.
 	secure := map[bool]string{true: "; Secure"}[strings.HasPrefix(d.b.Config.URL, "https://")]
-	login := base64.StdEncoding.EncodeToString([]byte(d.b.Config.Address + ":" + d.password))
 	cookies := send(store, "httpCookieStore")
-	for _, line := range []string{"baton=" + login + "; Path=/; HttpOnly; SameSite=Lax" + secure, "lang=" + d.say("en", "zh") + "; Path=/; SameSite=Lax"} {
+	// Loaded before the first click, so that the click shows it at once.
+	set := []objc.Block{0, objc.NewBlock(func(objc.Block) { d.onMain(func() { d.load("/") }) })}
+	for i, line := range []string{"lang=" + d.say("en", "zh") + "; Path=/; SameSite=Lax", "baton=" + d.login() + "; Path=/; HttpOnly; SameSite=Lax" + secure} {
 		head := send(class("NSDictionary"), "dictionaryWithObject:forKey:", ns(line), ns("Set-Cookie"))
 		cookie := send(send(class("NSHTTPCookie"), "cookiesWithResponseHeaderFields:forURL:", head, nsURL(d.b.Config.URL)), "firstObject")
-		send(cookies, "setCookie:completionHandler:", cookie, objc.ID(0))
+		send(cookies, "setCookie:completionHandler:", cookie, set[i])
 	}
-	// Loaded before the first click, so that the click shows it at once.
-	d.load("/")
 
 	if center := d.center(); center != 0 {
 		send(center, "setDelegate:", d.me)
@@ -246,9 +258,6 @@ func (d *desk) build(app objc.ID) error {
 	}
 	return nil
 }
-
-// pageOf is where a notification leads.
-func pageOf(id string) string { return "/m/" + strings.TrimPrefix(id, "late:") }
 
 // editMenu is never seen, but without it ⌘C, ⌘V and ⌘Z do nothing in an answer.
 func (d *desk) editMenu(app objc.ID) {
@@ -272,32 +281,26 @@ func (d *desk) failed(err objc.ID) {
 		return // another page was asked for, or this one was a download
 	}
 	d.loaded = false
-	d.note(d.say("No connection.", "连不上团队服务器"), d.say("Nothing is lost: what waits for you is on the team server. This comes back by itself.", "等你的事都还在服务器上，没有丢。连上以后，这里会自己回来。"))
+	d.note(d.say("No connection", "没有网络"), d.say("Nothing is lost. This comes back by itself.", "什么都没有丢。有了网络，这里会自己恢复。"))
 }
 
 func (d *desk) note(title, body string) {
-	send(d.web, "loadHTMLString:baseURL:", ns(`<!doctype html><meta name="color-scheme" content="light dark"><body style="font:16px/1.5 -apple-system;padding:24px 26px"><h1 style="font-size:21px;margin:0 0 8px">`+title+`</h1><p style="margin:0;opacity:.7">`+body+`</p>`), objc.ID(0))
-	d.height = deskLeast
-	d.resize()
+	send(d.web, "loadHTMLString:baseURL:", ns(`<!doctype html><meta name="color-scheme" content="light dark"><body style="font:15px/1.5 -apple-system;height:92vh;margin:0;padding:0 40px;display:grid;place-content:center;text-align:center;text-wrap:balance;cursor:default"><h1 style="font-size:20px;margin:0 0 6px">`+title+`</h1><p style="margin:0;opacity:.6">`+body+`</p>`), objc.ID(0))
 }
 
-// stays says whether an address belongs in this window. The rest goes where the person has it: the browser, or Claude Code.
+// stays says whether an address belongs in this window.
 func (d *desk) stays(to string, download bool) bool {
-	u, err := url.Parse(to)
-	home, _ := url.Parse(d.b.Config.URL)
+	outside, home := d.outside(to)
 	switch {
-	case err != nil:
-		return false
-	case u.Scheme == "about":
-		return true
-	case u.Host == home.Host && u.Scheme == home.Scheme:
-		if download {
-			go d.download(u.EscapedPath())
-		}
-		return !download
-	case slices.Contains([]string{"https", "http", "mailto", "claude-cli"}, u.Scheme):
+	case outside:
 		send(send(class("NSWorkspace"), "sharedWorkspace"), "openURL:", nsURL(to))
 		d.close()
+	case home && download:
+		if u, err := url.Parse(to); err == nil {
+			go d.download(u.RequestURI())
+		}
+	default:
+		return home || strings.HasPrefix(to, "about:")
 	}
 	return false
 }
@@ -309,7 +312,7 @@ func (d *desk) download(at string) {
 		if err != nil {
 			return err
 		}
-		req.AddCookie(&http.Cookie{Name: "baton", Value: base64.StdEncoding.EncodeToString([]byte(d.b.Config.Address + ":" + d.password))})
+		req.AddCookie(&http.Cookie{Name: "baton", Value: d.login()})
 		res, err := http.DefaultClient.Do(req)
 		if err != nil {
 			return err
@@ -369,23 +372,34 @@ func (d *desk) click() {
 		d.close()
 		return
 	}
-	d.show("/")
+	d.show("") // where the person left it
 }
 
 func (d *desk) close() {
 	send(d.popover, "performClose:", objc.ID(0))
 	if d.window != 0 {
 		send(d.window, "orderOut:", objc.ID(0))
+		d.open.Store(false)
 	}
 }
 
+func (d *desk) focus() {
+	w := send(d.web, "window")
+	send(w, "makeKeyWindow")
+	send(w, "makeFirstResponder:", d.web)
+}
+
+// show opens the window, at an address or as it is.
 func (d *desk) show(to string) {
-	if d.loaded {
-		send(d.web, "evaluateJavaScript:completionHandler:", ns(fmt.Sprintf("window.batonShow&&batonShow(%q)", to)), objc.ID(0))
-	} else if !d.out {
-		d.load(to)
+	switch {
+	case !d.loaded && !d.out:
+		d.load(first(to, d.want, "/"))
+	case d.loaded && to != "":
+		send(d.web, "evaluateJavaScript:completionHandler:", ns(fmt.Sprintf("window.baton?baton.open(%[1]q):location.href=%[1]q", to)), objc.ID(0))
 	}
+	d.open.Store(true)
 	send(send(class("NSApplication"), "sharedApplication"), "activateIgnoringOtherApps:", true)
+	defer d.focus()
 	if d.seen() {
 		if d.window != 0 {
 			send(d.window, "orderOut:", objc.ID(0))
@@ -393,31 +407,24 @@ func (d *desk) show(to string) {
 			send(d.popover, "setContentViewController:", d.controller)
 			d.window = 0
 		}
-		d.resize()
+		send(d.popover, "setContentSize:", size{deskWidth, deskHeight})
 		send(d.popover, "showRelativeToRect:ofView:preferredEdge:", objc.Send[rect](d.button, sel("bounds")), d.button, 1)
-		send(send(d.web, "window"), "makeKeyWindow")
 		return
 	}
 	// The menu bar has no room for the mark, so there is nothing to hang the window on.
 	if d.window == 0 {
 		send(d.popover, "setContentViewController:", made("NSViewController"))
 		d.window = send(send(class("NSWindow"), "windowWithContentViewController:", d.controller), "retain")
-		send(d.window, "setStyleMask:", 1|2) // a title and a way to close it
+		send(d.window, "setStyleMask:", 1|2|8) // a title, a way to close it, and to make it larger
 		send(d.window, "setTitle:", ns("Baton"))
 		send(d.window, "setReleasedWhenClosed:", false)
-		d.resize()
+		send(d.window, "setContentSize:", size{deskWidth, deskHeight})
 		send(d.window, "center")
 	}
 	send(d.window, "makeKeyAndOrderFront:", objc.ID(0))
 }
 
-func (d *desk) resize() {
-	if d.window != 0 {
-		send(d.window, "setContentSize:", size{deskWidth, d.height})
-		return
-	}
-	send(d.popover, "setContentSize:", size{deskWidth, d.height})
-}
+func (d *desk) looking() bool { return d.open.Load() }
 
 // ---- What stands in the menu bar ----------------------------------------------------------
 
@@ -459,75 +466,33 @@ func (d *desk) watchRoom(ctx context.Context) {
 	}
 }
 
-// title is short: a menu bar has little room, and less with a notch.
-func (x *Desk) title() string {
-	if x.Count == 0 {
-		return ""
+func (d *desk) count(n int) { d.onMain(func() { d.stand(n) }) }
+
+func (d *desk) stand(n int) {
+	title := ""
+	if n > 0 {
+		title = fmt.Sprintf(" %d", n)
 	}
-	s := Cut(x.Title, 26)
-	if x.Count > 1 {
-		s += fmt.Sprintf(" +%d", x.Count-1)
+	if n >= 0 {
+		send(d.button, "setTitle:", ns(title))
+		send(d.button, "setAccessibilityLabel:", ns("Baton"+title))
 	}
-	if x.Age != "" {
-		s += " · " + x.Age
-	}
-	return " " + s
+	send(d.button, "setAppearsDisabled:", n < 0) // what it said before may be wrong by now
 }
 
-func (d *desk) follow(ctx context.Context) {
-	mark, wait := "", 2*time.Second
-	for ctx.Err() == nil {
-		// It tells the person from here on, and the AI tools stay silent, see lead.
-		if data, _ := os.ReadFile(lockPath()); string(data) != fmt.Sprint(os.Getpid()) {
-			_ = writePrivate(lockPath(), []byte(fmt.Sprint(os.Getpid())))
+func (d *desk) back() {
+	d.onMain(func() {
+		if !d.loaded && !objc.Send[bool](d.web, sel("isLoading")) {
+			d.load(first(d.want, "/"))
 		}
-		_ = os.Chtimes(lockPath(), time.Now(), time.Now())
-		var now Desk
-		soon, cancel := context.WithTimeout(ctx, 45*time.Second)
-		err := d.b.Hub.Call(soon, "GET", "/api/now?lang="+d.say("en", "zh")+"&seen="+url.QueryEscape(mark), nil, &now)
-		cancel()
-		var hub *HubError
-		if errors.As(err, &hub) && (hub.Status == 401 || hub.Status == 403) {
-			d.onMain(func() {
-				d.out = true
-				send(d.button, "setTitle:", ns(d.say(" signed out", " 已退出登录")))
-				d.note(d.say("This computer is signed out.", "这台电脑已退出登录"), d.say("Your messages are safe. To come back in, open a new link for this computer: on a device that is still signed in, choose Team, then “Add a computer”.", "你的消息都还在。想重新登录：在还登录着的设备上打开“团队”，点“添加电脑”，再在这里打开那个链接。"))
-			})
-			return // trying a dead password again could lock out everyone at this address
-		}
-		if err != nil {
-			// What it said before may be wrong by now, so it is grey until it is known again.
-			d.onMain(func() { send(d.button, "setAppearsDisabled:", true) })
-			mark = ""
-			select {
-			case <-ctx.Done():
-			case <-time.After(wait):
-			}
-			wait = min(wait*2, time.Minute)
-			continue
-		}
-		wait = 2 * time.Second
-		mark = now.Mark
-		d.mu.Lock()
-		d.now = now
-		d.mu.Unlock()
-		d.onMain(func() { d.stand(now) })
-		d.ring(now)
-	}
+	})
 }
 
-func (d *desk) stand(now Desk) {
-	send(d.button, "setAppearsDisabled:", false)
-	send(d.button, "setTitle:", ns(now.title()))
-	tip := "Baton"
-	if now.Count > 0 {
-		tip = now.Title + ": " + now.About
-	}
-	send(d.button, "setToolTip:", ns(tip))
-	send(d.button, "setAccessibilityLabel:", ns(Join(". ", "Baton", now.Title, now.About, now.Age)))
-	if !d.loaded && !d.out {
-		d.load(first(d.want, "/"))
-	}
+func (d *desk) signedOut(title, how string) {
+	d.onMain(func() {
+		d.out, d.loaded = true, false
+		d.note(title, how)
+	})
 }
 
 // ---- Notifications -------------------------------------------------------------------------
@@ -540,44 +505,58 @@ func (d *desk) center() objc.ID {
 	return send(class("UNUserNotificationCenter"), "currentNotificationCenter")
 }
 
-func (d *desk) ring(now Desk) {
+// kind is a notification with a place to answer, after the options that there are to pick.
+func (d *desk) kind(center objc.ID, options []string) objc.ID {
+	name := "talk"
+	actions := made("NSMutableArray")
+	for _, x := range options {
+		name += "\x1f" + x
+		send(actions, "addObject:", send(class("UNNotificationAction"), "actionWithIdentifier:title:options:", ns("pick:"+x), ns(x), 0))
+	}
+	send(actions, "addObject:", send(class("UNTextInputNotificationAction"), "actionWithIdentifier:title:options:textInputButtonTitle:textInputPlaceholder:", ns("reply"), ns(d.say("Reply", "回复")), 0, ns(d.say("Send", "发送")), ns(d.say("Message", "发消息"))))
+	none := send(class("NSArray"), "array")
+	if d.kinds == 0 {
+		d.kinds = made("NSMutableSet")
+	}
+	send(d.kinds, "addObject:", send(class("UNNotificationCategory"), "categoryWithIdentifier:actions:intentIdentifiers:options:", ns(name), actions, none, 0))
+	send(center, "setNotificationCategories:", d.kinds)
+	return ns(name)
+}
+
+func (d *desk) ring(r DeskRing) {
 	center := d.center()
 	if center == 0 {
 		return
 	}
-	c, err := LoadConfig()
-	keys := unshown(each(now.Rings, func(r DeskRing) string { return r.Key })...)
-	fresh := slices.DeleteFunc(slices.Clone(now.Rings), func(r DeskRing) bool { return !slices.Contains(keys, r.Key) })
 	d.onMain(func() {
-		if err == nil && !c.Quiet() && len(fresh) > 0 {
-			id, title, body := fresh[0].ID, fresh[0].Title, fresh[0].Body
-			if strings.HasPrefix(fresh[0].Key, "late:") {
-				id = "late:" + id
-			}
-			if len(fresh) > 1 { // after a holiday it must not be fifty
-				id, title, body = "many", now.Many, strings.Join(each(fresh[:min(3, len(fresh))], func(r DeskRing) string { return r.Title }), "\n")
-			}
-			content := made("UNMutableNotificationContent")
-			send(content, "setTitle:", ns(title))
-			send(content, "setBody:", ns(Cut(body, 300)))
-			send(content, "setSound:", send(class("UNNotificationSound"), "defaultSound"))
-			request := send(class("UNNotificationRequest"), "requestWithIdentifier:content:trigger:", ns(id), content, objc.ID(0))
-			send(center, "addNotificationRequest:withCompletionHandler:", request, objc.ID(0))
-			// Heard or not, from here on it stands in the menu bar.
-			markShown(keys)
+		content := made("UNMutableNotificationContent")
+		send(content, "setTitle:", ns(r.Title))
+		send(content, "setBody:", ns(Cut(r.Body, 300)))
+		send(content, "setThreadIdentifier:", ns(r.Talk)) // those of one conversation lie on each other
+		send(content, "setSound:", send(class("UNNotificationSound"), "defaultSound"))
+		if r.Talk != "" && !strings.HasPrefix(r.ID, "not-") {
+			send(content, "setCategoryIdentifier:", d.kind(center, r.Options))
 		}
-		// What was dealt with, here or on the phone, leaves the notification center too.
+		request := send(class("UNNotificationRequest"), "requestWithIdentifier:content:trigger:", ns(r.ID), content, objc.ID(0))
+		send(center, "addNotificationRequest:withCompletionHandler:", request, objc.ID(0))
+	})
+}
+
+// keep: what was seen, here or on the phone, leaves the notification center too.
+func (d *desk) keep(yes func(string) bool) {
+	center := d.center()
+	if center == 0 {
+		return
+	}
+	d.onMain(func() {
 		send(center, "getDeliveredNotificationsWithCompletionHandler:", objc.NewBlock(func(_ objc.Block, list objc.ID) {
-			var old []objc.ID
+			old := made("NSMutableArray")
 			for i := range int(send(list, "count")) {
-				id := send(send(send(list, "objectAtIndex:", i), "request"), "identifier")
-				if s := text8(id); !slices.Contains(now.Waits, s) && !strings.HasPrefix(s, "late:") && (s != "many" || now.Count == 0) {
-					old = append(old, id)
+				if id := send(send(send(list, "objectAtIndex:", i), "request"), "identifier"); !yes(text8(id)) {
+					send(old, "addObject:", id)
 				}
 			}
-			for _, id := range old {
-				send(center, "removeDeliveredNotificationsWithIdentifiers:", send(class("NSArray"), "arrayWithObject:", id))
-			}
+			send(center, "removeDeliveredNotificationsWithIdentifiers:", old)
 		}))
 	})
 }

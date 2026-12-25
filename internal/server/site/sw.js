@@ -27,7 +27,7 @@ const open = async (to) => {
 const send = async (n, x, picks) => {
   const id = 'n-' + Array.from(crypto.getRandomValues(new Uint8Array(10)), (x) => 'abcdefghijklmnopqrstuvwxyz234567'[x & 31]).join(''), d = n.data
   try {
-    const r = await fetch('/api/send', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, c: d.talk, x, picks }) })
+    const r = await fetch('/api/send', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, c: d.talk, x, picks, seen: d.id }) })
     if (!r.ok) throw r
   } catch { return self.registration.showNotification(n.title, { body: `${d.failed}\n${x}`, tag: n.tag, icon: n.icon, badge: n.badge, data: d }) }
 }

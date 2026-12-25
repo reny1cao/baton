@@ -18,8 +18,9 @@ import (
 //	BATON_DEMO=7999 go test -timeout 0 -run TestDemo ./internal/server
 //
 // Then http://localhost:7999/demo/as/lin is that day, as Lin sees it, and the same
-// goes for dana, alex and mei. /demo/more brings a new question from Alex, and
-// /demo/step lets the AI of Lin go one step further.
+// goes for dana, alex and mei. /demo/more brings a new question from Alex,
+// /demo/step lets the AI of Lin go one step further, and /demo/ask lets it stop
+// and ask.
 func TestDemo(t *testing.T) {
 	port := os.Getenv("BATON_DEMO")
 	if port == "" {
@@ -176,6 +177,8 @@ func TestDemo(t *testing.T) {
 			put(said{id: fmt.Sprintf("n-more%04d", n), c: "alex", f: "alex", x: "今天下午能上线吗？"}, wire.Envelope{})
 		case "/demo/step":
 			put(said{id: fmt.Sprintf("n-step%04d", n), c: "@ai", f: "lin", ai: true, job: "export", step: true, x: steps[n%len(steps)]}, wire.Envelope{})
+		case "/demo/ask":
+			put(said{id: fmt.Sprintf("n-asks%04d", n), c: "@ai", f: "lin", ai: true, job: "export", x: "导出超过一万行时，要分成几个文件，还是一个大文件慢慢下？", opts: []string{"分成几个文件", "一个大文件"}}, wire.Envelope{})
 		default:
 			h.ServeHTTP(w, r)
 		}

@@ -3,7 +3,7 @@
 name: Menu bar
 on:
   push:
-    paths: ['internal/client/*darwin*', 'internal/client/now.go', 'internal/server/**', 'assets/**', '.github/workflows/desk.yml', 'test/desk.sh']
+    paths: ['internal/client/desk*', 'internal/client/os_*', 'internal/server/**', 'assets/**', '.github/workflows/desk.yml', 'test/desk.sh', 'test/allow.py', 'test/banner.js']
   workflow_dispatch:
 permissions:
   contents: read

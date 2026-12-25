@@ -639,6 +639,7 @@ type saying struct {
 	Files []wire.File `json:"files"`
 	Takes string      `json:"takes"`
 	Picks string      `json:"picks"`
+	Seen  string      `json:"seen"` // answered from a notification about this message, so it was read
 }
 
 // chatAPI answers what the page asks for a person's conversations. It is nil, nil when this is something else.
@@ -658,6 +659,25 @@ func (h *Hub) chatAPI(r *http.Request, me *client.Member, readBody func(any) err
 			return nil, err
 		}
 		return h.conversations(v, board), nil
+	}
+	// saw marks some of a conversation as seen, and lets the others know.
+	saw := func(talk string, which func(all []*wire.Msg) []*wire.Msg) error {
+		l, err := now()
+		if err != nil {
+			return err
+		}
+		x := l.talk(talk)
+		if x == nil {
+			return refuse(404, "Not found.")
+		}
+		if err := refused(b.Saw(ctx, which(x.Msgs))); err != nil {
+			return err
+		}
+		if l, err = now(); err != nil {
+			return err
+		}
+		l.note(true, talk)
+		return nil
 	}
 	// told is a message that was just sent, as everybody sees it.
 	told := func(e *wire.Envelope, err error) (any, error) {
@@ -737,28 +757,24 @@ func (h *Hub) chatAPI(r *http.Request, me *client.Member, readBody func(any) err
 		if err := readBody(&s); err != nil {
 			return nil, err
 		}
-		l, err := now()
-		if err != nil {
+		if err := saw(s.C, func(all []*wire.Msg) []*wire.Msg {
+			return slices.DeleteFunc(slices.Clone(all), func(m *wire.Msg) bool { return !slices.Contains(s.IDs, m.Env.ID) })
+		}); err != nil {
 			return nil, err
 		}
-		x := l.talk(s.C)
-		if x == nil {
-			return nil, refuse(404, "Not found.")
-		}
-		if err := refused(b.Saw(ctx, slices.DeleteFunc(slices.Clone(x.Msgs), func(m *wire.Msg) bool { return !slices.Contains(s.IDs, m.Env.ID) }))); err != nil {
-			return nil, err
-		}
-		if l, err = now(); err != nil {
-			return nil, err
-		}
-		l.note(true, s.C)
 		return map[string]bool{"ok": true}, nil
 	case "POST /api/send":
 		var s saying
 		if err := readBody(&s); err != nil {
 			return nil, err
 		}
-		return told(b.Say(ctx, client.Said{ID: s.ID, Talk: s.C, Text: s.X, Re: s.Re, Names: s.At, Files: s.Files, Takes: s.Takes, Picks: s.Picks}))
+		e, err := b.Say(ctx, client.Said{ID: s.ID, Talk: s.C, Text: s.X, Re: s.Re, Names: s.At, Files: s.Files, Takes: s.Takes, Picks: s.Picks})
+		if err == nil && s.Seen != "" {
+			_ = saw(s.C, func(all []*wire.Msg) []*wire.Msg {
+				return all[:1+slices.IndexFunc(all, func(m *wire.Msg) bool { return m.Env.ID == s.Seen })]
+			})
+		}
+		return told(e, err)
 	case "POST /api/unsay":
 		var s struct{ ID string }
 		if err := readBody(&s); err != nil {

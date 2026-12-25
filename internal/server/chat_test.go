@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/png"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -348,6 +350,23 @@ func TestTheAppOnAComputerIsTold(t *testing.T) {
 	}
 }
 
+// What is answered in a notification was read there.
+func TestAnsweredInANotification(t *testing.T) {
+	mail, _, hub := harbor(t)
+	p := at(t, hub, "renyi", "/")
+	for i, x := range []string{"Are you there?", "Lunch?", "At one?"} {
+		mail.deliver(wire.Envelope{ID: fmt.Sprintf("n-aaaaaaa%d", i+2), Kind: wire.Note, From: "alex", To: []string{"renyi"}, Body: x})
+		time.Sleep(2 * time.Millisecond)
+	}
+	if code, text := p.ask("/api/send", map[string]any{"id": "n-bbbbbbbb", "c": "alex", "x": "Yes", "seen": "n-aaaaaaa3"}); code != 200 {
+		t.Fatal(code, text)
+	}
+	_, text := p.get("/api/now?lang=en")
+	if d := into[client.Desk](t, text); d.Count != 1 || len(d.Rings) != 1 || d.Rings[0].ID != "n-aaaaaaa4" {
+		t.Errorf("%+v", d)
+	}
+}
+
 func TestWhoHasSeenItIsKept(t *testing.T) {
 	path := t.TempDir() + "/live.json"
 	l, err := newLive(path)
@@ -378,7 +397,7 @@ func TestWhoHasSeenItIsKept(t *testing.T) {
 		t.Error("an open page gets everything")
 	}
 	leave()
-	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
+	if info, err := os.Stat(path); err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Error(err, info.Mode())
 	}
 }
