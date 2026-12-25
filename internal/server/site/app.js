@@ -104,7 +104,7 @@ const Baton = (root, host) => {
     const h = hello(), alone = !cs.some((c) => c.k === 'person')
     patch(box, [...(h ? [['hello', h]] : []), ...cs.map((c) => [c.id, row(c)]), ...(alone && !h ? [['alone', `<div class="none part"><b>${t('It’s only you here so far')}</b><span>${t('Once a colleague joins, you can write to each other and hand work over here.')}</span>${host.invites === false ? '' : `<button class="btn" data-a="page" data-id="invite">${t('Invite someone')}</button>`}</div>`]] : [])])
     before?.forEach((y, id) => { const e = all('.row', box).find((e) => e.dataset.id === id), d = y - e?.offsetTop; if (d) e.animate?.([{ transform: `translateY(${d}px)` }, { transform: 'none' }], { duration: 220, easing: 'cubic-bezier(.2,0,0,1)' }) })
-    host.count?.(count())
+    host.count?.(count(), cs.filter((c) => c.nw.length).map((c) => c.id))
   }
   const home = () => {
     const find = `<div class="find"><label>${icon.find}<input type="search" placeholder="${t('Search')}" aria-label="${t('Search')}" enterkeyhint="search" autocomplete="off"><button class="ib" data-a="clear" aria-label="${t('Clear')}" hidden>${icon.x}</button></label></div>`, more = `<button class="ib ${os === 'ios' ? 'glass' : ''}" data-a="more" aria-label="${t('More')}" aria-haspopup="menu">${icon.more}</button>`, net = `<p class="net" role="status" hidden>${icon.off}${t('No network')}</p>`

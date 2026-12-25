@@ -109,6 +109,11 @@ func TestThePhoneWaitsForAComputerThatIsJustReadingTheMail(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	write("q-bbbbbbbb", false)
+	// The app there says that nobody has touched it for a while.
+	if code, text := ask(t, "GET", hub.URL+"/api/now?idle=300", "renyi@t.i", ""); code != 200 {
+		t.Fatal(code, text)
+	}
+	write("q-cccccccc", true)
 }
 
 func TestInvitesGoWithWhoeverMadeThem(t *testing.T) {

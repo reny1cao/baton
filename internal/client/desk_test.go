@@ -24,6 +24,7 @@ func (p *paper) count(int)                  {}
 func (p *paper) back()                      {}
 func (p *paper) signedOut(string, string)   {}
 func (p *paper) looking() bool              { return p.open }
+func (p *paper) idle() time.Duration        { return 0 }
 func (p *paper) keep(yes func(string) bool) { p.kept = yes }
 func (p *paper) ring(r DeskRing)            { p.mu.Lock(); p.rings = append(p.rings, r); p.mu.Unlock() }
 func (p *paper) take() (out []DeskRing) {

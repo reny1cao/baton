@@ -55,6 +55,10 @@ $home2 = "$env:USERPROFILE\.baton"; New-Item $home2 -ItemType Directory -Force |
 [IO.File]::WriteAllText("$home2\password", 'right')
 for ($i = 0; $i -lt 60; $i++) { try { Hub '/api/team' | Out-Null; break } catch { Start-Sleep 1 } }
 
+# A new Windows has questions of its own, over everything else.
+Get-Process WWAHost, UserOOBEBroker, CloudExperienceHostBroker -ErrorAction SilentlyContinue | Stop-Process -Force
+(New-Object -ComObject Shell.Application).MinimizeAll()
+
 Step 'setup'
 & "$env:TEMP\baton.exe" setup
 Picture '1-first' 9
@@ -66,14 +70,10 @@ Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Baton.lnk"
 
 Step 'notifications'
 Keys 0x1B; Start-Sleep 1; Keys 0x1B
-# The test computers are not to be disturbed. Win+N opens the list, which has the button for that.
-Keys 0x5B, 0x4E; Start-Sleep 3
-foreach ($w in $ui::RootElement.FindAll($near, $any)) { "$($w.Current.ClassName) | $($w.Current.Name)" }
-$bell = $ui::RootElement.FindAll($all, $any) | Where-Object { $_.Current.AutomationId -match 'Disturb|Focus|Quiet' -or $_.Current.Name -match 'disturb|\u52ff\u6270|\u8bf7\u52ff\u6253\u6270' }
-foreach ($e in $bell) { "$($e.Current.ControlType.ProgrammaticName) | $($e.Current.Name) | $($e.Current.AutomationId)" }
-$bell = $bell | Where-Object { $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button } | Select-Object -First 1
-try { $t = $bell.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern); "it was $($t.Current.ToggleState)"; if ($t.Current.ToggleState -eq 'On') { $t.Toggle() } } catch { "no button: $_" }
-Picture '1b-bell' 1; Keys 0x1B; Start-Sleep 1
+# The test computers are not to be disturbed. Win+N opens the list, on the button for that.
+function Bell { ($ui::RootElement.FindAll($all, $any) | Where-Object { $_.Current.Name -match 'notifications' -and $_.Current.AutomationId -eq 'SystemTrayIcon' } | Select-Object -First 1).Current.Name }
+"bell: $(Bell)"
+if ((Bell) -match 'Do not disturb on') { Keys 0x5B, 0x4E; Start-Sleep 5; Keys 0x20; Picture '1b-bell' 1; Keys 0x1B; Start-Sleep 2; "bell: $(Bell)" }
 Hub '/demo/more' | Out-Null
 Picture '2-rings' 3; Tell; Press; Picture '3-pressed' 3
 Ok 'a click on a notification opens its conversation, and it is seen' ((Hub '/api/now?lang=en') -notmatch '\u4e0b\u5348\u80fd\u4e0a\u7ebf')

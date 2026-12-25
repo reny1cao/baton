@@ -1,0 +1,83 @@
+// What happens in the notifications of a phone while Baton is closed, or open on another conversation.
+//
+//	BATON_DEMO=7999 go test -timeout 0 -run TestDemo ./internal/server &
+//	node e2e/phone.js
+//
+// It needs a demo that was just started, and Playwright with Chromium. The push
+// comes from this script and not from Google: what is tried is Baton's own part.
+const { chromium } = require('playwright')
+const HOST = process.env.BATON_URL ?? 'http://localhost:7999'
+const ANDROID = 'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Mobile Safari/537.36'
+let bad = 0
+const ok = (what, yes, more = '') => { if (!yes) bad++; console.log(yes ? 'ok ' : 'NO ', what, yes ? '' : JSON.stringify(more)) }
+const soon = async (f) => { for (let i = 0; i < 60; i++) { const x = await f(); if (x) return x; await new Promise((r) => setTimeout(r, 100)) } }
+
+;(async () => {
+  const browser = await chromium.launch({ channel: 'chromium' }) // the other one without a window has no notifications
+  const phone = await browser.newContext({ userAgent: ANDROID, viewport: { width: 412, height: 915 }, isMobile: true, hasTouch: true, locale: 'zh-CN', permissions: ['notifications'] })
+  const page = await phone.newPage()
+  await page.goto(HOST + '/demo/as/lin')
+  await page.waitForSelector('.row')
+  // The browser stops the page's worker when it likes, and starts it again for a push.
+  const worker = { evaluate: async (f, x) => { for (let i = 0; ; i++) try { return await (phone.serviceWorkers().at(-1) ?? await phone.waitForEvent('serviceworker')).evaluate(f, x) } catch (e) { if (i > 20 || !/restarted|closed|destroyed/.test(e.message)) throw e; await new Promise((r) => setTimeout(r, 200)) } } }
+  await soon(() => worker.evaluate(() => self.registration.active?.state === 'activated'))
+  const cdp = await phone.newCDPSession(page), known = new Promise((yes) => cdp.on('ServiceWorker.workerRegistrationUpdated', (e) => e.registrations[0] && yes(e.registrations[0].registrationId)))
+  await cdp.send('ServiceWorker.enable')
+  const registrationId = await known
+
+  const api = (path) => page.evaluate((p) => fetch(p).then((r) => r.json()), path)
+  // rung is the push that the hub would send, see push.go.
+  const rung = async (more) => {
+    const { count, rings } = await api('/api/now?lang=zh'), r = rings.at(-1)
+    await cdp.send('ServiceWorker.deliverPushMessage', { origin: HOST, registrationId, data: JSON.stringify({ web_push: 8030, app_badge: String(count), notification: { title: r.title, body: r.body, navigate: HOST + '/c/' + encodeURIComponent(r.talk), tag: r.talk, lang: 'zh', data: { talk: r.talk, id: r.id, options: r.options, reply: '回复', failed: '没发出去' } } }) })
+    return r
+  }
+  const shown = () => worker.evaluate(async () => (await self.registration.getNotifications()).map((n) => ({ title: n.title, body: n.body, tag: n.tag, actions: n.actions.map((a) => [a.action, a.type, a.title]) })))
+  const press = (action, reply) => worker.evaluate(async ([action, reply]) => {
+    const [n] = await self.registration.getNotifications(), e = new NotificationEvent('notificationclick', { notification: n, action, reply }), all = []
+    e.waitUntil = (p) => all.push(p)
+    self.clients.openWindow = async (to) => { self.opened = to } // a test may not open a window
+    self.dispatchEvent(e); await Promise.allSettled(all)
+  }, [action, reply])
+  const at = () => page.evaluate(() => decodeURIComponent(location.pathname))
+
+  await page.request.get(HOST + '/demo/more')
+  let r = await rung(), n = await soon(async () => (await shown())[0])
+  ok('it says who, and what', n?.title === 'Alex' && n.body === '今天下午能上线吗？', n)
+  ok('it can be answered right there', n?.actions.length === 1 && n.actions[0][1] === 'text', n)
+  await press('reply', '四点可以')
+  ok('the answer arrived', await soon(async () => (await api('/api/chat?id=alex')).msgs?.some((m) => m.x === '四点可以')))
+  ok('what was answered is seen', !(await api('/api/now?lang=zh')).rings.some((x) => x.id === r.id))
+  ok('and the notification is gone', !(await shown()).length)
+
+  await page.request.get(HOST + '/demo/ask')
+  r = await rung(); n = await soon(async () => (await shown())[0])
+  ok('an AI that asks has its answers as buttons', n?.actions.map((a) => a[2]).join() === '分成几个文件,一个大文件', n)
+  await press('pick1')
+  ok('the one that was pressed arrived', await soon(async () => (await api('/api/chat?id=@ai')).msgs?.some((m) => m.x === '一个大文件')))
+
+  await page.request.get(HOST + '/demo/more')
+  await rung(); await soon(async () => (await shown()).length)
+  await press('')
+  ok('a press opens the conversation in the page that is there', await soon(async () => await at() === '/c/alex'), await at())
+  ok('which is seen then, and the notification gone', await soon(async () => !(await shown()).length))
+
+  // On another device it is read, and here it lies among the notifications.
+  await page.goBack(); await page.waitForSelector('.home .row')
+  await page.request.get(HOST + '/demo/more')
+  r = await rung(); await soon(async () => (await shown()).length)
+  await page.request.post(HOST + '/api/seen', { data: { c: 'alex', ids: [r.id] } })
+  ok('read elsewhere, it goes away here', await soon(async () => !(await shown()).length))
+
+  // Nothing is open.
+  await page.request.get(HOST + '/demo/more')
+  await rung(); await soon(async () => (await shown()).length)
+  await page.goto('about:blank')
+  await press('')
+  ok('with Baton closed, a press opens it at the conversation', await worker.evaluate(() => self.opened) === HOST + '/c/alex', await worker.evaluate(() => self.opened))
+  await page.goto(HOST + '/c/alex')
+  ok('and there it is', await soon(() => page.evaluate(() => [...document.querySelectorAll('.log .m')].at(-1)?.textContent.includes('今天下午能上线吗？'))))
+
+  await browser.close()
+  console.log(bad ? bad + ' went wrong' : 'all is well'); process.exit(bad ? 1 : 0)
+})()

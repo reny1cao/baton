@@ -33,7 +33,7 @@
     es.onopen = () => { here(); flush(); look() }
     es.addEventListener('here', here)
     es.addEventListener('again', fresh)
-    es.onmessage = (e) => { here(); last = +e.lastEventId; app.take(took(JSON.parse(e.data))); waiting.splice(0).forEach((f) => f()) }
+    es.onmessage = (e) => { here(); last = +e.lastEventId; app.take(took(JSON.parse(e.data))); tidy(); waiting.splice(0).forEach((f) => f()) }
     es.onerror = () => {
       lost ||= setTimeout(() => app.line(false), 3000)
       if (es.readyState === 2) setTimeout(() => ask('/api/chat?id=@ai').then(listen, (e) => e.status || listen()), 4000)
@@ -125,6 +125,9 @@
       told2()
     } catch (e) { why(e.status ? e : { status: 1, message: t('This browser could not turn them on. Its reason: ') + e.message }) }
   }
+  // What was seen, here or elsewhere, need not lie among the notifications any more.
+  let unseen = []
+  const tidy = async (open = unseen) => { for (const n of await (await navigator.serviceWorker?.getRegistration())?.getNotifications() ?? []) if (n.data?.talk ? !open.includes(n.data.talk) : n.tag === 'many' && !open.length) n.close() }
   const hello = () => {
     if (os === 'ios' && !able && !shell && !navigator.standalone && !/MicroMessenger/.test(ua)) return { text: t('To get notifications, put Baton on the Home Screen first.'), button: t('Show me how'), go: () => app.go('install') }
     return told === false ? { text: t('Should it ring when somebody writes to you?'), button: t('Turn on notifications'), go: ring } : null
@@ -153,12 +156,12 @@
     now: () => Date.now() + skew, awake: () => document.visibilityState === 'visible' && (phone || shell || document.hasFocus()),
     id: () => 'n-' + Array.from(crypto.getRandomValues(new Uint8Array(10)), (x) => 'abcdefghijklmnopqrstuvwxyz234567'[x & 31]).join(''),
     hello, push, back: () => { mine = true; history.back() }, hide: () => say('hide'),
-    count: (n) => { document.title = n ? `(${n}) Baton` : 'Baton'; navigator[n ? 'setAppBadge' : 'clearAppBadge']?.(n).catch(() => {}); say('count', n) },
+    count: (n, open) => { document.title = n ? `(${n}) Baton` : 'Baton'; navigator[n ? 'setAppBadge' : 'clearAppBadge']?.(n).catch(() => {}); say('count', n); unseen = open },
     keep: (c, x) => { try { if (x) localStorage.setItem(draft(c), x); else localStorage.removeItem(draft(c)) } catch { /* nothing is kept */ } }, kept: (c) => { try { return localStorage.getItem(draft(c)) } catch { return '' } },
     send: (m) => { pictures(m); if (!out.some((x) => x.id === m.id)) out.push(m); keep(m); flush() },
     drop: (id) => { const i = out.findIndex((m) => m.id === id); if (i >= 0) out.splice(i, 1); store((s) => s.delete(id)) },
     unsay: (m) => ask('/api/unsay', { id: m.id }).catch((e) => { app.take({ msgs: [m] }); why(e) }),
-    seen: (c, ids) => { const all = seen.get(c) ?? new Set(); seen.set(c, all); ids.forEach((id) => { all.add(id); saw.add(id) }); look() },
+    seen: (c, ids) => { const all = seen.get(c) ?? new Set(); seen.set(c, all); ids.forEach((id) => { all.add(id); saw.add(id) }); look(); tidy(unseen.filter((id) => id !== c)) },
     older: async (id, before, to) => took(await ask('/api/chat?' + new URLSearchParams({ id, before: before ?? '', to: to ?? '' }))),
     files: async (id) => (await ask('/api/files?' + new URLSearchParams({ id }))).msgs,
     find: async (q) => { asked = q; await new Promise((yes) => setTimeout(yes, 140)); return asked === q ? (await ask('/api/find?' + new URLSearchParams({ q }))).msgs : [] },
@@ -183,7 +186,7 @@
     }
     flush()
   })
-  listen(); app.ready(); if (able) told2()
+  listen(); app.ready(); tidy(); if (able) told2()
   for (const e of ['visibilitychange', 'focus']) (e === 'focus' ? window : document).addEventListener(e, () => { if (host.awake()) { app.see(); alive() } })
   // Safari lays its keyboard over the page
   const seenPart = window.visualViewport

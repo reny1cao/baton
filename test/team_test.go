@@ -223,7 +223,7 @@ func TestTeam(t *testing.T) {
 		want(t, sent, "1 changed file not committed and 1 commit not pushed")
 		h := id(t, sent, "h")
 		if d := eventually(t, "a notification", 10*time.Second, func() bool {
-			return slices.Contains(r.popups(), "Alex Kim hands you work | Retry logic/Stop losing webhooks")
+			return slices.Contains(r.popups(), "Alex Kim’s AI | [Handoff] Retry logic/Stop losing webhooks")
 		}); d > 2*time.Second {
 			t.Error("too slow:", d)
 		}
@@ -247,7 +247,7 @@ func TestTeam(t *testing.T) {
 		wantNot(t, renyi.ok(t, "inbox", nil), h)
 		eventually(t, "a notification", 10*time.Second, func() bool {
 			return slices.ContainsFunc(a.popups(), func(s string) bool {
-				return strings.HasPrefix(s, "Renyi picked this up | Retry logic/Goal: no lost webhooks.")
+				return strings.HasPrefix(s, "Renyi’s AI | Goal: no lost webhooks.")
 			})
 		})
 		wantNot(t, dana.ok(t, "inbox", nil), h) // it was between those two
@@ -255,13 +255,13 @@ func TestTeam(t *testing.T) {
 		// A follow-up. Alex is told, and can go back to the session that knows the answer.
 		q := id(t, renyi.ok(t, "ask", in{"about": h, "question": "When do retries stop?"}), "q")
 		eventually(t, "a notification", 10*time.Second, func() bool {
-			return slices.Contains(a.popups(), "Renyi asks you | When do retries stop?/About: Retry logic")
+			return slices.Contains(a.popups(), "Renyi’s AI | When do retries stop?")
 		})
 		want(t, alex.ok(t, "read", in{"id": q}), "cd "+filepath.Join(a.home, "work")+" && claude --fork-session --resume session-of-alex")
 		wantNot(t, writer.ok(t, "read", in{"id": q}), "claude --") // not said inside that very session
 		writer.ok(t, "reply", in{"id": q, "body": "After 5 attempts."})
 		eventually(t, "a notification", 10*time.Second, func() bool {
-			return slices.Contains(r.popups(), "Alex Kim answers you | After 5 attempts./About: When do retries stop?")
+			return slices.Contains(r.popups(), "Alex Kim’s AI | After 5 attempts.")
 		})
 		want(t, renyi.ok(t, "inbox", in{"query": "exponentially overloaded"}), h)
 	})
@@ -373,7 +373,7 @@ func TestTeam(t *testing.T) {
 		wantNot(t, dana.ok(t, "inbox", nil)+dana.ok(t, "inbox", in{"query": "overworked"})+dana.ok(t, "project", in{"name": "fees"}), id(t, added, "n"), "The green one")
 
 		// Looking at a project does not use up an answer that it did not show.
-		popup(r, "Alex Kim answers you | The green one")
+		popup(r, "Alex Kim’s AI | The green one")
 		if !strings.Contains(renyi.ok(t, "project", in{"name": "fees"}), "The green one") {
 			want(t, renyi.ok(t, "inbox", nil), "The green one")
 		}
@@ -384,19 +384,18 @@ func TestTeam(t *testing.T) {
 		if !lists(renyi, theirs, h) || !lists(alex, mine, h) {
 			t.Error("a plain reply took it off a list")
 		}
-		popup(a, "Renyi writes | I will look tomorrow")
+		popup(a, "Renyi’s AI | I will look tomorrow")
 		renyi.ok(t, "reply", in{"id": h, "body": "No time this week", "decline": true})
-		popup(a, "Renyi cannot take this | No time this week/About: Cron cleanup")
+		popup(a, "Renyi’s AI | No time this week")
 		if lists(renyi, theirs, h) || lists(alex, mine, h) {
 			t.Error("declined, and it still waits")
 		}
 
 		// What is no longer needed is taken back, unless somebody has begun.
 		h = id(t, alex.ok(t, "handoff", in{"to": "Renyi", "title": "Log rotation", "intent": "Less disk", "context": "See logs"}), "h")
-		popup(r, "Alex Kim hands you work | Log rotation")
+		popup(r, "Alex Kim’s AI | [Handoff] Log rotation")
 		renyi.refused(t, "withdraw", in{"id": h}, "")
 		alex.ok(t, "withdraw", in{"id": h, "reason": "Did it myself"})
-		popup(r, "Alex Kim took this back | Did it myself/About: Log rotation")
 		if lists(renyi, theirs, h) || lists(alex, mine, h) {
 			t.Error("taken back, and it still waits")
 		}
@@ -407,7 +406,7 @@ func TestTeam(t *testing.T) {
 
 		// Something that needs no answer waits for nobody.
 		n := id(t, alex.ok(t, "tell", in{"to": []string{"Renyi"}, "message": "Staging is live again"}), "n")
-		popup(r, "Alex Kim writes | Staging is live again")
+		popup(r, "Alex Kim’s AI | Staging is live again")
 		wantNot(t, alex.ok(t, "inbox", nil), n)
 		wantNot(t, dana.ok(t, "inbox", in{"query": "staging live"}), n)
 	})
@@ -549,7 +548,7 @@ func TestTeam(t *testing.T) {
 		want(t, reviewer.ok(t, "review", in{"id": task, "verdict": "approve", "comments": "Ran them all"}), "| done |")
 		want(t, alex.ok(t, "project", in{"name": "checkout-v2"}), "1 done")
 		eventually(t, "Dana hears that she can start", 10*time.Second, func() bool {
-			return slices.ContainsFunc(d.popups(), func(s string) bool { return strings.HasPrefix(s, "You can start now | Page") }) || rows[0][4] == "Dana Lee"
+			return slices.ContainsFunc(d.popups(), func(s string) bool { return strings.Contains(s, "You can start now: Page") }) || rows[0][4] == "Dana Lee"
 		})
 		want(t, dana.ok(t, "inbox", nil), "ready to start")
 	})

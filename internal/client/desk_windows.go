@@ -2,6 +2,7 @@ package client
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -56,6 +57,8 @@ type desk struct {
 	control, page     *com   // the web page window, and what is in it. nil when Windows has none
 	loaded, out       bool   // the conversations are there; this computer is signed out
 	want              string // the page to open once there is a connection
+	starts            bool   // the page's window is on its way
+	then              func() // what waits for it
 	hidden            time.Time
 	shown             int // the number on the icon
 	taskbar, scale    uint32
@@ -343,8 +346,11 @@ func (d *desk) place() (at winRect, scale uint32) {
 }
 
 func (d *desk) show(to string) {
-	if d.page == nil { // Windows has no page window here
-		d.inBrowser()
+	if d.page == nil {
+		if d.then = func() { d.show(to) }; !d.starts { // Windows has no page window here
+			d.then = nil
+			d.inBrowser()
+		}
 		return
 	}
 	switch {
@@ -377,6 +383,15 @@ func (d *desk) hide() {
 }
 
 func (d *desk) looking() bool { return d.open.Load() }
+
+func (d *desk) idle() time.Duration {
+	last := struct{ size, at uint32 }{size: 8}
+	if user("GetLastInputInfo", uintptr(unsafe.Pointer(&last))) == 0 {
+		return 0
+	}
+	now, _, _ := kernel32.NewProc("GetTickCount").Call()
+	return time.Duration(uint32(now)-last.at) * time.Millisecond
+}
 
 // fill makes the page as large as the window.
 func (d *desk) fill() {
@@ -421,26 +436,37 @@ func (d *desk) browser() error {
 	if err := start.Find(); err != nil {
 		return err
 	}
-	no := func(what string, code uintptr) { fmt.Fprintf(os.Stderr, "%s: %v\n", what, failed(code)) }
+	ready := func(what string, err error) {
+		if d.starts = false; err != nil {
+			fmt.Fprintf(os.Stderr, "%s: %v\n", what, err)
+		}
+		if f := d.then; f != nil {
+			d.then = nil
+			f()
+		}
+	}
+	d.starts = true
 	code, _, _ := start.Call(1, 0, uintptr(unsafe.Pointer(wide(Home("window")))), 0, on(func(code uintptr, made *com) {
 		if made == nil {
-			no("page", code)
+			ready("page", cmp.Or(failed(code), errors.New("Windows gave none")))
 			return
 		}
 		if err := made.call(3, uintptr(d.window), on(func(code uintptr, control *com) {
 			if control == nil {
-				no("page window", code)
+				ready("page window", cmp.Or(failed(code), errors.New("Windows gave none")))
 				return
 			}
 			_ = control.call(1)
-			if err := d.furnish(control); err != nil {
-				fmt.Fprintln(os.Stderr, "page:", err)
-			}
+			ready("page", d.furnish(control))
 		})); err != nil {
-			fmt.Fprintln(os.Stderr, "page window:", err)
+			ready("page window", err)
 		}
 	}))
-	return failed(code)
+	if err := failed(code); err != nil {
+		d.starts = false
+		return err
+	}
+	return nil
 }
 
 func (d *desk) furnish(control *com) error {
@@ -777,6 +803,7 @@ func showDesk() bool {
 }
 
 func forgetDesk() {
+	forgetToasts()
 	if trial() {
 		return
 	}
@@ -786,7 +813,6 @@ func forgetDesk() {
 		_ = k.Close()
 	}
 	os.Remove(startMenu())
-	forgetToasts()
 }
 
 func SayFromApp() error { return errors.New("Only a Mac has an app for this.") }

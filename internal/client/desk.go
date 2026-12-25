@@ -48,6 +48,7 @@ type tray interface {
 	ring(r DeskRing)             // a notification, with a sound
 	keep(yes func(string) bool)  // the other notifications are gone from the system's list
 	looking() bool               // the window is open
+	idle() time.Duration         // since anybody touched this computer
 	back()                       // there is a connection
 	signedOut(title, how string) // and this app has nothing more to do
 }
@@ -95,7 +96,7 @@ func (d *deskApp) follow(ctx context.Context) {
 		_ = os.Chtimes(lockPath(), time.Now(), time.Now())
 		var now Desk
 		soon, cancel := context.WithTimeout(ctx, 45*time.Second)
-		err := d.b.Hub.Call(soon, "GET", "/api/now?lang="+d.say("en", "zh")+"&seen="+url.QueryEscape(mark), nil, &now)
+		err := d.b.Hub.Call(soon, "GET", fmt.Sprintf("/api/now?lang=%s&idle=%d&seen=%s", d.say("en", "zh"), int(d.on.idle().Seconds()), url.QueryEscape(mark)), nil, &now)
 		cancel()
 		var hub *HubError
 		if errors.As(err, &hub) && (hub.Status == 401 || hub.Status == 403) {

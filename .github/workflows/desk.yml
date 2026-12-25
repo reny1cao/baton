@@ -7,11 +7,11 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
 jobs:
   mac:
+    # A Mac is long to wait for, so the one that is next in line keeps its place.
+    concurrency:
+      group: mac-${{ github.ref }}
     runs-on: macos-latest
     timeout-minutes: 15
     steps:
@@ -27,6 +27,9 @@ jobs:
           name: mac
           path: /tmp/desk
   windows:
+    concurrency:
+      group: ${{ matrix.os }}-${{ github.ref }}
+      cancel-in-progress: true
     strategy:
       fail-fast: false
       matrix:

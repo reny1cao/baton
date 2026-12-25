@@ -119,6 +119,7 @@ type Hub struct {
 	open   map[*context.CancelFunc]string
 	listen map[string]int       // open streams for news, by user: their AI tools
 	heard  map[string]time.Time // when the last of these ended
+	active map[string]time.Time // when somebody last touched their computer, if it says so
 	visits map[string]*visit
 	// How many devices joined since the start, and a channel that closes at the next one.
 	arrivals int
@@ -139,7 +140,7 @@ type Hub struct {
 func NewHub(o Options) (*Hub, error) {
 	h := &Hub{
 		o: o, mail: newStalwart(o.StalwartURL, adminUser, o.AdminPassword), http: &http.Client{Timeout: 10 * time.Second},
-		logins: map[string]cachedLogin{}, claims: map[string]claim{}, open: map[*context.CancelFunc]string{}, listen: map[string]int{}, heard: map[string]time.Time{}, visits: map[string]*visit{}, looks: map[string]template.HTML{}, sizes: map[string][2]int{}, sameSite: http.NewCrossOriginProtection(), arrived: make(chan struct{}),
+		logins: map[string]cachedLogin{}, claims: map[string]claim{}, open: map[*context.CancelFunc]string{}, listen: map[string]int{}, heard: map[string]time.Time{}, active: map[string]time.Time{}, visits: map[string]*visit{}, looks: map[string]template.HTML{}, sizes: map[string][2]int{}, sameSite: http.NewCrossOriginProtection(), arrived: make(chan struct{}),
 		state: state{Team: o.Team, Members: []client.Member{}, Invites: []invite{}},
 	}
 	data, err := os.ReadFile(h.statePath())
@@ -937,6 +938,14 @@ func (h *Hub) listening(user string) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.listen[user] > 0 || time.Since(h.heard[user]) < away
+}
+
+// atComputer is true while one of these tells the person, and they are there to notice.
+func (h *Hub) atComputer(user string) bool {
+	h.mu.Lock()
+	last, says := h.active[user]
+	h.mu.Unlock()
+	return h.listening(user) && (!says || time.Since(last) < 90*time.Second)
 }
 
 func isMail(path string) bool {

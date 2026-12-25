@@ -93,11 +93,12 @@ func (d *desk) onMain(f func()) {
 
 // RunDesk is the app in the menu bar. It returns when the person quits it.
 func RunDesk(version string) error {
-	for _, lib := range []string{"AppKit.framework/AppKit", "WebKit.framework/WebKit", "UserNotifications.framework/UserNotifications"} {
+	for _, lib := range []string{"AppKit.framework/AppKit", "WebKit.framework/WebKit", "UserNotifications.framework/UserNotifications", "CoreGraphics.framework/CoreGraphics"} {
 		if _, err := purego.Dlopen("/System/Library/Frameworks/"+lib, purego.RTLD_GLOBAL|purego.RTLD_NOW); err != nil {
 			return err
 		}
 	}
+	purego.RegisterLibFunc(&sinceInput, purego.RTLD_DEFAULT, "CGEventSourceSecondsSinceLastEventType")
 	shared, err := newDesk(strings.HasPrefix(text8(send(send(class("NSLocale"), "preferredLanguages"), "firstObject")), "zh"))
 	if err != nil {
 		return err
@@ -425,6 +426,12 @@ func (d *desk) show(to string) {
 }
 
 func (d *desk) looking() bool { return d.open.Load() }
+
+var sinceInput func(state int32, kind uint32) float64
+
+func (d *desk) idle() time.Duration {
+	return time.Duration(sinceInput(1, ^uint32(0)) * float64(time.Second)) // what the keyboard and the mouse did, any of it
+}
 
 // ---- What stands in the menu bar ----------------------------------------------------------
 

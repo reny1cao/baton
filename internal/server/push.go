@@ -146,7 +146,7 @@ func (p *pusher) drop(gone func(subscriber) bool) {
 	}
 }
 
-// An open AI tool shows a notification on the computer. The phone waits this
+// A computer that somebody uses shows a notification too. The phone waits this
 // long, and stays silent if the person has read it by then.
 // An open page may have shown it already, and says so within a moment.
 const (
@@ -187,7 +187,7 @@ func (p *pusher) listen(ctx context.Context, user string) {
 			if p.h.live.watching(user) {
 				hold = glance
 			}
-			if p.h.listening(user) {
+			if p.h.atComputer(user) {
 				hold = patience
 			}
 			if hold > 0 {

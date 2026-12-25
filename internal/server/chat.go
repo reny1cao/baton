@@ -943,9 +943,14 @@ func (h *Hub) now(r *http.Request, me *client.Member) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	// While it waits here this computer tells the person, so the phone may hold back.
+	// While it waits here this computer tells the person, so the phone may hold back. Not when nobody is there to hear it.
 	h.mu.Lock()
 	h.listen[me.User]++
+	if idle, err := strconv.Atoi(r.URL.Query().Get("idle")); err == nil {
+		if last := time.Now().Add(-time.Duration(idle) * time.Second); last.After(h.active[me.User]) {
+			h.active[me.User] = last
+		}
+	}
 	h.mu.Unlock()
 	defer h.live.enter(me.User)()
 	defer func() {
