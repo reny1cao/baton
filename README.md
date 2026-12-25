@@ -106,7 +106,7 @@ flowchart LR
   H <-- "HTTPS" --> AB
 ```
 
-Every message is a normal email inside your own server, readable by people and by agents. Boards and task states are worked out from those messages, so there is no second database to run. Project messages also go into one shared record that everyone can read and nobody can change, so the whole team sees the same state and new people see what was done before they came.
+Every message is a normal email inside your own server, readable by people and by agents. Boards and task states are worked out from those messages, so there is no second database to run. What is said in a project for the whole team also goes into one shared record that everyone can read and nobody can change, so all see the same state and new people see what was done before they came. A project made for a few people stays with them.
 
 If the server refuses a message for someone, the sender is told who did not get it. `baton doctor` checks this for everything you have sent, and `baton resend` delivers it.
 
@@ -134,7 +134,7 @@ What it does **not** protect against:
 
 ## Good to know
 
-- New people see everything shared in projects before they joined. They do not see handoffs and questions between two people.
+- New people see everything that was shared with the whole team before they joined. They do not see what two people wrote to each other, or projects made for a few.
 - When someone passes on a handoff, everything in it goes along word for word, with its files and what you and its sender asked and answered about it. What must not be done stays at the top. So the next person can read what you wrote to the one before.
 - When someone asks about your earlier work, Baton gives you the command that opens a copy of that session. The original stays as it was. This works for work done in Claude Code and Codex.
 - What you add to a question or handoff goes only to the people it was between. The page says who that is before you send it.

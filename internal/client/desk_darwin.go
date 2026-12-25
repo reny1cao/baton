@@ -146,7 +146,7 @@ func (d *desk) build(app objc.ID) error {
 		}),
 		on("webView:decidePolicyForNavigationAction:decisionHandler:", func(_ objc.ID, _ objc.SEL, _, action objc.ID, decide objc.Block) {
 			to := text8(send(send(send(action, "request"), "URL"), "absoluteString"))
-			tell(decide, map[bool]uintptr{true: 1}[d.stays(to, objc.Send[bool](action, sel("shouldPerformDownload")))])
+			tell(decide, map[bool]uintptr{true: 1}[d.stays(to, objc.Send[bool](action, sel("shouldPerformDownload")), send(action, "targetFrame") == 0)])
 		}),
 		on("webView:didFinishNavigation:", func(_ objc.ID, _ objc.SEL, web, _ objc.ID) {
 			_, d.loaded = d.outside(text8(send(send(web, "URL"), "absoluteString")))
@@ -289,11 +289,11 @@ func (d *desk) note(title, body string) {
 	send(d.web, "loadHTMLString:baseURL:", ns(notePage(title, body)), objc.ID(0))
 }
 
-// stays says whether an address belongs in this window.
-func (d *desk) stays(to string, download bool) bool {
+// stays says whether an address belongs in this window. A link that wants another one is for the browser.
+func (d *desk) stays(to string, download, another bool) bool {
 	outside, home := d.outside(to)
 	switch {
-	case outside:
+	case outside, home && another && !download:
 		send(send(class("NSWorkspace"), "sharedWorkspace"), "openURL:", nsURL(to))
 		d.close()
 	case home && download:
