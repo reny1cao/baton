@@ -28,7 +28,12 @@ most 90 /tmp/baton setup </dev/null
 ls -la ~/Applications ~/Library/LaunchAgents
 most 10 launchctl print "gui/$(id -u)/io.github.reny1cao.baton" | grep -E 'state|pid|last exit|runs' | head
 picture 1-waiting 6
-ps ax -o rss,etime,command | grep '[B]aton.app' || echo "not running"
+ps ax -o rss,etime,command | grep '[B]aton.app' || {
+	# launchd keeps no record of what a program says as it ends, so ask it directly.
+	echo "not running"
+	launchctl bootout "gui/$(id -u)/io.github.reny1cao.baton"
+	most 15 ~/Applications/Baton.app/Contents/MacOS/* 2>&1 | head -80
+}
 step "what is on the screen"
 most 20 osascript -e 'tell application "System Events" to get name of every process whose background only is false' 
 most 20 osascript -e 'tell application "System Events" to tell process "Baton" to get {position, size, title} of every menu bar item of menu bar 2'
