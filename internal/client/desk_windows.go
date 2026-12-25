@@ -640,7 +640,7 @@ func (d *desk) note(title, body string) {
 	}
 }
 
-// elsewhere opens what belongs in the browser, the mail app or Claude Code.
+// elsewhere opens what belongs in the browser or the mail app.
 func (d *desk) elsewhere(to string) {
 	_ = windows.ShellExecute(0, wide("open"), wide(to), nil, nil, windows.SW_SHOWNORMAL)
 	d.hide()

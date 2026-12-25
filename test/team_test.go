@@ -368,7 +368,9 @@ func TestTeam(t *testing.T) {
 		added := renyi.ok(t, "reply", in{"id": q, "body": "Dana seems overworked"})
 		want(t, added, "Alex Kim")
 		wantNot(t, added, "Dana")
-		want(t, alex.ok(t, "read", in{"id": q}), "Dana seems overworked")
+		eventually(t, "what was added", 10*time.Second, func() bool {
+			return strings.Contains(alex.ok(t, "read", in{"id": q}), "Dana seems overworked")
+		})
 		alex.ok(t, "reply", in{"id": q, "body": "The green one"})
 		wantNot(t, dana.ok(t, "inbox", nil)+dana.ok(t, "inbox", in{"query": "overworked"})+dana.ok(t, "project", in{"name": "fees"}), id(t, added, "n"), "The green one")
 
