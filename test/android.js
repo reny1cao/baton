@@ -56,8 +56,9 @@ const shade = (open) => sh('cmd statusbar ' + (open ? 'expand-notifications' : '
   await page.locator('.row').filter({ hasText: '结账改版' }).click(); await page.waitForSelector('.log .m')
   await picture('3-conversation', 1500)
   await page.locator('.log textarea').click(); await picture('4-keyboard', 2500)
-  sh('input text "Ship%sit"'); await page.locator('.log .send').click().catch((e) => console.log(e.message.slice(0, 200))); await picture('5-sent', 1500)
-  ok('what is written arrives', await soon(async () => (await hub('/api/chat?id=p/jie-zhang')).msgs.some((m) => m.x === 'Ship it')))
+  // Digits, because the Chinese keyboard keeps letters until the person picks a word.
+  sh('input text "1730"'); await page.locator('.log .send').click().catch((e) => console.log(e.message.slice(0, 200))); await picture('5-sent', 1500)
+  ok('what is written arrives', await soon(async () => (await hub('/api/chat?id=p/jie-zhang')).msgs.some((m) => m.x === '1730')))
   const fits = await page.evaluate(() => [innerHeight, visualViewport.height, document.querySelector('.log textarea').getBoundingClientRect().bottom])
   ok('the field stands over the keyboard', fits[2] <= fits[1] + 1, fits)
 
@@ -68,8 +69,8 @@ const shade = (open) => sh('cmd statusbar ' + (open ? 'expand-notifications' : '
   ok('a message rings, through Google', n)
   if (!await find('回复', 2)) { const more = await find(/expand_button|Expand|展开/, 2); if (more) await tap(more) }
   if (await tap('回复')) {
-    await wait(1500); sh('input text "At%sfive"'); await picture('7-reply'); await tap(/remote_input_send|^(Send|发送)$/)
-    ok('it is answered in the notification', await soon(async () => (await hub('/api/chat?id=alex')).msgs.some((m) => m.x === 'At five')))
+    await wait(1500); sh('input text "17"'); await picture('7-reply'); await tap(/remote_input_send|^(Send|发送)$/)
+    ok('it is answered in the notification', await soon(async () => (await hub('/api/chat?id=alex')).msgs.some((m) => m.x === '17')))
     await picture('8-replied')
   } else ok('it can be answered there', false)
   shade(false)

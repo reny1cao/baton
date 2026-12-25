@@ -159,13 +159,18 @@ What it does **not** protect against:
 
 | Tested for real | Not tested yet |
 |---|---|
-| Joining on a phone-sized page, connecting a computer from there, and sending the first message: 4 seconds of machine time in a real browser (Chromium). Every button on the pages | The pages in Safari and Firefox, and on a real phone |
-| Notifications for phones: encrypted by the standard, read back by a stand-in phone, and shown by Chromium | A notification that went through Apple or Google to a real phone |
+| The conversations with several people at once in Chromium: sending, seeing, files, search, and what happens when the connection is slow, breaks, or comes back | Firefox, and Safari outside a simulator |
+| Android 15 in an emulator, with the real Chrome: a notification through Google, answering and choosing in it, and the way from there to the conversation | A phone in somebody's hand |
+| An iPhone in Apple's simulator (iOS 26): the way to the Home Screen as the page explains it | Notifications on an iPhone |
+| The app beside the clock on Windows 11 and Windows Server, and in the menu bar on macOS: a notification, answering in it, the conversation behind it, setting it up and removing it | A person's own computer over days |
 | All four examples at the top, with real Claude Code sessions, and work that passes through three people | Codex and Gemini with a real account. Their command-line tools start Baton and accept its settings |
+| **Let my AI continue** starts the command line of Claude Code in the right folder, with a stand-in for Claude Code itself | The same with a real account |
 | Deploying on Linux, on your own domain with a certificate from a test authority, and moving over from the first version | A certificate from Let's Encrypt itself, sslip.io, Tailscale and other tunnels |
 | Joining with the pasted line on Linux, macOS, Windows Server and Windows 11, with nothing installed first. On macOS and Windows the mail server behind it was a stand-in | Joining from macOS or Windows to a team server that others use, and Windows 11 with Smart App Control turned on |
 | Settings accepted by the Claude Code, Codex, Gemini and OpenCode command-line tools | Cursor, Antigravity, VS Code, Windsurf and Claude Desktop: settings are written, but the apps were not opened |
-| Desktop notifications on Linux, and on Windows in its notification center | The banner on Windows. On macOS this version’s notification reaches the system under Baton’s name, but only the first version’s has been seen on a screen |
+| Notifications on the desktop of Linux | |
+
+These run again by themselves when the part changes: [test/](test), [Desk](.github/workflows/desk.yml) and [Phone](.github/workflows/phone.yml).
 
 ## Change it
 
