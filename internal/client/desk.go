@@ -21,6 +21,8 @@ type Desk struct {
 	Mark  string     `json:"mark"`  // of all of this, to ask only for something else
 	Count int        `json:"count"` // what the red numbers in the list come to
 	Rings []DeskRing `json:"rings"` // those of them that make a sound
+	// Messages of this person that an AI should start with, see begin.go.
+	Begins []string `json:"begins,omitempty"`
 }
 type DeskRing struct {
 	ID      string   `json:"id"` // of the message
@@ -87,7 +89,8 @@ func talkPath(talk string) string {
 
 // follow keeps the number right and rings, until this computer is signed out.
 func (d *deskApp) follow(ctx context.Context) {
-	mark, wait := "", 2*time.Second
+	mark, wait, news := "", 2*time.Second, make(chan bool, 1)
+	go d.startAIs(ctx, news)
 	for ctx.Err() == nil {
 		// It tells the person from here on, and the AI tools stay silent, see lead.
 		if data, _ := os.ReadFile(lockPath()); string(data) != fmt.Sprint(os.Getpid()) {
@@ -122,6 +125,12 @@ func (d *deskApp) follow(ctx context.Context) {
 		d.mu.Unlock()
 		d.on.count(now.Count)
 		d.on.back()
+		if len(now.Begins) > 0 {
+			select {
+			case news <- true:
+			default:
+			}
+		}
 		d.ring(false)
 	}
 }

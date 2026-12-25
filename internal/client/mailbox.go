@@ -81,7 +81,7 @@ func toMsg(e *email, sent, me string) *Msg {
 	if d == domain {
 		from, _, _ = strings.Cut(local, "+")
 	}
-	m := &Msg{EID: e.ID, From: from, Address: address, Mine: address == strings.ToLower(me), ReceivedAt: e.ReceivedAt, Done: e.Keywords[doneKeyword], Heard: e.Keywords[heardKeyword]}
+	m := &Msg{EID: e.ID, From: from, Address: address, Mine: address == strings.ToLower(me), ReceivedAt: e.ReceivedAt, Done: e.Keywords[doneKeyword], Heard: e.Keywords[heardKeyword], Begun: e.Keywords[begunKeyword]}
 	m.Seen = m.Mine || e.Keywords["$seen"]
 	// The mail server puts its own time on a message when it is written, and that is the same on every copy.
 	if at, err := time.Parse(time.RFC3339, e.SentAt); err == nil {
@@ -588,7 +588,7 @@ func (b *Mailbox) Mark(ctx context.Context, msgs []*Msg, keyword string) error {
 
 func (b *Mailbox) mark(ctx context.Context, msgs []*Msg, keyword string, on bool) error {
 	flag := func(m *Msg) *bool {
-		return map[string]*bool{"$seen": &m.Seen, doneKeyword: &m.Done, heardKeyword: &m.Heard}[keyword]
+		return map[string]*bool{"$seen": &m.Seen, doneKeyword: &m.Done, heardKeyword: &m.Heard, begunKeyword: &m.Begun}[keyword]
 	}
 	update := map[string]any{}
 	for _, m := range msgs {
@@ -635,7 +635,7 @@ func merge(own, record []*Msg) []*Msg {
 		// What was said before this person joined is history, not news.
 		m.Seen = true
 		if o := mine[r.Env.ID]; o != nil && o.From == r.From {
-			m.EID, m.Seen, m.Heard, m.Done, m.Files, m.Shared = o.EID, o.Seen, o.Heard, o.Done, o.Files, false
+			m.EID, m.Seen, m.Heard, m.Begun, m.Done, m.Files, m.Shared = o.EID, o.Seen, o.Heard, o.Begun, o.Done, o.Files, false
 		}
 		// An id that someone else used before does not hide this person's own message.
 		taken[r.Env.ID] = mine[r.Env.ID] == nil || mine[r.Env.ID].From == r.From

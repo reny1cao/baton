@@ -991,6 +991,9 @@ func (l *looking) desk() client.Desk {
 		d.Rings = append(d.Rings, client.DeskRing{ID: m.Env.ID, Talk: l.b.TalkOf(m, l.me(), l.team), Title: title, Body: body, Options: m.Env.Options})
 	}
 	d.Rings = d.Rings[max(0, len(d.Rings)-20):]
+	for _, m := range l.b.Begins() {
+		d.Begins = append(d.Begins, m.Env.ID)
+	}
 	data, _ := json.Marshal(d)
 	d.Mark = sha(string(data))[:12]
 	return d

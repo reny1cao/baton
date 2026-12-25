@@ -1043,7 +1043,7 @@ func (b *Baton) pick(ctx context.Context, id, from, plan, as string, f From) (*E
 	if t == nil && private(id, m.Env.Thread) {
 		to = b.between(about.Board, id)
 	}
-	env := Envelope{ID: as, Kind: Claim, To: to, Re: id, Thread: m.Env.Thread, Project: m.Env.Project, Body: plan}
+	env := Envelope{ID: as, Kind: Claim, Begins: f.Session == nil, To: to, Re: id, Thread: m.Env.Thread, Project: m.Env.Project, Body: plan}
 	if _, err := b.follow(ctx, about.Board, m, &env); err != nil {
 		return nil, err
 	}

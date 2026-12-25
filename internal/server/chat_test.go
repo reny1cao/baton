@@ -350,6 +350,34 @@ func TestTheAppOnAComputerIsTold(t *testing.T) {
 	}
 }
 
+// A press is what an AI starts with, and only one of a person's computers does it.
+func TestAPressStartsOneAI(t *testing.T) {
+	mail, _, hub := harbor(t)
+	p := at(t, hub, "renyi", "/")
+	mail.deliver(wire.Envelope{ID: "h-aaaaaaaa", Kind: wire.Handoff, From: "alex", To: []string{"renyi"}, Packet: &wire.Packet{Title: "Login", Intent: "Finish it"}})
+	begins := func(user string) []string {
+		_, text := ask(t, "GET", hub.URL+"/api/now?lang=en", user+"@t.i", "")
+		return into[client.Desk](t, text).Begins
+	}
+	if got := begins("renyi"); len(got) > 0 {
+		t.Error("nobody pressed anything", got)
+	}
+	if code, text := p.ask("/api/send", map[string]any{"id": "n-aaaaaaaa", "c": "alex", "x": "My AI goes on with it.", "takes": "h-aaaaaaaa"}); code != 200 {
+		t.Fatal(code, text)
+	}
+	if got := begins("renyi"); !slices.Equal(got, []string{"n-aaaaaaaa"}) {
+		t.Error(got)
+	}
+	if got := begins("alex"); len(got) > 0 {
+		t.Error("Alex's computer would start with it", got)
+	}
+	for _, x := range []struct{ user, yours string }{{"renyi", "true"}, {"renyi", "false"}, {"alex", "true"}} {
+		if _, text := ask(t, "POST", hub.URL+"/api/begin", x.user+"@t.i", `{"id":"n-aaaaaaaa"}`); !strings.Contains(text, `"yours":`+x.yours) {
+			t.Error(x.user, text)
+		}
+	}
+}
+
 // What is answered in a notification was read there.
 func TestAnsweredInANotification(t *testing.T) {
 	mail, _, hub := harbor(t)

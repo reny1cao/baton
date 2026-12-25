@@ -17,6 +17,7 @@ import (
 	"html/template"
 	"io"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -116,6 +117,7 @@ type Hub struct {
 	state  state
 	logins map[string]cachedLogin
 	claims map[string]claim
+	begun  map[string]time.Time // what an AI was started with, by user and message
 	open   map[*context.CancelFunc]string
 	listen map[string]int       // open streams for news, by user: their AI tools
 	heard  map[string]time.Time // when the last of these ended
@@ -140,7 +142,7 @@ type Hub struct {
 func NewHub(o Options) (*Hub, error) {
 	h := &Hub{
 		o: o, mail: newStalwart(o.StalwartURL, adminUser, o.AdminPassword), http: &http.Client{Timeout: 10 * time.Second},
-		logins: map[string]cachedLogin{}, claims: map[string]claim{}, open: map[*context.CancelFunc]string{}, listen: map[string]int{}, heard: map[string]time.Time{}, active: map[string]time.Time{}, visits: map[string]*visit{}, looks: map[string]template.HTML{}, sizes: map[string][2]int{}, sameSite: http.NewCrossOriginProtection(), arrived: make(chan struct{}),
+		logins: map[string]cachedLogin{}, claims: map[string]claim{}, begun: map[string]time.Time{}, open: map[*context.CancelFunc]string{}, listen: map[string]int{}, heard: map[string]time.Time{}, active: map[string]time.Time{}, visits: map[string]*visit{}, looks: map[string]template.HTML{}, sizes: map[string][2]int{}, sameSite: http.NewCrossOriginProtection(), arrived: make(chan struct{}),
 		state: state{Team: o.Team, Members: []client.Member{}, Invites: []invite{}},
 	}
 	data, err := os.ReadFile(h.statePath())
@@ -726,6 +728,21 @@ func (h *Hub) api(w http.ResponseWriter, r *http.Request) (any, error) {
 			list = append(list, map[string]any{"user": i.User, "name": firstOf(i.Name, "whoever gets the link"), "late": i.Late})
 		}
 		return map[string]any{"invites": list}, nil
+	case "POST /api/begin":
+		// A person may have several computers, and only one of them starts an AI.
+		var b struct{ ID string }
+		if err := readBody(&b); err != nil || b.ID == "" || len(b.ID) > 100 {
+			return nil, refuse(400, "Say what to claim.")
+		}
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		maps.DeleteFunc(h.begun, func(_ string, at time.Time) bool { return time.Since(at) > claimMemory })
+		key := me.User + " " + b.ID
+		_, had := h.begun[key]
+		if !had {
+			h.begun[key] = time.Now()
+		}
+		return map[string]bool{"yours": !had}, nil
 	case "POST /api/claims":
 		var b struct {
 			ID, Holder string

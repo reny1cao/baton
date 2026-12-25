@@ -175,6 +175,8 @@ type Envelope struct {
 	Mentions []string `json:"mentions,omitempty"`
 	// The writer chose to show what Re says above this.
 	Quote bool `json:"quote,omitempty"`
+	// On a claim: the person pressed a button, and their AI is to start with it by itself.
+	Begins bool `json:"begins,omitempty"`
 	// An AI that cannot go on by itself: the ways to go on, for its person to choose.
 	Options []string `json:"options,omitempty"`
 	// Which piece of work an AI writes about. While Step is true the work goes on, and
@@ -212,6 +214,7 @@ type Msg struct {
 	Done bool `json:"done,omitempty"`
 	// Read by this person's AI, and perhaps not by them.
 	Heard      bool   `json:"heard,omitempty"`
+	Begun      bool   `json:"begun,omitempty"` // an AI was started with it
 	ReceivedAt string `json:"receivedAt"`
 	// When it was written, if it arrived later than that.
 	SentAt string `json:"sentAt,omitempty"`
