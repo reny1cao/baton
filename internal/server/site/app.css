@@ -133,9 +133,10 @@ font:400 var(--t)/var(--lh) var(--font);color:var(--ink);background:var(--bg);po
 .app .c0{color:var(--n0)}.app .c1{color:var(--n1)}.app .c2{color:var(--n2)}.app .c3{color:var(--n3)}.app .c4{color:var(--n4)}.app .c5{color:var(--n5)}.app .c6{color:var(--n6)}.app .c7{color:var(--n7)}
 .app .x{white-space:pre-line;-webkit-user-select:text;user-select:text}.app .x.md{white-space:normal}
 .app .x a{color:var(--tint);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:2px;word-break:break-all}.app .at{text-autospace:no-autospace;font-weight:600;color:var(--tint)}
-/* The time sits on the last line when there is room for it */
-.app .run>.x:not(.md):after,.app .run>.x.md>p:last-child:after{content:"";display:inline-block;width:calc(var(--xs)*2.75 + 9px);height:1px}
-.app .me .run>.x:not(.md):after,.app .me .run>.x.md>p:last-child:after{width:calc(var(--xs)*2.75 + 30px)}
+/* The time sits on the last line when there is room for it. With AM and PM it needs more */
+.app.ampm{--ck:4.5}
+.app .run>.x:not(.md):after,.app .run>.x.md>p:last-child:after{content:"";display:inline-block;width:calc(var(--xs)*var(--ck,2.75) + 9px);height:1px}
+.app .me .run>.x:not(.md):after,.app .me .run>.x.md>p:last-child:after{width:calc(var(--xs)*var(--ck,2.75) + 30px)}
 .app .ft{position:absolute;right:calc(var(--t)*.68);bottom:calc(var(--t)*.36);display:flex;align-items:center;gap:4px;font-size:var(--xs);line-height:1.2;color:var(--soft);white-space:nowrap}.app .me .ft{color:var(--onout)}
 .app .ft.own{position:static;justify-content:flex-end;margin:3px -1px -1px}
 .app .tk{width:17px;height:11px;flex:none;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}.app .tk.seen{color:var(--seen)}.app .tk.wait{width:12px;height:12px;stroke-width:1.3}

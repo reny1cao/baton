@@ -256,6 +256,7 @@ var chinese = map[string]string{
 	"I’ll take it.":                 "我接了。",
 	"Goal":                          "目标",
 	"Do not do this yet":            "先别做",
+	"%s. Until: %s":                 "%s。等到：%s",
 	"Where it stands":               "做到哪",
 	"What comes next":               "接下来",
 	"Finished when":                 "怎样算做完",

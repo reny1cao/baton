@@ -444,7 +444,7 @@ const Baton = (root, host) => {
   root.addEventListener('pointerup', lift); root.addEventListener('pointercancel', lift)
 
   // ---- Start
-  root.classList.add('app'); root.dataset.os = os; root.lang = host.lang
+  root.classList.add('app'); root.dataset.os = os; root.classList.toggle('ampm', clock(0).length > 5); root.lang = host.lang
   root.append(make(home())); stack = [{ kind: 'home', el: $('.home') }]; stack[0].el.tabIndex = -1
   new ResizeObserver(() => {
     const w = root.clientWidth >= 760; if (w !== wide) { wide = w; root.classList.toggle('wide', w); cover(); list() }

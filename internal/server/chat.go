@@ -386,7 +386,12 @@ func (l *looking) words(m *wire.Msg) (title, text string) {
 		}
 		parts = append(parts,
 			part(say("Goal"), intent),
-			part(say("Do not do this yet"), list(each(p.Stops, func(s wire.Stop) string { return and(s.Stop, s.Until) }))),
+			part(say("Do not do this yet"), list(each(p.Stops, func(s wire.Stop) string {
+				if s.Until == "" {
+					return s.Stop
+				}
+				return say("%s. Until: %s", strings.TrimRight(s.Stop, ".。"), s.Until)
+			}))),
 			part(say("Where it stands"), context),
 			part(say("What comes next"), list(p.NextSteps)),
 			part(say("Finished when"), p.DoneWhen),

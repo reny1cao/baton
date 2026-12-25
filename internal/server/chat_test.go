@@ -266,7 +266,7 @@ func TestAProjectWithEveryone(t *testing.T) {
 		_, text := p.get("/api/chat?id=" + url.QueryEscape(made.ID))
 		return into[news](t, text).line("h-aaaaaaaa")
 	}
-	if m := hand(dana); !m.Hand || m.Title != "[Handoff] Export" || !strings.Contains(m.H, "<strong>Export</strong>") || !strings.Contains(m.H, "Test &lt;it&gt;") || !strings.Contains(m.H, "No launch: Alex agrees") || !strings.Contains(m.H, "3 changed files") {
+	if m := hand(dana); !m.Hand || m.Title != "[Handoff] Export" || !strings.Contains(m.H, "<strong>Export</strong>") || !strings.Contains(m.H, "Test &lt;it&gt;") || !strings.Contains(m.H, "No launch. Until: Alex agrees") || !strings.Contains(m.H, "3 changed files") {
 		t.Errorf("%+v", m)
 	}
 	if hand(alex).Hand || hand(renyi).Hand {
