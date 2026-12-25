@@ -836,7 +836,7 @@ func (h *Hub) newUser(ctx context.Context, name string) (string, error) {
 	err := h.oneOf(name, "")
 	h.mu.Unlock()
 	if err != nil {
-		return "", err
+		return "", refuse(409, "There is a %s on the team already. If that is you, add this device from the menu where you are signed in, or ask a team admin for a link of your own. If not, add something to your name.", name)
 	}
 	try := usernamesFor(name)
 	last := firstOf(append(try, "member")...)

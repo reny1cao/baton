@@ -255,7 +255,7 @@ func (b *Baton) send(ctx context.Context, env Envelope, f From) (*Envelope, erro
 	if !own {
 		env.ID = NewID(env.Kind)
 	}
-	env.V, env.From, env.At = 1, b.Me(), time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
+	env.V, env.From, env.At = version(&env), b.Me(), time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
 	if env.Thread == "" {
 		env.Thread = env.ID
 	}
@@ -370,6 +370,15 @@ func forEveryone(k Kind) bool {
 	return k == Share || k == Assign || k == TaskUpdate || k == Review || k == Claim
 }
 
+// version is 2 for work in a conversation of a few people. Versions before 0.3 would answer it
+// in front of the whole team, so to them it is a text and nothing to act on.
+func version(e *Envelope) int {
+	if e.In != "" && e.In != Everyone && forEveryone(e.Kind) {
+		return 2
+	}
+	return 1
+}
+
 // private is true for a message between a few people, which only they may see news about.
 func private(ids ...string) bool {
 	return slices.ContainsFunc(ids, func(id string) bool {
@@ -427,6 +436,10 @@ func (b *Baton) handoff(ctx context.Context, to string, p Packet, project string
 		if err := b.inGroup(ctx, project, m.User, &env); err != nil {
 			return nil, nil, err
 		}
+	} else if board, err := b.Board(ctx); err != nil {
+		return nil, nil, err
+	} else if board.room(board.group(project, b.Me())) != nil {
+		env.Project = "" // whoever is not in it does not hear its name
 	}
 	e, err := b.send(ctx, env, f)
 	return e, m, err
@@ -587,30 +600,28 @@ func (b *Baton) inGroup(ctx context.Context, project, user string, env *Envelope
 }
 
 // waitForAnswer waits for an answer to one of my questions, or for words that may be one, see
-// since. It is empty when nothing came.
-func (b *Baton) waitForAnswer(ctx context.Context, id string, d time.Duration) ([]*Msg, error) {
+// since. The board is the one that has either, or nil when nothing came.
+func (b *Baton) waitForAnswer(ctx context.Context, id string, d time.Duration) (*Board, *Msg, error) {
 	t, err := b.Team(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	for end := time.Now().Add(d); ; {
 		board, err := b.Board(ctx)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for _, m := range board.Msgs {
-			if m.Env.Kind == Answer && m.Env.Re == id && m.From != "" && !m.Mine {
-				return []*Msg{m}, nil
+			if m.Env.Kind == Answer && m.Env.Re == id && m.From != "" && !m.Mine && !board.Blank(m) && !board.open(board.ByID[id]) {
+				return board, m, nil
 			}
 		}
-		if q := board.ByID[id]; q != nil {
-			if words := board.since(q, b.Me(), t); len(words) > 0 {
-				return words, nil
-			}
+		if q := board.ByID[id]; q != nil && board.open(q) && board.since(q, b.Me(), t, 1).Words != nil {
+			return board, nil, nil
 		}
 		left := time.Until(end)
 		if left <= 0 {
-			return nil, ctx.Err()
+			return nil, nil, ctx.Err()
 		}
 		b.Wait(ctx, min(left, 5*time.Second))
 	}
@@ -632,7 +643,7 @@ func (b *Baton) reply(ctx context.Context, id, body string, p *Packet, f From) (
 		return nil, errors.New("Nobody else has to do with this yet. Say who should hear it: to one person or to everyone, use tell.")
 	}
 	env := Envelope{Kind: Note, To: to, Re: id, Thread: about.msg.Env.Thread, Project: about.msg.Env.Project, Body: body, Packet: p}
-	if about.msg.Env.Kind == Question && !about.msg.Mine {
+	if about.msg.Env.Kind == Question && slices.Contains(about.msg.Env.To, b.Me()) {
 		env.Kind = Answer
 	}
 	if _, err := b.follow(ctx, about.Board, about.msg, &env); err != nil {

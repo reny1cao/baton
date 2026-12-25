@@ -273,7 +273,7 @@ func (p *pusher) send(ctx context.Context, user string, board *client.Board, rin
 		to, tag, data := "/", "many", answering{}
 		last := rings[len(rings)-1]
 		if talk := board.TalkOf(last, user, team); !slices.ContainsFunc(rings, func(m *wire.Msg) bool { return board.TalkOf(m, user, team) != talk }) {
-			to, tag = place(talk), talk // one conversation has one notification
+			to, tag = client.DeskRing{ID: rings[0].Env.ID, Talk: talk}.Path(), talk // one conversation has one notification
 			data = answering{Me: user, Talk: talk, ID: last.Env.ID, Reply: l.v.say("Reply"), Failed: l.v.say("Not sent")}
 		}
 		n := p.note(s.Lang, title, body, to, tag, l.count())
@@ -285,7 +285,7 @@ func (p *pusher) send(ctx context.Context, user string, board *client.Board, rin
 // joined tells whoever invited someone that they came.
 func (p *pusher) joined(by, user, name string) {
 	for _, s := range p.of(by) {
-		go p.deliver(context.Background(), s, p.note(s.Lang, translate(s.Lang, "%s joined %s", name, p.h.team().Name), translate(s.Lang, "Say it to your AI: “Send this to %s.”", name), "/team", "joined-"+user, 0))
+		go p.deliver(context.Background(), s, p.note(s.Lang, translate(s.Lang, "%s joined %s", name, p.h.team().Name), translate(s.Lang, "You can write to them now."), place(user), "joined-"+user, 0))
 	}
 }
 

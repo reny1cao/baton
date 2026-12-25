@@ -241,7 +241,7 @@ func showAll(b *Board, t *Team, me string) {
 	// Whoever invited someone wants to know that they came.
 	for _, m := range t.Members {
 		if at, err := time.Parse(time.RFC3339, m.JoinedAt); err == nil && m.By == me && m.User != me && time.Since(at) < 24*time.Hour {
-			show(fmt.Sprintf("%s joined %s", m.Name, t.Name), fmt.Sprintf("Say to your AI: “Send this to %s.”", m.Name), unshown("joined:"+m.User+m.JoinedAt))
+			show(fmt.Sprintf("%s joined %s", m.Name, t.Name), "You can write to them now, or tell your AI: “Send this to "+m.Name+".”", unshown("joined:"+m.User+m.JoinedAt))
 		}
 	}
 	rings := b.Rings(me, t)

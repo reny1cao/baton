@@ -52,6 +52,18 @@ func (t *Team) line(m *Msg) string {
 	return s + " (" + when(m.ReceivedAt) + ")"
 }
 
+// news is a line for what happened. What was taken back has no words left to show.
+func (t *Team) news(b *Board, m *Msg) string {
+	if old := b.ByID[m.Env.Re]; old != nil && m.Env.Closes == Withdrawn && b.Blank(old) {
+		s := fmt.Sprintf("- %s %s took back what they said in %s", m.Env.ID, t.Named(m.From), old.Env.ID)
+		if old.Env.Re != "" {
+			s += fmt.Sprintf(" about %s (\"%s\")", old.Env.Re, unfence(Cut(oneLine(b.title(old.Env.Re)), 200)))
+		}
+		return s + ". It does not count any more. (" + when(m.ReceivedAt) + ")"
+	}
+	return t.line(m)
+}
+
 func (t *Team) names(users []string) string {
 	out := make([]string, len(users))
 	for i, u := range users {
@@ -132,14 +144,41 @@ func words(m *Msg) string {
 	return Cut(first(oneLine(m.Env.Body), strings.Join(each(m.Files, func(f File) string { return f.Name }), ", ")), 300)
 }
 
-const mayAnswer = "Nobody said that these words answer the question, so see whether they do. If they do, go on with them, and read(id, clear: true) takes the question off the list. If not, it stays."
+const (
+	mayAnswer = "Nobody said that these words answer the question. They may be about something else that was said or asked in between. If they do answer it, go on with them, and read(id, clear: true) takes the question off the list. If not, it stays. Before something that cannot be undone, ask the user whether they were meant for it."
+	// For whoever was asked.
+	mayBeDone = "If the user's own words since then answer a question, nothing has to be sent again: read(id, clear: true) takes it off their list."
+	// People quote a question to say "one moment" as well.
+	mayBeLater = "Whoever quotes a question by hand has answered it, also with \"one moment\". If the words do not say what was asked, the answer may still come: read(id) shows what they wrote after it."
+)
+
+// after is what was said since a question, for whoever asked it to judge.
+func (t *Team) after(b *Board, q *Msg, me string, most int) string {
+	s := b.since(q, me, t, most)
+	if s.Words == nil {
+		return ""
+	}
+	note, left := mayAnswer, ""
+	if q.From != me {
+		note = mayBeDone
+	}
+	if s.Left > 0 {
+		left = fmt.Sprintf("%d earlier message(s) since the question are not shown here.", s.Left)
+	}
+	return Join("\n\n", "Said in the same chat since. "+note, left, strings.Join(each(s.Words, t.quoted), "\n\n"),
+		list("Asked there as well, and without an answer:", each(s.Also, t.line)))
+}
 
 func (t *Team) waiting(b *Board, w Waiting, me string) string {
 	task := func(x *TaskNow) string { return t.task(b, x) }
 	loose := map[*Msg]bool{}
 	// said is what was written since a question, without saying that it answers it.
 	said := func(q *Msg) (s string) {
-		for _, m := range b.since(q, me, t) {
+		since := b.since(q, me, t, 10)
+		if since.Left > 0 {
+			s = fmt.Sprintf("\n  %d earlier message(s) since are in read(%s)", since.Left, q.Env.ID)
+		}
+		for _, m := range since.Words {
 			who := t.Named(m.From)
 			if m.Mine {
 				who = "the user"
@@ -149,7 +188,11 @@ func (t *Team) waiting(b *Board, w Waiting, me string) string {
 		}
 		return
 	}
+	note := []string{"", "", ""}
 	questions := each(w.Questions, func(m *Msg) string { return t.line(m) + said(m) })
+	if len(loose) > 0 {
+		note[0], loose = mayBeDone, map[*Msg]bool{}
+	}
 	sent := each(w.Sent, func(m *Msg) string {
 		who := b.waitsFor(m)
 		if m.Env.Kind == Question {
@@ -157,25 +200,26 @@ func (t *Team) waiting(b *Board, w Waiting, me string) string {
 		}
 		return fmt.Sprintf("- %s to %s, %s: \"%s\"", m.Env.ID, t.names(who), ago(age(m)), unfence(m.Env.Subject())) + said(m)
 	})
-	note := ""
 	if len(loose) > 0 {
-		note = mayAnswer
+		note[1] = mayAnswer
+	}
+	if slices.ContainsFunc(slices.Concat(w.Answers, w.Known), func(m *Msg) bool { return m.Env.Origin == nil && b.asked(m) }) {
+		note[2] = mayBeLater
 	}
 	news, title := slices.DeleteFunc(slices.Clone(w.Updates), func(m *Msg) bool { return loose[m] }), "Other news:"
 	if n := len(news); n > 20 {
 		news, title = news[n-20:], fmt.Sprintf("Other news, the last 20 of %d (inbox with query finds the others):", n)
 	}
 	s := Join("\n\n",
-		list("Questions for you:", questions),
+		list("Questions for you:", questions), note[0],
 		list("Handed to you, and not picked up yet:", each(w.Handoffs, t.line)),
 		list("Answers to your questions:", each(w.Answers, t.line)),
-		list("Answers to your questions, which the user has seen already:", each(w.Known, t.line)),
+		list("Answers to your questions, which the user has seen already:", each(w.Known, t.line)), note[2],
 		list("Waiting for your review:", each(w.Reviews, task)),
 		list("Your tasks:", each(w.Tasks, task)),
-		list(title, each(news, t.line)),
+		list(title, each(news, func(m *Msg) string { return t.news(b, m) })),
 		list("Your tasks that are with a reviewer:", each(w.Given, task)),
-		list("Sent by you, and still waiting for them:", sent),
-		note,
+		list("Sent by you, and still waiting for them:", sent), note[1],
 	)
 	if s == "" {
 		return "Nothing is waiting for you."
@@ -185,10 +229,8 @@ func (t *Team) waiting(b *Board, w Waiting, me string) string {
 
 func (t *Team) thread(b *Board, id, me string) string {
 	about, since := "", ""
-	if q := b.ByID[id]; q != nil {
-		if words := b.since(q, me, t); len(words) > 0 {
-			since = "Written in the same chat since. " + mayAnswer + "\n\n" + strings.Join(each(words, t.quoted), "\n\n")
-		}
+	if q := b.ByID[id]; q != nil && q.Env.Kind == Question && b.withdrawn[id] == nil && (b.open(q) || b.byHand(q)) {
+		since = t.after(b, q, me, 40)
 	}
 	if x := b.Tasks[id]; x != nil {
 		about = t.task(b, x)[2:]
@@ -239,7 +281,7 @@ func (t *Team) project(b *Board, p *Project, me string) (string, []*Msg) {
 		design = fmt.Sprintf("version %d, %s (%s)", p.DesignVersion, map[bool]string{true: "final", false: "proposed"}[p.Design.Env.Share.Final], p.Design.Env.ID)
 	}
 	for _, m := range b.Msgs {
-		if b.open(m) && m.Env.Project == p.Name {
+		if b.open(m) && b.ProjectOf(m) == p.Name {
 			open = append(open, m)
 		}
 	}
@@ -268,7 +310,7 @@ func (t *Team) project(b *Board, p *Project, me string) (string, []*Msg) {
 	for _, m := range b.Msgs {
 		// The list of tasks says what these say, except how a task of this person's is judged.
 		e := &m.Env
-		if e.Project == p.Name && (e.Kind == Assign && !b.concerns(m, me) || (e.Kind == TaskUpdate || e.Kind == Claim) && b.Tasks[e.Re] != nil && e.Body == "" && len(m.Files) == 0) {
+		if b.ProjectOf(m) == p.Name && (e.Kind == Assign && !b.concerns(m, me) || (e.Kind == TaskUpdate || e.Kind == Claim) && b.Tasks[e.Re] != nil && e.Body == "" && len(m.Files) == 0) {
 			read = append(read, m)
 		}
 	}

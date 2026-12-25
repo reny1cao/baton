@@ -167,6 +167,15 @@ func byTime(at func(*Msg) string) func(a, b *Msg) int {
 	}
 }
 
+// ProjectOf is the project that a message belongs to, by its Slug. One among a few people is
+// named only where they opened it, so that no message carries the name to anybody else.
+func (b *Board) ProjectOf(m *Msg) string {
+	if o := b.ByID[m.Env.In]; o != nil && o.Env.Opens != nil {
+		return Slug(o.Env.Opens.Name)
+	}
+	return m.Env.Project
+}
+
 func (b *Board) project(name string) *Project {
 	if name == "" {
 		return nil
@@ -182,7 +191,7 @@ func (b *Board) project(name string) *Project {
 
 func (b *Board) apply(m *Msg) {
 	env, from := &m.Env, m.From
-	p, task := b.project(env.Project), b.Tasks[env.Re]
+	p, task := b.project(b.ProjectOf(m)), b.Tasks[env.Re]
 	if task != nil {
 		task.History = append(task.History, m)
 	} else if strings.HasPrefix(env.Re, "t-") {
@@ -203,8 +212,8 @@ func (b *Board) apply(m *Msg) {
 	}
 	switch env.Kind {
 	case Answer:
-		// Adding to one's own question does not answer it.
-		if q := b.ByID[env.Re]; q == nil || q.From != from {
+		// Adding to one's own question does not answer it, and nobody answers for somebody else.
+		if q := b.ByID[env.Re]; q == nil || q.From != from && (q.Env.Kind != Question || slices.Contains(q.Env.To, from)) {
 			b.answered[env.Re] = true
 		}
 	case Note:
@@ -219,7 +228,8 @@ func (b *Board) apply(m *Msg) {
 		// Somebody may have asked for this. While it is not clear which request it answers, all of them stay.
 		var asked []string
 		for _, q := range b.Msgs[:slices.Index(b.Msgs, m)] {
-			if e := &q.Env; e.Wants == "handoff" && b.open(q) && slices.Contains(e.To, from) && slices.Contains(env.To, q.From) && (e.Project == env.Project || e.Project == "" || env.Project == "") {
+			x, y := b.ProjectOf(q), b.ProjectOf(m)
+			if e := &q.Env; e.Wants == "handoff" && b.open(q) && slices.Contains(e.To, from) && slices.Contains(env.To, q.From) && (x == y || x == "" || y == "") {
 				asked = append(asked, e.ID)
 			}
 		}
@@ -246,7 +256,7 @@ func (b *Board) apply(m *Msg) {
 			if spec.Reviewer == spec.Owner {
 				spec.Reviewer = ""
 			}
-			t := &TaskNow{Task: spec, Project: env.Project, AssignedBy: from, State: Open, History: []*Msg{m}, owners: []string{spec.Owner}}
+			t := &TaskNow{Task: spec, Project: b.ProjectOf(m), AssignedBy: from, State: Open, History: []*Msg{m}, owners: []string{spec.Owner}}
 			b.Tasks[spec.ID] = t
 			b.tasks = append(b.tasks, t)
 			if p != nil {
@@ -439,26 +449,69 @@ func (b *Board) open(q *Msg) bool {
 	return q.Env.Kind == Question && !b.answered[q.Env.ID] && b.withdrawn[q.Env.ID] == nil
 }
 
-// since is what was written by hand in the same conversation after a question that is still
-// open, by whoever was asked. People do not quote in a chat of two, so it may be the answer,
-// or "one moment", or about lunch. Only somebody who knows why it was asked can tell.
-func (b *Board) since(q *Msg, me string, t *Team) (out []*Msg) {
-	if !b.open(q) {
-		return nil
-	}
-	talk := b.TalkOf(q, me, t)
-	for _, m := range b.Msgs[slices.Index(b.Msgs, q)+1:] {
-		if m.Env.Kind == Note && m.Env.Origin == nil && slices.Contains(q.Env.To, m.From) && (m.Env.Re == "" || m.Env.Re == q.Env.ID) && !m.Hidden() && !b.Blank(m) && b.TalkOf(m, me, t) == talk {
-			out = append(out, m)
+// Since is what was said in the same conversation after a question. People do not quote in a
+// chat of two, so the answer may be among it, and so may "one moment" or a word about lunch.
+// Only somebody who knows why it was asked can tell, and only with all of it in view.
+type Since struct {
+	Words []*Msg
+	// How many came before these.
+	Left int
+	// What else the same person was asked there and has not answered. "Yes" may belong to that.
+	Also []*Msg
+}
+
+// since has at most so many words, and none when nobody but the one who asked said something.
+func (b *Board) since(q *Msg, me string, t *Team, most int) (s Since) {
+	q = b.ByID[q.Env.ID]
+	talk, theirs, after := b.TalkOf(q, me, t), false, false
+	for _, m := range b.Msgs {
+		e, re := &m.Env, b.ByID[m.Env.Re]
+		after = after || m == q
+		if m == q || b.TalkOf(m, me, t) != talk || m.Hidden() || b.Blank(m) {
+			continue
 		}
+		asks := m.From == q.From && e.Kind == Question && b.open(m)
+		if asks && slices.ContainsFunc(e.To, func(u string) bool { return slices.Contains(q.Env.To, u) }) {
+			s.Also = append(s.Also, m)
+		}
+		if !after {
+			continue
+		}
+		switch about := re == q; {
+		case m.From == q.From:
+			if e.Kind != Note && !asks {
+				continue
+			}
+		case about && (e.Kind == Note || e.Kind == Answer):
+			theirs = true
+		case e.Kind != Note || !slices.Contains(q.Env.To, m.From):
+			continue
+		case re != nil && re.From != q.From && re.From != m.From, len(e.Mentions) > 0 && !slices.Contains(e.Mentions, q.From):
+			continue // said to somebody else
+		default:
+			theirs = true
+		}
+		s.Words = append(s.Words, m)
 	}
-	return out[max(0, len(out)-10):]
+	if !theirs {
+		return Since{}
+	}
+	s.Left = max(0, len(s.Words)-most)
+	s.Words = s.Words[s.Left:]
+	return s
 }
 
 // asked is true for an answer to a question that this person's AI wrote.
 func (b *Board) asked(m *Msg) bool {
 	q := b.ByID[m.Env.Re]
 	return q != nil && q.Mine && q.Env.Origin != nil
+}
+
+// byHand is true when a person answered a question themselves, and not their AI.
+func (b *Board) byHand(q *Msg) bool {
+	return slices.ContainsFunc(b.Msgs, func(m *Msg) bool {
+		return m.Env.Kind == Answer && m.Env.Re == q.Env.ID && m.Env.Origin == nil && !b.Blank(m)
+	})
 }
 
 // silent is who has not reacted to a question or handoff yet, and what they have not done.
@@ -496,11 +549,11 @@ func (b *Board) waiting(me string) (w Waiting) {
 			if slices.Contains(b.waitsFor(m), me) && !m.Done {
 				w.Handoffs = append(w.Handoffs, m)
 			}
-		case k == Answer && m.Seen && !m.Heard && !b.Blank(m) && b.asked(m) && age(m) < 3*24*time.Hour:
+		case k == Answer && m.Seen && !m.Heard && !b.Blank(m) && b.asked(m) && age(m) < recent:
 			w.Known = append(w.Known, m)
 		case m.Seen || m.Heard || m.Env.Opens != nil || b.Blank(m):
-		case m.Env.Closes == Withdrawn && b.withdrawn[m.Env.Re] == m && b.Blank(b.ByID[m.Env.Re]):
-			// Nothing is left of either.
+		case m.Env.Closes == Withdrawn && b.withdrawn[m.Env.Re] == m && b.Blank(b.ByID[m.Env.Re]) && !b.ByID[m.Env.Re].Heard:
+			// Nothing is left of either. An AI that has read it has to know that it is off.
 		case k == Answer:
 			w.Answers = append(w.Answers, m)
 		case b.concerns(m, me):

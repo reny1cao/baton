@@ -47,7 +47,7 @@
     es?.close(); beat = Date.now(); lost ||= setTimeout(() => app.line(false), 5000)
     es = new EventSource(`/events?tab=${at.tab}&last=${last}`)
     const here = () => { beat = Date.now(); clearTimeout(lost); lost = 0; app.line(true) }
-    es.onopen = () => { here(); flush(); look() }
+    es.onopen = () => { here(); flush(); look(); setTimeout(adopt, 5000) }
     es.addEventListener('here', here)
     es.addEventListener('again', fresh)
     es.onmessage = (e) => { here(); last = +e.lastEventId; const d = took(JSON.parse(e.data))
@@ -153,6 +153,20 @@
   addEventListener('pagehide', leave)
   const pictures = (m) => local.set(m.id, m.files?.map((f) => f.pic && (f.url ??= URL.createObjectURL(f.raw))))
 
+  // What was written here before, or in another window that is closed by now, goes out from this one.
+  const adopt = () => store((s) => s.getAll()).then((all) => {
+    for (const { m, me, fail, off } of (all ?? []).sort((a, b) => a.m.t - b.m.t)) {
+      if (me !== at.me || out.some((x) => x.id === m.id)) continue
+      const had = app.msg(m.id)
+      if (had?.fail && !off) continue
+      if (had && !off) { store((s) => s.delete(m.id)); continue } // it did arrive
+      if (!fail) out.push(Object.assign(m, { tried: true, off, kept: true }))
+      if (off) app.take(m.sent ? { msgs: [{ ...m, gone: true }] } : { drop: [m.id] })
+      else { pictures(m); app.take({ msgs: [{ ...m, wait: fail ? undefined : true, fail }] }) }
+    }
+    flush()
+  })
+
   // ---- What was said last can be read without a connection too
   const shelf = 'caches' in window && !shell && (() => caches.open('baton-kept'))
   let later = 0
@@ -197,9 +211,12 @@
   // What was seen, here or elsewhere, need not lie among the notifications any more.
   let unseen = []
   const tidy = async (open = unseen) => { for (const n of await (await navigator.serviceWorker?.getRegistration())?.getNotifications() ?? []) if (n.data?.talk ? !open.includes(n.data.talk) : n.tag === 'many' && !open.length) n.close() }
+  // Who does not want them now is not asked again. They stay among the devices, on the team's page.
   const hello = () => {
-    if (os === 'ios' && !able && !shell && !navigator.standalone && !/MicroMessenger/.test(ua)) return { text: t('To get notifications, put Baton on the Home Screen first.'), button: t('Show me how'), go: () => app.go('install') }
-    return told === false ? { text: t('Do you want a notification when somebody writes to you?'), button: t('Turn on notifications'), go: ring } : null
+    try { if (localStorage.getItem(`later ${at.me}`)) return null } catch { /* nothing is kept */ }
+    const later = () => { try { localStorage.setItem(`later ${at.me}`, '1') } catch { told = true } }
+    if (os === 'ios' && !able && !shell && !navigator.standalone && !/MicroMessenger/.test(ua)) return { text: t('To get notifications, put Baton on the Home Screen first.'), button: t('Show me how'), go: () => app.go('install'), later }
+    return told === false ? { text: t('Do you want a notification when somebody writes to you?'), button: t('Turn on notifications'), go: ring, later } : null
   }
   if ('serviceWorker' in navigator && !shell) {
     navigator.serviceWorker.register('/sw.js').catch(() => {})
@@ -227,6 +244,7 @@
       if (!r.ok) throw Object.assign(new Error($('.sheet p', d)?.textContent || t('Something went wrong on the team server.')), { status: r.status })
       box.replaceChildren(...info.children)
       const bells = $('#alerts', box), save = $('.btn', box), was = save.textContent; if (bells) bell(bells, told2)
+      save.form.addEventListener('input', () => { save.disabled = false; save.textContent = was })
       if (form?.getAttribute('action') === '/team/me') { save.textContent = t('Saved'); setTimeout(() => { save.textContent = was }, 1600) }
     } catch (e) { why(e) }
   }
@@ -272,9 +290,9 @@
     share: async (l) => { ask('/api/invites/given', { link: l.link }).catch(() => {}); if (phone && navigator.share) try { return void await navigator.share({ url: l.link }) } catch (e) { if (e.name === 'AbortError') return } await copy(l.link); return 'copied' },
     copy, file: (f) => { const a = Object.assign(document.createElement('a'), { href: f.url, download: f.n }); a.click() },
     text: (f) => ask(f.url + '?text'),
-    project: async (name, who) => { const d = await ask('/api/project', { name, who }); app.take(took({ chats: d.chats })); return d.id },
+    project: async (name, all, who) => { const d = await ask('/api/project', { name, all, who }); app.take(took({ chats: d.chats })); return d.id },
     // On a phone, and in the app on a computer, there is nothing to connect here
-    start: phone || shell || at.computer ? null : () => { location.href = '/start' }, about: team,
+    start: phone || shell ? null : () => { location.href = '/start?more=' + at.computers }, about: team,
   }
 
   // ---- Start
@@ -293,16 +311,7 @@
   if (location.pathname !== '/' && !again2) history.replaceState(null, '', '/')
   if (at.open.p) { app.go(at.open.p, undefined, { still: true }); push(at.open.p) }
   if (at.open.c) { app.go('c', at.open.c, { m: at.open.m, still: true }); if (again2) deep = 1; else push('c', at.open.c) }
-  store((s) => s.getAll()).then((all) => {
-    for (const { m, me, fail, off } of (all ?? []).sort((a, b) => a.m.t - b.m.t)) {
-      if (me !== at.me || out.some((x) => x.id === m.id)) continue
-      if (app.msg(m.id) && !off) { store((s) => s.delete(m.id)); continue } // it did arrive
-      if (!fail) out.push(Object.assign(m, { tried: true, off, kept: true }))
-      if (off) app.take(m.sent ? { msgs: [{ ...m, gone: true }] } : { drop: [m.id] })
-      else { pictures(m); app.take({ msgs: [{ ...m, wait: fail ? undefined : true, fail }] }) }
-    }
-    flush()
-  })
+  adopt()
   // It is opened without a connection some day, perhaps the next time
   if (shelf && !old && 'serviceWorker' in navigator) { remember(true); shelf().then(async (c) => { if (!await c.match('/')) { const r = await fetch('/', { headers: { Accept: 'text/html' } }); if (r.headers.get('Baton-App')) await c.put('/', r) } }).catch(() => {}) }
   listen(); if (at.tab) app.ready(); tidy(); if (able) told2()
@@ -316,9 +325,11 @@
   if (os === 'ios' && seenPart) {
     let wide = innerWidth, most = Math.max(innerHeight, seenPart.height)
     const fit = () => {
-      if (wide !== innerWidth) { wide = innerWidth; most = 0 }
-      most = Math.max(most, innerHeight, seenPart.height)
-      root.style.setProperty('--tall', seenPart.height + 'px'); root.classList.toggle('typing', most - seenPart.height > 120); scrollTo(0, 0)
+      if (seenPart.scale > 1.01) return // somebody looks at it from closer
+      // Turned with the keyboard open: how much there is without it shows once it is closed
+      if (wide !== innerWidth) { wide = innerWidth; most = root.classList.contains('typing') ? seenPart.height + 121 : 0 }
+      most = Math.max(most, seenPart.height)
+      root.style.setProperty('--tall', seenPart.height + 'px'); root.classList.toggle('typing', most - seenPart.height > 120 && !!document.activeElement?.matches('input,textarea')); scrollTo(0, 0)
     }
     seenPart.addEventListener('resize', fit); seenPart.addEventListener('scroll', fit)
   }

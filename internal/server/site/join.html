@@ -7,7 +7,7 @@
 
 <div data-state="open" hidden>
 <h1><span data-if="by" hidden>{{t "%s invites you to %s" "§" .Team}}</span><span data-if="noby">{{t "You’re invited to %s" .Team}}</span></h1>
-<p>{{t "Write to each other and hand work over. Your AI tools can go on with it."}}</p>
+<p>{{t "Write to each other and hand work over."}}</p>
 <div class="crew" data-if="people" data-fill="faces"></div>
 {{if .WeChat}}<p class="note"><b>{{t "Better not join inside WeChat."}}</b> {{t "It shows no notifications, and this invite works only once. Tap ··· at the top right and choose “Open in browser”."}}</p>{{end}}
 <form data-act="join"><label data-if="ask" hidden>{{t "Your name"}}<input class="line" name="name" maxlength="80" autocomplete="name" placeholder="{{t "What your colleagues call you"}}"></label>

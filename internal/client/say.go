@@ -43,7 +43,7 @@ func (b *Baton) into(ctx context.Context, board *Board, talk string, env *Envelo
 		if !slices.Contains(who, b.Me()) {
 			return errors.New("There is no such conversation.")
 		}
-		env.In, env.Project = talk, Slug(board.ByID[talk].Env.Opens.Name)
+		env.In, env.Project = talk, ""
 		env.To, err = b.stillHere(ctx, who)
 	default:
 		// Exactly this person. Whoever left may have somebody with a similar name after them.
@@ -168,8 +168,9 @@ func (b *Baton) Say(ctx context.Context, s Said) (*Envelope, error) {
 	return b.send(ctx, env, From{Uploads: s.Files})
 }
 
-// Begin starts a project's conversation, with everyone or with a few people.
-func (b *Baton) Begin(ctx context.Context, name string, people []string) (string, error) {
+// Begin starts a project's conversation: with the whole team, whoever that is at any time, or
+// with just these people.
+func (b *Baton) Begin(ctx context.Context, name string, whole bool, people []string) (string, error) {
 	name = oneLine(name)
 	if Slug(name) == "" {
 		return "", errors.New("Give the project a name.")
@@ -183,10 +184,9 @@ func (b *Baton) Begin(ctx context.Context, name string, people []string) (string
 		return "", err
 	}
 	people = b.notMe(people)
-	if slices.ContainsFunc(people, func(u string) bool { return !slices.Contains(all, u) }) || len(people) == 0 && len(b.notMe(all)) > 0 {
+	if !whole && (len(people) == 0 || slices.ContainsFunc(people, func(u string) bool { return !slices.Contains(all, u) })) {
 		return "", errors.New("Choose who is in it.")
 	}
-	whole := len(people) == len(b.notMe(all))
 	had := board.group(name, b.Me())
 	if t, err := b.Team(ctx); err != nil {
 		return "", err
@@ -196,7 +196,7 @@ func (b *Baton) Begin(ctx context.Context, name string, people []string) (string
 	if had != "p/"+Slug(name) || board.Projects[Slug(name)] != nil {
 		return "", &Plain{"There is a project called %s already.", []any{name}}
 	}
-	env := Envelope{Kind: Note, Project: Slug(name), Opens: &Opening{Name: name}, Body: "New project: " + name}
+	env := Envelope{Kind: Note, Opens: &Opening{Name: name}, Body: "New project: " + name}
 	if whole {
 		if err := b.into(ctx, board, had, &env); err != nil {
 			return "", err

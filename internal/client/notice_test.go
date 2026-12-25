@@ -159,7 +159,7 @@ func TestTheInviterHearsThatSomeoneCame(t *testing.T) {
 	same(t, s.take(), nil, "somebody else's guest")
 	showAll(newBoard(nil), &now, "renyi")
 	showAll(newBoard(nil), &now, "renyi")
-	same(t, s.take(), []string{"Kim joined " + team.Name + " | Say to your AI: “Send this to Kim.”"})
+	same(t, s.take(), []string{"Kim joined " + team.Name + " | You can write to them now, or tell your AI: “Send this to Kim.”"})
 }
 
 func TestOnlyOneToolListens(t *testing.T) {

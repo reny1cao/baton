@@ -319,15 +319,19 @@ func (s *server) addTools(to *mcp.Server) {
 			return "", err
 		}
 		// The question is out. If waiting for the answer fails, that is no reason to say it is not.
-		answer, err := c.waitForAnswer(c, env.ID, time.Duration(in.Wait)*time.Second)
-		if err != nil || len(answer) == 0 {
+		board, answer, err := c.waitForAnswer(c, env.ID, time.Duration(in.Wait)*time.Second)
+		if err != nil || board == nil {
 			return fmt.Sprintf("Sent to %s (%s). %s will be notified, and so will the user when the answer comes.", m.Name, env.ID, m.Name), nil
 		}
-		note := ""
-		if answer[0].Env.Kind != Answer {
-			note = "They wrote this in the same chat since. " + mayAnswer
+		if answer == nil {
+			// Not marked as read: what is not the answer is for the user, and rings for them.
+			return say(asData, c.team.after(board, board.ByID[env.ID], c.Me(), 40)), nil
 		}
-		return say(asData, note, strings.Join(each(answer, c.team.quoted), "\n\n")), c.mailbox.Mark(c, answer, heardKeyword)
+		later := ""
+		if answer.Env.Origin == nil {
+			later = mayBeLater
+		}
+		return say(asData, c.team.quoted(answer), later), c.mailbox.Mark(c, []*Msg{answer}, heardKeyword)
 	})
 
 	addTool(s, to, sends, "tell", "Tell teammates something", "Let one teammate, several or everyone know something that needs no answer: a greeting, thanks, \"it is live\", \"I am away on Friday\". They are notified once, and nobody is reminded of it.", nil, func(c *call, in tellInput) (string, error) {
@@ -377,7 +381,11 @@ func (s *server) addTools(to *mcp.Server) {
 		if err != nil {
 			return "", err
 		}
-		return say(fmt.Sprintf("Shared with the team in %s (%s).", env.Project, env.ID), notPushed(env, "The team")), nil
+		who := "the team"
+		if env.In != Everyone {
+			who = c.team.names(env.To)
+		}
+		return say(fmt.Sprintf("Shared with %s in %s (%s).", who, Slug(in.Project), env.ID), notPushed(env, "The team")), nil
 	})
 
 	addTool(s, to, marks, "project", "Project view", "Everything about one project: each person's research, who has not contributed, the current design and its reviews, tasks and open questions. Without a name, lists projects. Start here to combine research.", nil, func(c *call, in projectInput) (string, error) {
@@ -407,7 +415,7 @@ func (s *server) addTools(to *mcp.Server) {
 		if err != nil {
 			return "", err
 		}
-		return fmt.Sprintf("Assigned in %s:\n%s", env.Project, strings.Join(each(env.Tasks, func(t Task) string {
+		return fmt.Sprintf("Assigned in %s:\n%s", Slug(in.Project), strings.Join(each(env.Tasks, func(t Task) string {
 			reviewer := "none: you are the only person on the team"
 			if t.Reviewer != "" {
 				reviewer = c.team.Named(t.Reviewer)

@@ -139,6 +139,7 @@ func (e *Envelope) Audience() []string {
 }
 
 type Envelope struct {
+	// 1, or 2 for what a version before 0.3 must not act on.
 	V    int    `json:"v"`
 	ID   string `json:"id"`
 	Kind Kind   `json:"kind"`
@@ -511,7 +512,7 @@ func (e *Envelope) sound() bool {
 	}
 	_, err := time.Parse(time.RFC3339, e.At)
 	e.Project = Slug(e.Project)
-	return err == nil && e.V == 1 && prefix[e.Kind] != "" && e.Kind != "task" && e.To != nil &&
+	return err == nil && (e.V == 1 || e.V == 2) && prefix[e.Kind] != "" && e.Kind != "task" && e.To != nil &&
 		!slices.ContainsFunc(names, func(s string) bool { return !Username.MatchString(s) }) &&
 		!slices.ContainsFunc(ids, func(s string) bool { return !IDFormat.MatchString(s) }) &&
 		one(e.Status, TaskStatuses) && one(e.Verdict, Verdicts) && one(e.Wants, []string{"answer", "handoff"}) &&

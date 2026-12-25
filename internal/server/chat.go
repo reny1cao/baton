@@ -32,7 +32,8 @@ import (
 type person struct {
 	U string `json:"u"`
 	N string `json:"n"`
-	H int    `json:"h"` // their colour
+	H int    `json:"h"`           // their colour
+	A string `json:"a,omitempty"` // what they do and know about
 }
 
 type chat struct {
@@ -161,7 +162,7 @@ func (l *looking) talk(id string) *client.Talk {
 
 func (l *looking) people() (out []person) {
 	for _, m := range l.team.Members {
-		out = append(out, person{m.User, m.Name, l.v.color(m.User) % 7})
+		out = append(out, person{m.User, m.Name, l.v.color(m.User) % 7, wire.Join(" · ", m.Role, strings.Join(m.Knows, l.v.say(", ")))})
 	}
 	return
 }
@@ -316,7 +317,7 @@ func (l *looking) line(m, before *wire.Msg, x *client.Talk) line {
 		}
 	}
 	y.Title, y.X = l.words(m)
-	if kind, _, ok := strings.Cut(y.Title, "] "); ok && y.Title[0] == '[' && e.Packet != nil {
+	if kind, _, ok := strings.Cut(y.Title, "] "); ok && y.Title[0] == '[' && (e.Packet != nil || e.Kind == wire.Assign) {
 		y.Kind = kind[1:]
 	}
 	if e.Origin != nil || e.Packet != nil || y.X != e.Body {
@@ -367,11 +368,11 @@ func (l *looking) words(m *wire.Msg) (title, text string) {
 	case wire.Assign:
 		title = head
 		parts = append(parts, e.Body, strings.Join(each(e.Tasks, func(t wire.Task) string {
-			who := l.v.name(t.Owner)
+			who := say("%s does it", l.v.name(t.Owner))
 			if t.Reviewer != "" {
 				who += say(", ") + say("%s reviews it", l.v.name(t.Reviewer))
 			}
-			return wire.Join("\n\n", "**"+t.Title+"**\\\n"+who, t.Detail)
+			return wire.Join("\n\n", "**"+t.Title+"**\\\n"+who, t.Detail, part(say("Finished when"), t.Acceptance))
 		}), "\n\n"))
 	default:
 		if head != "" {
@@ -384,35 +385,32 @@ func (l *looking) words(m *wire.Msg) (title, text string) {
 		if e.Kind != wire.Handoff && e.Kind != wire.Share && words != e.Body {
 			intent, context = "", "" // that is what words are
 		}
+		// Where the work stands, only something that goes on has. What was found out is what is shared.
+		stands := part(say("Background"), context)
+		if e.Kind == wire.Handoff || e.Kind == wire.Share && e.Share.Type == "checkpoint" {
+			stands = part(say("Where it stands"), context)
+		} else if e.Kind == wire.Share {
+			stands = context
+		}
+		// First what decides whether and how somebody begins, because a long message is folded.
 		parts = append(parts,
 			part(say("Goal"), intent),
-			part(say("Do not do this yet"), list(each(p.Stops, func(s wire.Stop) string {
+			part(say("Needed by"), p.NeededBy),
+			part(say("Limits"), list(each(p.Stops, func(s wire.Stop) string {
 				if s.Until == "" {
 					return s.Stop
 				}
 				return say("%s (until %s)", strings.TrimRight(s.Stop, ".。"), strings.TrimRight(s.Until, ".。"))
 			}))),
-			part(say("Where it stands"), context),
+			l.away(m),
+			part(say("Open questions"), list(p.OpenQuestions)),
+			stands,
 			part(say("What comes next"), list(p.NextSteps)),
 			part(say("Finished when"), p.DoneWhen),
-			part(say("Needed by"), p.NeededBy),
 			part(say("Decided"), list(each(p.Decisions, func(d wire.Decision) string { return and(d.Decision, d.Why) }))),
 			part(say("Facts"), list(each(p.Evidence, func(f wire.Evidence) string { return and(f.Claim, f.Source) }))),
 			part(say("Tried already"), list(each(p.Tried, func(t wire.Tried) string { return and(t.What, t.Result) }))),
-			part(say("Open questions"), list(p.OpenQuestions)),
 		)
-	}
-	if r := e.Repo; r != nil && r.Missing() != "" && e.Kind == wire.Handoff {
-		missing := []string{}
-		if r.Changed > 0 {
-			missing = append(missing, say("%d changed files that are not committed", r.Changed))
-		}
-		if r.Unpushed > 0 {
-			missing = append(missing, say("%d commits that are not pushed", r.Unpushed))
-		} else if r.Unpushed < 0 {
-			missing = append(missing, say("a branch that was never pushed"))
-		}
-		parts = append(parts, part(say("Only on the sender’s computer"), list(missing)))
 	}
 	if len(e.Passed) > 0 {
 		parts = append(parts, part(say("What this work came with"), strings.Join(each(e.Passed, func(p wire.Envelope) string {
@@ -421,6 +419,24 @@ func (l *looking) words(m *wire.Msg) (title, text string) {
 		}), "\n\n")))
 	}
 	return title, wire.Join("\n\n", parts...)
+}
+
+// away is what of the sender's code nobody else can get yet.
+func (l *looking) away(m *wire.Msg) string {
+	r, say := m.Env.Repo, l.v.say
+	if r == nil || r.Missing() == "" || m.Env.Kind != wire.Handoff {
+		return ""
+	}
+	s := "#### " + say("Code you cannot get yet")
+	if r.Changed > 0 {
+		s += "\n- " + say("%d changed files that are not committed", r.Changed)
+	}
+	if r.Unpushed > 0 {
+		s += "\n- " + say("%d commits that are not pushed", r.Unpushed)
+	} else if r.Unpushed < 0 {
+		s += "\n- " + say("a branch that was never pushed")
+	}
+	return s
 }
 
 // html is what an AI wrote, as it is meant to look. The same text comes up each time a page asks.
@@ -930,12 +946,13 @@ func (h *Hub) chatAPI(r *http.Request, me *client.Member, readBody func(any) err
 	}
 	var s struct {
 		Name string
+		All  bool // the whole team, also who joins later
 		Who  []string
 	}
 	if err := readBody(&s); err != nil {
 		return nil, err
 	}
-	id, err := b.Begin(ctx, s.Name, s.Who)
+	id, err := b.Begin(ctx, s.Name, s.All, s.Who)
 	if err = refused(err); err != nil {
 		return nil, plain(err)
 	}
@@ -1083,7 +1100,7 @@ func (h *Hub) app(w http.ResponseWriter, r *http.Request, v *view, b *client.Bat
 	}
 	data, err := json.Marshal(map[string]any{
 		"me": v.Me.User, "admin": v.Me.Admin, "team": v.Team, "lang": map[string]string{"zh": "zh-CN"}[v.Lang], "words": words,
-		"now": time.Now().UnixMilli(), "tab": tab, "news": n, "open": open, "push": v.Push, "computer": len(have) > 0, "local": client.IsLoopback(h.o.PublicURL), "version": h.site.mark,
+		"now": time.Now().UnixMilli(), "tab": tab, "news": n, "open": open, "push": v.Push, "computers": len(have), "version": h.site.mark,
 	})
 	if err != nil {
 		return err

@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	. "github.com/reny1cao/baton/internal/wire"
 )
@@ -136,33 +137,81 @@ func TestWordsAfterAQuestion(t *testing.T) {
 	said := func(body string) *Msg { return msg("dana", Note, Envelope{To: []string{"renyi"}, Body: body}) }
 	texts := func(m []*Msg) []string { return each(m, func(m *Msg) string { return m.Env.Body }) }
 
+	since := func(b *Board, q *Msg) []string { return texts(b.since(q, "renyi", team, 10).Words) }
+
 	b := as("renyi", drop, color, lunch, said("One moment"), said("OK"))
 	same(t, len(b.waiting("renyi").Sent), 2, "both still wait")
-	same(t, texts(b.since(drop, "renyi", team)), []string{"One moment", "OK"})
-	same(t, texts(b.since(color, "renyi", team)), []string{"One moment", "OK"}, "each of them is shown all of it")
+	same(t, since(b, drop), []string{"Blue or red?", "Noodles?", "One moment", "OK"}, "with what the OK may belong to")
+	same(t, since(b, color), []string{"Noodles?", "One moment", "OK"}, "each of them is shown all of it")
+	same(t, texts(b.since(color, "renyi", team, 10).Also), []string{"May I drop the old table?"}, "also what was asked before it")
 	text := team.waiting(b, b.waiting("renyi"), "renyi")
 	same(t, strings.Count(text, `Dana wrote in the same chat since: "OK"`), 2, text)
+	same(t, strings.Count(text, `the user wrote in the same chat since: "Noodles?"`), 2, text)
 	has(t, text, mayAnswer)
 	same(t, strings.Contains(text, "Other news"), false, "and not once more: "+text)
 	has(t, team.thread(b, drop.Env.ID, "renyi"), "One moment")
 
+	// Not all of a long talk, and it says so.
+	long := []*Msg{drop}
+	for range 14 {
+		long = append(long, said("Hm"))
+	}
+	b = as("renyi", long...)
+	has(t, team.waiting(b, b.waiting("renyi"), "renyi"), "4 earlier message(s) since are in read("+drop.Env.ID+")")
+	same(t, strings.Count(team.thread(b, drop.Env.ID, "renyi"), "### n-"), 14)
+
 	// Their own AI knows as well that they said something.
 	d := as("dana", drop, said("OK"))
-	has(t, team.waiting(d, d.waiting("dana"), "dana"), `the user wrote in the same chat since: "OK"`)
+	text = team.waiting(d, d.waiting("dana"), "dana")
+	has(t, text, `the user wrote in the same chat since: "OK"`)
+	has(t, text, mayBeDone)
+	same(t, strings.Contains(text, mayAnswer), false)
+	same(t, team.after(as("renyi", drop, lunch), drop, "renyi", 10), "", "what only the user said is no news")
 
-	// What answers another one, was said by an AI, by somebody else or somewhere else is not among it.
+	// Also what their AI wrote, or what quotes something else that the user said. Not what
+	// answers another question, or was said to somebody else, by somebody else or somewhere else.
 	answer := msg("dana", Answer, Envelope{To: []string{"renyi"}, Re: color.Env.ID, Body: "Red", Quote: true})
-	other := msg("dana", Note, Envelope{To: []string{"renyi"}, Body: "Done", Origin: &Origin{Ref: "r2", Client: "cursor"}})
+	other := msg("dana", Note, Envelope{To: []string{"renyi"}, Body: "Go ahead", Origin: &Origin{Ref: "r2", Client: "cursor"}})
+	quotes := msg("dana", Note, Envelope{To: []string{"renyi"}, Body: "Fine", Re: lunch.Env.ID})
 	group := msg("dana", Note, Envelope{In: Everyone, Project: "p", Body: "Hi all"})
-	b = as("renyi", drop, color, answer, other, group, msg("alex", Note, Envelope{To: []string{"renyi"}, Body: "Yes"}))
-	same(t, len(b.since(drop, "renyi", team)), 0)
+	b = as("renyi", drop, color, lunch, answer, other, quotes, group, msg("alex", Note, Envelope{To: []string{"renyi"}, Body: "Yes"}))
+	same(t, since(b, drop), []string{"Noodles?", "Go ahead", "Fine"})
 	same(t, texts(b.waiting("renyi").Sent), []string{"May I drop the old table?"})
+
+	// Among several, what calls somebody else is not for whoever asked. Only who was asked can answer.
+	all := func(from string, k Kind, e Envelope) *Msg {
+		e.In, e.Project = Everyone, "p"
+		return msg(from, k, e)
+	}
+	q := all("renyi", Question, Envelope{To: []string{"dana"}, Cc: []string{"alex", "kim"}, Body: "Can I merge?", Origin: ai})
+	b = as("renyi", q, all("dana", Note, Envelope{To: []string{"alex", "kim", "renyi"}, Mentions: []string{"alex"}, Body: "@Alex OK"}))
+	same(t, len(since(b, q)), 0)
+	b = as("renyi", q, all("alex", Answer, Envelope{To: []string{"dana", "kim", "renyi"}, Re: q.Env.ID, Body: "No idea"}))
+	same(t, b.open(q), true)
+	same(t, since(b, q), []string{"No idea"})
 
 	// An answer that they saw on their phone is still news to their AI.
 	answer.Seen = true
 	same(t, texts(as("renyi", color, answer).waiting("renyi").Known), []string{"Red"})
+	answer.ReceivedAt = time.Now().Add(-10 * 24 * time.Hour).UTC().Format(time.RFC3339)
+	color.ReceivedAt = answer.ReceivedAt
+	same(t, texts(as("renyi", color, answer).waiting("renyi").Known), []string{"Red"}, "also after a holiday")
+
+	// "One moment" with a quote counts as an answer. What came after it is there to be found.
+	b = as("renyi", color, answer, said("No, blue"))
+	has(t, team.waiting(b, b.waiting("renyi"), "renyi"), mayBeLater)
+	has(t, team.thread(b, color.Env.ID, "renyi"), "No, blue")
+
 	answer.Heard = true
 	same(t, len(as("renyi", color, answer).waiting("renyi").Known), 0)
+
+	// An AI that has read it hears that it was taken back, and the question is open again.
+	back := msg("dana", Note, Envelope{To: []string{"renyi"}, Closes: Withdrawn, Re: answer.Env.ID, Body: "This was taken back."})
+	b = as("renyi", color, answer, back)
+	same(t, texts(b.waiting("renyi").Sent), []string{"Blue or red?"})
+	has(t, team.waiting(b, b.waiting("renyi"), "renyi"), "Dana took back what they said in "+answer.Env.ID+" about "+color.Env.ID)
+	answer.Heard, answer.Seen = false, false
+	same(t, len(as("renyi", color, answer, back).waiting("renyi").Updates), 0, "nobody has to hear of what they never read")
 
 	// It is off the list once the AI says that it is dealt with.
 	drop.Done = true
@@ -172,14 +221,25 @@ func TestWordsAfterAQuestion(t *testing.T) {
 func TestAProjectIsStartedOnce(t *testing.T) {
 	f := &fakeServer{}
 	b := renyi(t, f)
-	all := must[string](t)(b.Begin(t.Context(), "Check out", []string{"alex", "dana", "kim"}))
+	all := must[string](t)(b.Begin(t.Context(), "Check out", true, nil))
 	same(t, all, "p/check-out")
 	same(t, must[*Board](t)(b.Board(t.Context())).Called("check-out"), "Check out")
-	few := must[string](t)(b.Begin(t.Context(), "Pricing", []string{"dana"}))
+	few := must[string](t)(b.Begin(t.Context(), "Pricing", false, []string{"dana"}))
 	same(t, f.to[len(f.to)-1], []string{"dana"}, "nobody else hears that it is there")
 	same(t, must[*Board](t)(b.Board(t.Context())).group("pricing", "renyi"), few)
+
+	// Nothing that is sent says what it is called: a version that knows no conversations
+	// among a few would share with the whole team under that name.
+	work := must[*Envelope](t)(b.share(t.Context(), "Pricing", ShareInfo{Type: "research"}, Packet{Title: "Costs"}, From{}))
+	same(t, []any{work.In, work.Project, work.V, work.To}, []any{few, "", 2, []string{"dana"}}, "and what one could answer in front of everybody is only a text to it")
+	question, _, err := b.ask(t.Context(), question{to: "alex", text: "What do we pay?", about: work.ID}, From{})
+	same(t, []any{err, question.Project, question.V}, []any{nil, "", 1})
+	hand, _, err := b.handoff(t.Context(), "alex", Packet{Title: "x"}, "Pricing", false, "", From{})
+	same(t, []any{err, hand.Project}, []any{nil, ""}, "who is not in it does not hear its name")
+	board := must[*Board](t)(b.Board(t.Context()))
+	same(t, []any{board.ProjectOf(board.ByID[work.ID]), len(board.Projects["pricing"].Shares)}, []any{"pricing", 1})
 	for _, name := range []string{"check out", "Pricing", " "} {
-		if _, err := b.Begin(t.Context(), name, []string{"alex"}); err == nil {
+		if _, err := b.Begin(t.Context(), name, false, []string{"alex"}); err == nil {
 			t.Error("started again:", name)
 		}
 	}

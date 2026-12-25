@@ -34,15 +34,16 @@ const Baton = (root, host) => {
   }
   tick.seen = tick.two.replace('tk"', 'tk seen"')
   const cjk = /[\u2e80-\u9fff\uac00-\ud7af\u3040-\u30ff]/
-  const letters = (n) => {
+  const letters = (n, one) => {
     const s = String(n).trim(), seg = [...new Intl.Segmenter().segment(s)].map((x) => x.segment)
+    if (one) return (seg[0] ?? '?').toUpperCase()
     if (cjk.test(seg[0])) return seg.length > 3 ? seg[0] : seg.slice(-2).join('')
     const w = s.split(/[\s._-]+/).filter(Boolean)
     return ([...(w[0] ?? '?')][0] + (w.length > 1 ? [...w.at(-1)][0] : '')).toUpperCase()
   }
-  const face = (o, ai) => {
-    const l = letters(o.n)
-    return `<span class="av h${o.h ?? 7} ${o.k === 'group' ? 'g' : ''} ${l.length > 1 ? 'two' : ''}" aria-hidden="true">${esc(l)}${ai ? `<span class="by">${icon.star}</span>` : ''}</span>`
+  const face = (o) => {
+    const l = letters(o.n, o.k === 'group')
+    return `<span class="av h${o.h ?? 7} ${o.k === 'group' ? 'g' : ''} ${l.length > 1 ? 'two' : ''}" aria-hidden="true">${esc(l)}</span>`
   }
 
   // ---- Times
@@ -65,6 +66,8 @@ const Baton = (root, host) => {
     const x = (m.h ? bare(m.h) : m.ai ? (m.x ?? '').replace(/\*\*|`|^[#>]+ /gm, '') : m.x ?? '').replace(/\s+/g, ' ').trim(), f = m.files?.[0]
     return f ? `${f.pic ? t('[Photo]') : `[${t('File')}]`} ${x || (f.pic ? '' : f.n)}`.trim() : x
   }
+  // A browser puts a gap between Chinese and a sign, also in a name that is called
+  const tight = (h) => h.replace(/@(?=[\u2e80-\u9fff])/g, '@\u2060')
   const of = (c) => (log.get(c) ?? []).map((id) => msgs.get(id))
   const last = (c) => of(c.id).at(-1), at = (c) => last(c)?.t ?? c.t ?? 0
   const state = (m) => m.fail ? 'fail' : m.wait ? 'wait' : m.of && m.seen >= m.of ? 'seen' : m.of && m.got >= m.of ? 'two' : 'one'
@@ -97,12 +100,12 @@ const Baton = (root, host) => {
 
   // ---- The list
   const row = (c) => {
-    const m = last(c), d = (write[c.id] ??= host.kept?.(c.id) ?? {}).x?.trim(), on = wide && stack.at(-1)?.arg === c.id
+    const m = last(c), d = (write[c.id] ??= host.kept?.(c.id) ?? {}).x?.trim(), on = wide && stack.some((p) => p.kind === 'c' && p.arg === c.id)
     const text = d ? `<em>${t('[Draft]')}</em> ${esc(d.replace(/\s+/g, ' '))}` : !m ? '' :
-      (c.named?.length ? `<em>${t('[@You]')}</em> ` : '') + (mine(m) && !m.gone ? (m.fail ? `<em>${t('[Not sent]')}</em> ` : tick[state(m)]) : '') + (!m.gone && (mine(m) ? m.ai : c.k === 'group') ? esc(name(m)) + t(': ') : '') + esc(m.at?.includes(me) ? flat(m).replace('@' + nm(me), '').trim() : flat(m))
+      (c.named?.length ? `<em>${t('[@You]')}</em> ` : '') + (mine(m) && !m.gone ? (m.fail ? `<em>${t('[Not sent]')}</em> ` : tick[state(m)]) : '') + (!m.gone && (mine(m) ? m.ai : c.k === 'group') ? esc(name(m)) + t(': ') : '') + tight(esc(m.at?.includes(me) ? flat(m).replace('@' + nm(me), '').trim() : flat(m)))
     return `<button class="row ${c.nw.length && loud(c) ? 'new' : ''} ${on ? 'on' : ''}" data-a="open" data-id="${esc(c.id)}">${face(c)}<span class="in"><span class="a"><b class="cut">${esc(c.n)}</b>${m ? `<time>${when(m.t)}</time>` : ''}</span><span class="z"><span class="pv cut">${text}</span>${c.nw.length ? `<span class="n ${loud(c) ? '' : 'calm'}" aria-label="${t('%d unread', c.nw.length)}">${c.nw.length > 99 ? '99+' : c.nw.length}</span>` : ''}</span></span></button>`
   }
-  const hello = () => { const h = host.hello?.(); return h ? `<div class="card"><span>${esc(h.text)}</span><button class="btn" data-a="hello">${esc(h.button)}</button></div>` : '' }
+  const hello = () => { const h = host.hello?.(); return h ? `<div class="card"><span>${esc(h.text)}</span><button class="ib" data-a="later" aria-label="${t('Not now')}" title="${t('Not now')}">${icon.x}</button><button class="btn" data-a="hello">${esc(h.button)}</button></div>` : '' }
   function list() {
     const box = $('.home .rows'); if (!box) return
     const q = $('.home input')?.value.trim(), net = $('.home .net')
@@ -114,7 +117,7 @@ const Baton = (root, host) => {
     if (q) return again?.()
     const before = phone ? null : new Map(all('.row', box).map((e) => [e.dataset.id, e.offsetTop]))
     const h = hello(), alone = !cs.some((c) => c.k === 'person')
-    patch(box, [...(h ? [['hello', h]] : []), ...cs.map((c) => [c.id, row(c)]), ...(alone && !h ? [['alone', `<div class="none part"><b>${t('It’s only you here so far')}</b><span>${t('Once a colleague joins, you can write to each other and hand work over here.')}</span>${host.invites === false ? '' : `<button class="btn" data-a="page" data-id="invite">${t('Invite someone')}</button>`}</div>`]] : [])])
+    patch(box, [...(h ? [['hello', h]] : []), ...cs.map((c) => [c.id, row(c)]), ...(alone ? [['alone', `<div class="none part"><b>${t('It’s only you here so far')}</b><span>${t('Once a colleague joins, you can write to each other and hand work over here.')}</span>${host.invites === false ? '' : `<button class="btn" data-a="page" data-id="invite">${t('Invite someone')}</button>`}</div>`]] : [])])
     before?.forEach((y, id) => { const e = all('.row', box).find((e) => e.dataset.id === id), d = y - e?.offsetTop; if (d) e.animate?.([{ transform: `translateY(${d}px)` }, { transform: 'none' }], { duration: 220, easing: 'cubic-bezier(.2,0,0,1)' }) })
   }
   const home = () => {
@@ -168,11 +171,11 @@ const Baton = (root, host) => {
   const bytes = (n) => n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(n < 10485760 ? 1 : 0)} MB`
   const badge = (n) => { const e = /\.([a-z0-9]{1,4})$/i.exec(n); return `<span class="ext">${e ? e[1].toUpperCase() : icon.doc}</span>` }
   const file = (f, i, id) => `<button type="button" class="fl" data-a="file" data-id="${id}" data-i="${i}">${badge(f.n)}<span class="in"><span class="nme">${esc(f.n)}</span><small>${bytes(f.s)}</small></span></button>`
-  const quote = (m) => `<button type="button" class="q ${mine(m) ? '' : 'c' + (people[m.f]?.h ?? 7)}" data-a="jump" data-id="${m.id}"><b class="cut">${esc(name(m))}</b><span class="cut">${esc(flat(m))}</span></button>`
+  const quote = (m) => `<button type="button" class="q ${mine(m) ? '' : 'c' + (people[m.f]?.h ?? 7)}" data-a="jump" data-id="${m.id}"><b class="cut">${esc(name(m))}</b><span class="cut">${tight(esc(flat(m)))}</span></button>`
   function bubble(m, c, first, final) {
     const my = mine(m), crowd = c.k === 'group' && !my, pics = (m.files ?? []).filter((f) => f.pic), docs = (m.files ?? []).filter((f) => !f.pic), re = m.re && (msgs.get(m.re) ?? (m.q && { ...m.q, id: m.re, c: m.c }))
     const foot = `<span class="ft ${docs.length || !m.x && !m.h ? 'own' : ''}"><time>${clock(m.t)}</time>${my ? '<span class="tks"></span>' : ''}</span>`
-    const side = crowd ? (final ? face(people[m.f] ?? { n: name(m) }, m.ai) : '<span class="gap"></span>') : ''
+    const side = crowd ? (final ? face(people[m.f] ?? { n: name(m) }) : '<span class="gap"></span>') : ''
     if (m.gone) return `<div class="m gone ${my ? 'me' : ''} ${first ? 'a' : ''} ${final ? 'z' : ''}" data-id="${m.id}">${side}<div class="b">${esc(flat(m))}${m.off ? `<span role="img" aria-label="${t('Not sent yet')}" title="${t('Not sent yet')}">${tick.wait}</span>` : ''}</div></div>`
     return `<div class="m ${my ? 'me' : ''} ${first ? 'a' : ''} ${final ? 'z' : ''}" data-id="${m.id}">${side}${m.fail ? `<button class="bad" data-a="again" data-id="${m.id}" aria-label="${t('Not sent. Send again')}" title="${t('Not sent. Send again')}">${icon.bad}</button>` : ''}<div class="b ${m.long && !m.wide ? 'long' : ''}"><div class="bd ${docs.length || !m.x && !m.h ? '' : 'run'}">${my ? `<span class="sr">${t('You')}${t(': ')}</span>` : ''}${first && (crowd || m.ai) ? `<span class="nm c${people[m.f]?.h ?? 7} cut">${esc(name(m))}</span>` : ''}${re ? quote(re) : ''}${pics.map((f) => `<button class="pic" data-a="pic" data-id="${m.id}" data-i="${m.files.indexOf(f)}" aria-label="${t('See the picture')}">${f.svg ?? `<img src="${esc(f.url)}" alt="${esc(f.n)}" ${f.w ? `width="${f.w}" height="${f.h}"` : ''} loading="lazy">`}</button>`).join('')}${m.kind ? `<span class="kind">${esc(m.kind)}</span>` : ''}${m.x || m.h ? `<div class="x ${m.h ? 'md' : ''}">${words(m)}</div>` : ''}${m.long && !m.wide ? `<button class="more" data-a="unfold" data-id="${m.id}">${t('Read more')}</button>` : ''}${docs.map((f) => file(f, m.files.indexOf(f), m.id)).join('')}${foot}</div></div><button class="mm" data-a="menu" data-id="${m.id}" aria-label="${t('More about this message')}" aria-haspopup="menu">${icon.down}</button></div>`
   }
@@ -189,7 +192,7 @@ const Baton = (root, host) => {
       its.push([m.id, bubble(m, c, !joined(l[i - 1], m), !joined(m, l[i + 1])), null, mine(m) && !m.gone ? ticks(m) : undefined])
     })
     if (l.length && c.shut) days.push(['shut', `<p class="ended">${t('%s is not on the team any more.', esc(new Intl.ListFormat(host.lang).format(c.left ?? [c.n])))}</p>`])
-    if (!l.length) days.push(['none', c.waiting ? ghosts() : `<div class="none">${face(c)}<b>${esc(c.n)}</b><span>${c.shut ? t('%s is not on the team any more.', esc(c.n)) : c.k === 'group' ? t('%s can see everything here.', esc(names(c))) : t('Only the two of you see what is written here.')}</span></div>`])
+    if (!l.length) days.push(['none', c.waiting ? ghosts() : `<div class="none">${face(c)}<b>${esc(c.n)}</b><span>${c.shut ? t('%s is not on the team any more.', esc(c.n)) : c.k === 'group' ? (open(c) ? t('The whole team can read this, also who joins later.') : t('%s can see everything here.', esc(names(c)))) : t('Only the two of you see what is written here.')}</span></div>`])
     patch(box, days); snug(box); $('.log .say').hidden = !!c.shut
     const net = $('.log .net'); if (net) net.hidden = !off
     if (pin) { bottom(); if (early(c)) return }
@@ -206,6 +209,7 @@ const Baton = (root, host) => {
   const roof = () => os === 'ios' ? $('.log .bar').offsetHeight + 10 : 12
   const begin = (e) => { const s = scroller(); s.scrollTop += e.getBoundingClientRect().top - s.getBoundingClientRect().top - roof() }
   const ghosts = () => `<div class="ghost">${[0, 1, 2, 3].map((i) => `<div class="m a ${i === 2 ? 'me' : ''}"><div class="b"><i></i><i></i></div></div>`).join('')}</div>`
+  const open = (c) => c.id === '@team' || c.id.startsWith('p/') // whoever is on the team, at any time
   const names = (c) => new Intl.ListFormat(host.lang, { type: 'conjunction' }).format([t('You'), ...c.who.filter((u) => u !== me).map(nm)])
   // A bubble is as wide as its longest line. A style sheet cannot say that: where the time finds
   // no room beside the last line, the bubble would be as wide as can be.
@@ -228,7 +232,9 @@ const Baton = (root, host) => {
   function see() {
     const c = cur(), s = scroller(); if (!c || !s || c.waiting) return
     const rest = s.scrollHeight - s.scrollTop - s.clientHeight
-    pin = rest < 30; stick(s)
+    // The field below has just grown, and nobody scrolled: whoever was at the end goes there again, see grow
+    if (!pin || s.tall === s.clientHeight) pin = rest < 30
+    s.tall = s.clientHeight; stick(s)
     const low = $('.low'), n = $('.n', low), say = () => { low.hidden = rest < (c.nw.length ? 30 : 160); n.hidden = !c.nw.length; n.textContent = c.named?.length ? '@' : c.nw.length > 99 ? '99+' : c.nw.length }; say()
     if (!c.nw.length || !host.awake()) return
     const end = s.getBoundingClientRect().bottom - ($('.say').offsetHeight * (os === 'ios')), was = c.nw.length
@@ -333,14 +339,14 @@ const Baton = (root, host) => {
     info: (id) => {
       const c = chats.get(id), files = (l) => { const fs = l.filter((m) => !m.gone).flatMap((m) => (m.files ?? []).map((f, i) => [f, i, m.id])).reverse(); return fs.length ? `<h3>${t('Files')}</h3><div class="box">${fs.map(([f, i, m]) => `<div class="li nof">${file(f, i, m)}</div>`).join('')}</div>` : '' }
       host.files?.(id).then((l) => { l.forEach((m) => found.set(m.id, m)); const p = there('info', id); if (p) $('.files', p).innerHTML = files(l) }).catch(() => {})
-      return page(c.k === 'group' ? t('Project') : esc(c.n), `<div class="head">${face(c)}<b>${esc(c.n)}</b></div>${c.k === 'group' ? `<h3>${t('%d people', c.who.length)}</h3><div class="box">${c.who.filter((u) => u !== me).map((u) => person(u)).join('')}${person(me, '', 'div', t(' (you)'))}</div>` : ''}<div class="files">${files(of(id))}</div>`)
+      return page(c.k === 'group' ? t('Project') : t('Chat info'), `<div class="head">${face(c)}<b>${esc(c.n)}</b>${people[id]?.a ? `<span>${esc(people[id].a)}</span>` : ''}</div>${c.k === 'group' ? `<h3>${t('%d people', c.who.length)}</h3><div class="box">${c.who.filter((u) => u !== me).map((u) => person(u)).join('')}${person(me, '', 'div', t(' (you)'))}</div>${open(c) ? `<p class="txt under">${t('The whole team can read this, also who joins later.')}</p>` : ''}` : ''}<div class="files">${files(of(id))}</div>`)
     },
     seenby: (id) => {
       const m = msgs.get(id), box = page(chats.get(m.c).k === 'group' ? t('Seen by') : t('When it was seen'), `<div class="box">${chats.get(m.c).who.filter((u) => u !== me).map((u) => person(u, t('Looking…'), 'div')).join('')}</div>`)
       host.who(id).then((all) => { const p = there('seenby', id); if (p) $('.box', p).innerHTML = all.map((w) => person(w.u, w.seen ? t('Seen %s', `${ago(w.seen) ? dayName(w.seen) + ' ' : ''}${clock(w.seen)}`) : w.seen === 0 ? t('Seen') : w.got ? t('Delivered') : t('Not delivered'), 'div')).join('') }).catch(() => {})
       return box
     },
-    project: () => page(t('New project'), `<input class="line" name="project" maxlength="80" placeholder="${t('Project name')}" aria-label="${t('Project name')}" autocomplete="off"><h3>${t('Members')}</h3><div class="box">${Object.keys(people).filter((u) => u !== me).map((u) => `<label class="li">${face(people[u])}<span class="in cut">${esc(people[u].n)}</span><input type="checkbox" value="${u}" checked></label>`).join('')}</div><button class="btn wide" data-a="made" disabled>${t('Create')}</button>`),
+    project: () => page(t('New project'), `<input class="line" name="project" maxlength="80" placeholder="${t('Project name')}" aria-label="${t('Project name')}" autocomplete="off"><h3>${t('Members')}</h3><div class="box"><label class="li"><span class="in">${t('The whole team')}<small>${t('Also who joins later')}</small></span><input type="checkbox" name="all"></label></div><div class="box one">${Object.keys(people).filter((u) => u !== me).map((u) => `<label class="li">${face(people[u])}<span class="in cut">${esc(people[u].n)}</span><input type="checkbox" value="${u}"></label>`).join('')}</div><button class="btn wide" data-a="made" disabled>${t('Create')}</button>`),
     invite: () => page(t('Invite someone'), `<p class="txt">${t('Send them this link. Whoever opens it joins %s. It works once, for 48 hours.', esc(host.team))}</p><div class="box"><div class="li nof"><span class="in cut" data-fill="link">…</span></div></div><button class="btn wide" data-a="share" disabled>${phone ? icon.share + t('Send the link') : icon.copy + t('Copy the link')}</button>`),
     device: () => phone ? page(t('Add a computer'), `<p class="txt">${t('Open this link on the computer and you are signed in there. It works once, for an hour.')}</p><div class="box"><div class="li nof"><span class="in cut" data-fill="link">…</span></div></div><button class="btn wide" data-a="share" disabled>${icon.share}${t('Send the link')}</button>`) :
       page(t('Add a phone'), `<div data-fill="qr"></div><p class="txt mid">${t('Point the phone’s camera at it and you are signed in there. It works once, for an hour.')}</p>`),
@@ -351,12 +357,19 @@ const Baton = (root, host) => {
       host.text(f).then((d) => { const p = there('doc', id); if (p) $('.x', p).outerHTML = d.h ? `<div class="x md">${d.h}</div>` : `<pre class="x">${esc(d.x)}</pre>` }).catch((e) => { if (!there('doc', id)) return; if (e.status) { back(); host.file(f) } else tip(t('Could not reach the team server.')) })
       return page(esc(f.n), '<div class="x"></div>').replace('</header>', `<button class="ib glass" data-a="save" data-id="${id}" data-i="${i}" aria-label="${t('Save')}">${icon.save}</button></header>`)
     },
-    pic: (id, i) => { const f = get(id).files[i]; return `<section class="page photo" aria-label="${t('Picture')}"><header class="bar"><button class="ib" data-a="back" aria-label="${t('Back')}">${icon.back}</button></header><div class="fit" data-a="back">${f.svg ?? `<img data-a="zoom" src="${esc(f.url)}" alt="${esc(f.n)}">`}</div></section>` },
+    pic: (id, i) => { const f = get(id).files[i]; return `<section class="page photo" aria-label="${t('Picture')}"><header class="bar"><button class="ib" data-a="back" aria-label="${t('Back')}">${icon.back}</button><button class="ib" data-a="save" data-id="${id}" data-i="${i}" aria-label="${t('Save')}">${icon.save}</button></header><div class="fit" data-a="back">${f.svg ?? `<img data-a="zoom" src="${esc(f.url)}" alt="${esc(f.n)}">`}</div></section>` },
   }
   const kinds = { invite: 'teammate', device: phone ? 'computer' : 'phone' }
-  // A link to invite somebody with is made once, however often it is looked at, until it is given to somebody
-  let spare = null
-  const link = (kind) => kind !== 'invite' ? host.link(kinds[kind]) : spare ??= host.link(kinds[kind]).catch((e) => { spare = null; throw e })
+  // A link to invite somebody with is made once, however often it is looked at, until it is given to
+  // somebody, used, or old
+  let spare = null, spared = 0
+  const link = (kind) => {
+    if (kind !== 'invite') return host.link(kinds[kind])
+    if (Date.now() - spared > 864e5) spare = null
+    if (!spare) spared = Date.now()
+    return spare ??= host.link(kinds[kind]).catch((e) => { spare = null; throw e })
+  }
+  const linked = (kind, el) => link(kind).then((l) => { const f = $('[data-fill=link]', el), b = $('[data-a=share]', el), q = $('[data-fill=qr]', el); if (f) { f.textContent = l.link; b.disabled = false; b.link = l } if (q) q.innerHTML = `<svg class="qr" viewBox="0 0 ${l.size} ${l.size}" role="img" aria-label="${t('QR code')}"><path d="${l.qr}"/></svg>` }).catch((e) => { const b = $('.info', el); if (e.status && b) b.innerHTML = `<p class="txt mid">${esc(e.message)}</p>`; else tip(t('Could not reach the team server.')) })
 
   // ---- Going from page to page
   const quiet = () => wide || matchMedia('(prefers-reduced-motion:reduce)').matches
@@ -373,7 +386,7 @@ const Baton = (root, host) => {
     if (kind === 'c') enter(chats.get(arg), o)
     else { el.tabIndex = -1; (!phone && $('.line', el) || el).focus({ preventScroll: true }) }
     if (kind === 'team') host.about(el)
-    if (kinds[kind]) link(kind).then((l) => { const f = $('[data-fill=link]', el), b = $('[data-a=share]', el), q = $('[data-fill=qr]', el); if (f) { f.textContent = l.link; b.disabled = false; b.link = l } if (q) q.innerHTML = `<svg class="qr" viewBox="0 0 ${l.size} ${l.size}" role="img" aria-label="${t('QR code')}"><path d="${l.qr}"/></svg>` }).catch((e) => { const b = $('.info', el); if (e.status && b) b.innerHTML = `<p class="txt mid">${esc(e.message)}</p>`; else tip(t('Could not reach the team server.')) })
+    if (kinds[kind]) linked(kind, el)
     list()
   }
   const cover = () => stack.forEach((p, i) => p.el.classList.toggle('under', i < stack.length - 1 && !(wide && i === 0)))
@@ -415,6 +428,8 @@ const Baton = (root, host) => {
 
   // ---- What comes in. Messages are never taken away by it, only changed.
   function take(d, still) {
+    // Whoever came may have used the link that lies ready here
+    if (me in people && d.people?.some((p) => !(p.u in people))) { spare = null; const p = there('invite'); if (p) linked('invite', p) }
     for (const p of d.people ?? []) people[p.u] = p
     for (const x of d.chats ?? []) { const had = chats.get(x.id); if (had) Object.assign(had, x); else chats.set(x.id, { nw: [], ...x }) }
     const touched = new Set((d.chats ?? []).map((c) => c.id)), fresh = []
@@ -475,7 +490,7 @@ const Baton = (root, host) => {
     },
     low: () => { const to = cur().named?.[0]; if (to) return jump(to); pin = true; mark = null; bottom(true) },
     more: (e) => menu([...(Object.keys(people).length > 1 ? [['page', icon.group, t('New project'), 'project']] : []), ...(host.invites === false ? [] : [['page', icon.invite, t('Invite someone'), 'invite']]), ['page', phone ? icon.desk : icon.phone, phone ? t('Add a computer') : t('Add a phone'), 'device'], ...(host.start ? [['start', icon.star, t('Connect the AI on this computer')]] : []), ...(host.about ? [['page', icon.team, t('Team and devices'), 'team']] : [])], e),
-    page: (e) => { shut?.(true); go(e.dataset.id, e.dataset.of) }, start: () => host.start(), hello: async (e) => { e.disabled = true; await host.hello().go(); e.disabled = false },
+    page: (e) => { shut?.(true); go(e.dataset.id, e.dataset.of) }, start: () => host.start(), later: () => { host.hello().later(); list() }, hello: async (e) => { e.disabled = true; await host.hello().go(); e.disabled = false },
     clear: () => { const i = $('.home input'); i.value = ''; i.focus(); search() },
     jump: (e) => jump(e.dataset.id), menu: (e) => about(e.dataset.id, os === 'mac' || os === 'win' ? e : $('.b', e.parentNode)),
     unfold: (e) => { pin = false; msgs.get(e.dataset.id).wide = true; talk(cur()) },
@@ -487,8 +502,8 @@ const Baton = (root, host) => {
     name: (e) => { const el = $('.say textarea'), i = el.selectionStart, head = el.value.slice(0, i).replace(/@[^\s@]*$/, '@' + people[e.dataset.id].n + ' '); el.value = head + el.value.slice(i); el.focus(); el.setSelectionRange(head.length, head.length); typed() },
     attach: () => $('.say input[type=file]').click(), drop: (e) => { draft().files.splice(e.dataset.i, 1); typed() },
     file: (e) => { const f = get(e.dataset.id).files[e.dataset.i]; if (f.txt) go('doc', e.dataset.id, { i: e.dataset.i }); else host.file(f) }, save: (e) => host.file(get(e.dataset.id).files[e.dataset.i]), pic: (e) => go('pic', e.dataset.id, { i: e.dataset.i }),
-    share: async (e) => { spare = null; if (await host.share(e.link, phone) !== 'copied') return; const h = e.innerHTML; e.textContent = t('Copied'); setTimeout(() => { e.innerHTML = h }, 1600) },
-    made: async (e) => { const p = e.closest('.page'); e.disabled = true; try { const id = await host.project($('.line', p).value.trim(), all('input:checked', p).map((x) => x.value)); if (stack.at(-1).el === p) go('c', id) } catch (err) { e.disabled = false; tip(err.message) } },
+    share: async (e) => { if (await host.share(e.link, phone) !== 'copied') return; const h = e.innerHTML; e.textContent = t('Copied'); setTimeout(() => { e.innerHTML = h }, 1600) },
+    made: async (e) => { const p = e.closest('.page'); e.disabled = true; try { const id = await host.project($('.line', p).value.trim(), $('[name=all]', p).checked, all('.one input:checked', p).map((x) => x.value)); if (stack.at(-1).el === p) go('c', id) } catch (err) { e.disabled = false; tip(err.message) } },
   }
   root.addEventListener('click', (ev) => { const e = ev.target.closest('[data-a]'); if (!e || held) return; if (ev.target.closest('a')) return; act[e.dataset.a]?.(e, ev); if (!phone && !root.contains(document.activeElement)) (cur() ? $('.say textarea') : stack.at(-1).el).focus({ preventScroll: true }) })
   root.addEventListener('contextmenu', (ev) => {
@@ -497,7 +512,7 @@ const Baton = (root, host) => {
     if (m && e.closest('.b')) { ev.preventDefault(); if (!phone) about(m.dataset.id, { getBoundingClientRect: () => new DOMRect(ev.clientX, ev.clientY, 0, 0), closest: () => m }, true) } else if (host.shell || shut) { ev.preventDefault(); shut?.() }
   })
   root.addEventListener('submit', (ev) => { if (ev.target.closest('.say')) { ev.preventDefault(); submit() } })
-  root.addEventListener('input', (ev) => { const e = ev.target; if (e.matches('.say textarea')) { picked = 0; typedAt = performance.now(); typed() } else if (e.type === 'search') search(); else if ($('[data-a=made]', e.closest('.page'))) { const p = e.closest('.page'); $('[data-a=made]', p).disabled = !$('.line', p).value.trim() || !$('input:checked', p) } })
+  root.addEventListener('input', (ev) => { const e = ev.target; if (e.matches('.say textarea')) { picked = 0; typedAt = performance.now(); typed() } else if (e.type === 'search') search(); else if ($('[data-a=made]', e.closest('.page'))) { const p = e.closest('.page'); $('.one', p).hidden = $('[name=all]', p).checked; $('[data-a=made]', p).disabled = !$('.line', p).value.trim() || !$('input:checked', p) } })
   root.addEventListener('change', (ev) => { if (ev.target.type === 'file') { add(ev.target.files); ev.target.value = '' } })
   root.addEventListener('paste', (ev) => { const f = ev.clipboardData?.files; if (f?.length && cur()) { ev.preventDefault(); add(f) } })
   root.addEventListener('dragover', (ev) => { if (!cur() || !ev.dataTransfer.types.includes('Files')) return; ev.preventDefault(); if (!$('.over')) stack.at(-1).el.append(make(`<div class="over">${t('Drop it to add it')}</div>`)) })

@@ -76,7 +76,7 @@ func (d *desk) registerToasts() error {
 			case "reply":
 				go d.answer(r, typed)
 			default:
-				d.onMain(func() { d.show(talkPath(r.Talk)) })
+				d.onMain(func() { d.show(r.Path()) })
 			}
 			return 0
 		})}}

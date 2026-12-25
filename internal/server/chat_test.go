@@ -241,7 +241,7 @@ func TestWhatWasLostOnTheWayIsToldAgain(t *testing.T) {
 func TestAProjectWithEveryone(t *testing.T) {
 	mail, _, hub := harbor(t)
 	renyi, dana := at(t, hub, "renyi", "/"), at(t, hub, "dana", "/")
-	code, text := renyi.ask("/api/project", map[string]any{"name": "Check out", "who": []string{"alex", "dana"}})
+	code, text := renyi.ask("/api/project", map[string]any{"name": "Check out", "all": true})
 	made := into[struct {
 		ID    string
 		Chats []chat
@@ -370,7 +370,7 @@ func TestFilesInAConversation(t *testing.T) {
 	}
 
 	// What holds only text is read in the page. It is told as data, never as a page of its own.
-	note, page, sham := up("note.md", "# Done\n\n<script>1</script>"), up("x.html", "<script>1</script>"), up("sham.txt", "\xff\xfe\x00")
+	note, page, sham := up("note.md", "# Done\n\n<script>1</script>"), up("x.csv", "a,\"b\nc\"\n<script>1</script>,2"), up("sham.txt", "\xff\xfe\x00")
 	if code, text := renyi.ask("/api/send", map[string]any{"id": "n-bbbbbbbb", "c": "alex", "files": []wire.File{note, page, sham, one}}); code != 200 {
 		t.Fatal(code, text)
 	}
@@ -392,7 +392,7 @@ func TestFilesInAConversation(t *testing.T) {
 	if _, d := read(0); !strings.Contains(d["h"], "<h1") || strings.Contains(d["h"], "<script") {
 		t.Error(d)
 	}
-	if _, d := read(1); d["x"] != "<script>1</script>" || d["h"] != "" {
+	if _, d := read(1); d["h"] != "<table><tr><th>a</th><th>b\nc</th></tr><tr><td>&lt;script&gt;1&lt;/script&gt;</td><td>2</td></tr></table>" {
 		t.Error(d)
 	}
 	for _, i := range []int{2, 3} {

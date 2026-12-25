@@ -84,6 +84,17 @@ func talkPath(talk string) string {
 	return "/c/" + strings.Join(each(strings.Split(talk, "/"), url.PathEscape), "/")
 }
 
+// Path is where a click on it leads: to what calls this person among what else was said in a
+// group, and otherwise to where they stopped reading.
+func (r DeskRing) Path() string {
+	if r.Talk == TeamTalk || strings.HasPrefix(r.Talk, "p/") || strings.HasPrefix(r.Talk, "n-") && IDFormat.MatchString(r.Talk) {
+		if !strings.HasPrefix(r.ID, "not-") {
+			return "/m/" + url.PathEscape(r.ID)
+		}
+	}
+	return talkPath(r.Talk)
+}
+
 // follow keeps the number right and rings, until this computer is signed out.
 func (d *deskApp) follow(ctx context.Context) {
 	mark, wait := "", 2*time.Second

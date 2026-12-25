@@ -66,7 +66,7 @@ run(async () => {
 
   // ---- A project, a picture, and whom one means
   await lin2.click('[data-a=more]'); await lin2.click('text=新的项目'); await lin2.waitForTimeout(500)
-  await lin2.fill('.line[name=project]', '年会'); await lin2.locator('.li', { hasText: 'Alex' }).click(); await lin2.locator('[data-a=made]').click()
+  await lin2.fill('.line[name=project]', '年会'); for (const u of ['Dana', 'Mei']) await lin2.locator('.li', { hasText: u }).click(); await lin2.locator('[data-a=made]').click()
   await until('it opens', async () => (await lin2.locator('.log .who').innerText()).includes('年会'))
   await until('the address goes along', async () => /\/c\/n-/.test(lin2.url()))
   await lin2.locator('.say textarea').pressSequentially('@'); await lin2.waitForTimeout(150)
@@ -149,7 +149,7 @@ run(async () => {
   await back(dana); const slow = (p, path, ms) => p.route(path, async (r) => { const x = await r.fetch(); await new Promise((f) => setTimeout(f, ms)); await r.fulfill({ response: x }).catch(() => {}) })
   // Somebody makes a project, does not wait for it, and is not pulled out of where they went
   await slow(dana, '**/api/project', 1200)
-  await dana.click('[data-a=more]'); await dana.click('text=新的项目'); await dana.waitForTimeout(400); await dana.fill('.line[name=project]', '慢项目'); await dana.locator('[data-a=made]').click()
+  await dana.click('[data-a=more]'); await dana.click('text=新的项目'); await dana.waitForTimeout(400); await dana.fill('.line[name=project]', '慢项目'); await dana.locator('.li', { hasText: 'Mei' }).click(); await dana.locator('[data-a=made]').click()
   await dana.waitForTimeout(200); await back(dana); await row(dana, 'alex').click()
   await until('the project is there', async () => (await dana.evaluate(() => [...document.querySelectorAll('.row')].some((e) => e.textContent.includes('慢项目')))))
   await dana.waitForTimeout(1300)
@@ -206,10 +206,33 @@ run(async () => {
   // ---- The keyboard of an iPhone
   const pam = await person('lin', 'ios', [393, 760]); await pam.goto(HOST + '/c/dana'); await (await pam.context().newCDPSession(pam)).send('Emulation.setSafeAreaInsetsOverride', { insets: { bottom: 34 } }) // where the bar to go home is
   await pam.waitForTimeout(400); const under = () => pam.evaluate(() => { const y = (q) => [...document.querySelectorAll(q)].at(-1).getBoundingClientRect(); return [Math.round(y('.log .tx').top - y('.log .m .b').bottom), Math.round(innerHeight - y('.log .tx').bottom)] })
-  const rest = await under(); await pam.setViewportSize({ width: 393, height: 424 }); await until('the field stands right on the keyboard', async () => (await under())[1] === 10 && rest[1] === 36)
+  const rest = await under(); await pam.locator('.say textarea').focus(); await pam.setViewportSize({ width: 393, height: 424 }); await until('the field stands right on the keyboard', async () => (await under())[1] === 10 && rest[1] === 36)
   await say(pam, '键盘开着的时候写的'); await pam.waitForTimeout(400); ok('what was just written stands over the field', (await under())[0] >= 4, await under())
   await pam.setViewportSize({ width: 393, height: 760 }); await until('also when the keyboard is gone', async () => (await under()).join() === rest.join())
   await pam.context().close()
+
+  // ---- A field that grows does not cover what was said last
+  const bo = await person('alex', 'mac', [400, 620]); await bo.goto(HOST + '/c/p/jie-zhang'); await bo.waitForTimeout(500)
+  const above = () => bo.evaluate(() => { const y = (q) => [...document.querySelectorAll(q)].at(-1)?.getBoundingClientRect(); return (y('.log .up') ?? y('.log .say')).top - y('.log .m .b').bottom >= 0 })
+  const field = bo.locator('.say textarea')
+  await field.fill('一\n二\n三\n四'); await bo.locator('.send').click(); await bo.waitForTimeout(500)
+  await field.pressSequentially('@'); await bo.waitForTimeout(200); ok('nor does the list of who can be called', await bo.locator('.log .up').isVisible() && await above())
+  await field.fill('一\n二\n三\n四\n五'); await bo.waitForTimeout(200); ok('nor much that is being written', await above()); await field.fill('')
+
+  // ---- The whole team, who is on it, and leaving
+  await back(bo); await bo.click('[data-a=more]'); await bo.click('text=新的项目'); await bo.waitForTimeout(300)
+  ok('nobody is chosen before one chooses', await bo.locator('.page input:checked').count() === 0)
+  await bo.fill('.line[name=project]', '全员'); await bo.locator('[name=all]').check(); ok('the whole team is one choice', !await bo.locator('.box.one').isVisible())
+  await bo.locator('[data-a=made]').click(); await until('it is open to everybody', async () => /\/c\/p\//.test(bo.url())); await bo.locator('.log .who').click()
+  await until('and says so', () => bo.locator('.info', { hasText: '以后加入的人也能' }).isVisible()); await bo.goBack(); await bo.waitForTimeout(300); await bo.goBack(); await bo.waitForTimeout(300)
+  await bo.click('[data-a=more]'); await bo.click('text=团队和设备'); await until('the way out is there in full', () => bo.locator('.last .red').evaluate((e) => { const r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect().right <= innerWidth && e.textContent === '退出登录' }))
+  ok('there is nothing to save yet', await bo.locator('.info .btn').isDisabled()); await bo.fill('[name=role]', '后端'); ok('and now there is', await bo.locator('.info .btn').isEnabled())
+  await bo.locator('.info button.li', { hasText: 'Mei' }).click(); await until('from the team to the person', async () => (await bo.locator('.log .who').innerText()).includes('Mei'))
+
+  // ---- What was written without a network in a window that is closed goes out from another one
+  await bo.waitForTimeout(500); const two = await bo.context().newPage(); await two.goto(HOST + '/c/mei'); await two.waitForTimeout(500)
+  await bo.context().setOffline(true); await two.locator('.say textarea').fill('关掉的窗口里写的'); await two.locator('.send').click(); await two.waitForTimeout(400); await two.close(); await bo.context().setOffline(false)
+  await until('it goes', async () => await last(bo).innerText().then((x) => x.includes('关掉的窗口里写的')) && await last(bo).locator('.tk.wait').count() === 0, 25000)
 
   // ---- In English
   const en = await person('mei', 'mac', [400, 620], { locale: 'en-US' }); await en.goto(HOST + '/c/p/jie-zhang'); await en.locator('.log .who').click()

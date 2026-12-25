@@ -190,7 +190,7 @@ func (d *desk) build(app objc.ID) error {
 			case action == "reply":
 				go d.answer(r, text8(send(response, "userText")))
 			default:
-				d.show(talkPath(r.Talk))
+				d.show(r.Path())
 			}
 			tell(done)
 		}),

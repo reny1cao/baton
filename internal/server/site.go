@@ -6,9 +6,11 @@ import (
 	"context"
 	"embed"
 	"encoding/base64"
+	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"html/template"
 	"io/fs"
 	"log"
@@ -775,8 +777,8 @@ func (h *Hub) members(w http.ResponseWriter, r *http.Request, route string, v *v
 			return err
 		}
 		d := map[string]any{"Computers": have, "First": len(have) == 0, "Try": v.tries()}
-		// To add one more, the page waits for more than there are.
-		if q := r.URL.Query(); len(have) > 0 && !q.Has("more") {
+		// To add one more, the page waits for more than there were.
+		if had, _ := strconv.Atoi(r.URL.Query().Get("more")); len(have) > had {
 			newest := slices.MaxFunc(have, func(a, b client.Device) int { return strings.Compare(a.CreatedAt, b.CreatedAt) })
 			d["Done"], d["New"] = true, newest.Name
 		}
@@ -853,8 +855,9 @@ func picture(data []byte) string {
 	return ""
 }
 
-// written are the files that hold nothing but text, as an AI hands them on.
-var written = strings.Fields(".md .markdown .txt .log .csv .tsv .patch .diff .json .yaml .yml .toml .ini .conf .xml .html .css .js .mjs .ts .tsx .jsx .go .py .rb .rs .java .kt .swift .c .h .cpp .cs .php .sh .ps1 .sql")
+// written are the files that hold nothing but text, as an AI hands them on. A page is not
+// among them: what counts is how it looks, and a browser shows that.
+var written = strings.Fields(".md .markdown .txt .log .csv .tsv .patch .diff .json .yaml .yml .toml .ini .conf .xml .css .js .mjs .ts .tsx .jsx .go .py .rb .rs .java .kt .swift .c .h .cpp .cs .php .sh .ps1 .sql")
 
 // readable is true for a file that a page can show as it is. Longer ones are for a program that is made for them.
 func readable(f wire.File) bool {
@@ -889,6 +892,8 @@ func (h *Hub) file(w http.ResponseWriter, r *http.Request, b *client.Baton, boar
 		out := map[string]string{"x": string(data)}
 		if e := strings.ToLower(path.Ext(m.Files[n].Name)); e == ".md" || e == ".markdown" {
 			out["h"] = string(markdown(string(data)))
+		} else if e == ".csv" || e == ".tsv" {
+			out["h"] = table(data, map[bool]rune{true: ',', false: '\t'}[e == ".csv"])
 		}
 		answer(w, 200, out)
 		return nil
@@ -902,12 +907,33 @@ func (h *Hub) file(w http.ResponseWriter, r *http.Request, b *client.Baton, boar
 	return nil
 }
 
+// table is a file with values in rows as people read it, or "" when it is none.
+func table(data []byte, comma rune) string {
+	r := csv.NewReader(bytes.NewReader(bytes.TrimPrefix(data, []byte("\ufeff"))))
+	r.Comma, r.FieldsPerRecord, r.LazyQuotes = comma, -1, true
+	rows, err := r.ReadAll()
+	if err != nil || len(rows) == 0 || len(rows) > 2000 {
+		return ""
+	}
+	var b strings.Builder
+	for n, row := range rows {
+		tag := map[bool]string{true: "th", false: "td"}[n == 0]
+		b.WriteString("<tr>")
+		for _, x := range row {
+			b.WriteString("<" + tag + ">" + html.EscapeString(x) + "</" + tag + ">")
+		}
+		b.WriteString("</tr>")
+	}
+	return "<table>" + b.String() + "</table>"
+}
+
 type teamView struct {
 	People  []personView
 	Devices []deviceView
 	Invites []openInvite
 	Local   string // why others cannot come yet
 	Admins  string // who can invite them
+	Leaving string // what signing out here means
 }
 type personView struct {
 	client.Member
@@ -941,10 +967,20 @@ func (h *Hub) teamPage(w http.ResponseWriter, r *http.Request, v *view) error {
 	this := thisDevice(r)
 	for _, x := range all {
 		label, web := strings.CutSuffix(x.Name, browserMark)
+		if program, system, ok := strings.Cut(label, " on "); web && ok {
+			label = v.say("%s on %s", program, system)
+		}
 		d.Devices = append(d.Devices, deviceView{x, label, web, x.ID == this})
 	}
 	if v.Me.Admin {
 		d.Invites = h.pending()
+	}
+	d.Leaving = v.say("Sign out here?")
+	if len(d.Devices) == 1 && d.Devices[0].This {
+		d.Leaving = v.say("You are signed in nowhere else. To come back you need the computer that runs the team server. Sign out?")
+		if who := each(slices.DeleteFunc(slices.Clone(v.people), func(m client.Member) bool { return !m.Admin || m.User == v.Me.User }), func(m client.Member) string { return m.Name }); len(who) > 0 {
+			d.Leaving = v.say("You are signed in nowhere else. To come back you need a new link from %s. Sign out?", strings.Join(who, v.say(" or ")))
+		}
 	}
 	v.Data = d
 	return h.render(w, 200, "team", v)

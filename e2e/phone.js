@@ -73,7 +73,7 @@ const soon = async (f) => { for (let i = 0; i < 60; i++) { const x = await f(); 
   ok('and there it is', await soon(() => page.evaluate(() => [...document.querySelectorAll('.log .m')].at(-1)?.textContent.includes('今天下午能上线吗？'))))
 
   // Turning them on. Google may not know the first address that it gave, and then the browser gets another one.
-  await page.goto(HOST); await page.waitForSelector('.card button')
+  await page.goto(HOST); await page.waitForSelector('.card .btn')
   await page.evaluate(() => {
     let n = 0, now = null
     PushManager.prototype.getSubscription = async () => now
@@ -81,11 +81,16 @@ const soon = async (f) => { for (let i = 0; i < 60; i++) { const x = await f(); 
   })
   const told = []; let knows = false
   await page.route('**/push', async (r) => { const { endpoint } = r.request().postDataJSON(); told.push(endpoint.at(-1)); await new Promise((y) => setTimeout(y, 400)); const good = knows && told.length > 3; await r.fulfill({ status: good ? 200 : 410, json: good ? { on: true } : { error: '这个浏览器已不再接收通知。' } }) })
-  await page.locator('.card button').click(); await page.waitForTimeout(200)
-  ok('the button shows that it is under way', await page.locator('.card button').isDisabled())
-  ok('it says so when that does not work', await soon(() => page.locator('.tip', { hasText: '不再接收通知' }).isVisible()) && await page.locator('.card button').isEnabled(), told)
-  knows = true; await page.locator('.card button').click()
+  await page.locator('.card .btn').click(); await page.waitForTimeout(200)
+  ok('the button shows that it is under way', await page.locator('.card .btn').isDisabled())
+  ok('it says so when that does not work', await soon(() => page.locator('.tip', { hasText: '不再接收通知' }).isVisible()) && await page.locator('.card .btn').isEnabled(), told)
+  knows = true; await page.locator('.card .btn').click()
   ok('another address is asked for by itself, and the question goes away', await soon(async () => !await page.locator('.card').count()) && told.join() === '1,2,3,4', told)
+
+  // Whoever does not want them now closes the question, and it stays closed
+  const calm = await (await browser.newContext({ userAgent: ANDROID, viewport: { width: 412, height: 850 }, hasTouch: true, isMobile: true, locale: 'zh-CN' })).newPage()
+  await calm.goto(HOST + '/demo/as/mei'); await calm.locator('.card .ib').click(); await calm.reload(); await calm.waitForTimeout(600)
+  ok('it is not asked again', await calm.locator('.row').count() > 0 && !await calm.locator('.card').count())
 
   await browser.close()
   console.log(bad ? bad + ' went wrong' : 'all is well'); process.exit(bad ? 1 : 0)
