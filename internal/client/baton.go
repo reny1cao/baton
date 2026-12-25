@@ -697,17 +697,23 @@ func (b *Baton) tell(ctx context.Context, to []string, group, text, id string, f
 		if err != nil {
 			return nil, err
 		}
+		// They are looked up first: that also finds someone who joined just now.
+		var named []*Member
+		for _, who := range to {
+			m, err := b.Person(ctx, who)
+			if err != nil {
+				return nil, err
+			}
+			named = append(named, m)
+		}
 		if err := b.into(ctx, board, board.group(group, b.Me()), &env); err != nil {
 			return nil, err
 		}
-		for _, who := range to {
-			if m, err := b.Person(ctx, who); err != nil {
-				return nil, err
-			} else if !slices.Contains(env.To, m.User) {
+		for _, m := range named {
+			if !slices.Contains(env.To, m.User) {
 				return nil, fmt.Errorf("%s is not in the conversation about %s. Nothing was sent.", m.Name, group)
-			} else {
-				env.Mentions = append(env.Mentions, m.User)
 			}
+			env.Mentions = append(env.Mentions, m.User)
 		}
 		return b.send(ctx, env, f)
 	}
@@ -836,6 +842,17 @@ func (b *Baton) assign(ctx context.Context, project string, plan []Task, f From)
 		return nil, err
 	}
 	env := Envelope{Kind: Assign}
+	// Looking them up first also finds someone who joined just now.
+	for _, x := range plan {
+		for _, who := range []string{x.Owner, x.Reviewer} {
+			if who == "" {
+				continue
+			}
+			if _, err := b.Person(ctx, who); err != nil {
+				return nil, err
+			}
+		}
+	}
 	if err := b.into(ctx, board, board.group(project, b.Me()), &env); err != nil {
 		return nil, err
 	}

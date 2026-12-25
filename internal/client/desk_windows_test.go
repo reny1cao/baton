@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/xml"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -48,4 +49,14 @@ func TestWordsCannotBreakANotification(t *testing.T) {
 		}
 	}
 	same(t, n, 5, "four to pick, and one to send")
+}
+
+func TestTheStartMenuFindsIt(t *testing.T) {
+	at := filepath.Join(t.TempDir(), "Programs", "雷 Baton.lnk")
+	if err := shortcut(at, `C:\Windows\notepad.exe`, `C:\Windows\notepad.exe`); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(at); !bytes.Contains(data, []byte("notepad.exe")) {
+		t.Error(err, len(data))
+	}
 }

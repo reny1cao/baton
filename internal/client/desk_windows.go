@@ -542,7 +542,11 @@ func (d *desk) furnish(control *com) error {
 	}), tokenAt)
 	_ = page.call(15, on(func(_ uintptr, e *com) { // it is there, or not
 		var fine int32
-		_ = e.call(3, uintptr(unsafe.Pointer(&fine)))
+		if _ = e.call(3, uintptr(unsafe.Pointer(&fine))); fine == 0 {
+			var why int32
+			_ = e.call(4, uintptr(unsafe.Pointer(&why)))
+			fmt.Fprintln(os.Stderr, "page:", page.text(4), "did not open, WebView2 says", why)
+		}
 		_, home := d.outside(page.text(4))
 		if d.loaded = fine != 0 && home && !d.out; fine == 0 && !d.out {
 			d.note(d.say("No connection", "没有网络"), d.say("Nothing is lost. This comes back by itself.", "什么都没有丢。有了网络，这里会自己恢复。"))
@@ -614,7 +618,9 @@ func (d *desk) told(what string) {
 
 func (d *desk) load(to string) {
 	if d.want, d.loaded = to, false; d.page != nil {
-		_ = d.page.call(5, uintptr(unsafe.Pointer(wide(d.b.Config.URL+to))))
+		if err := d.page.call(5, uintptr(unsafe.Pointer(wide(d.b.Config.URL+to)))); err != nil {
+			fmt.Fprintln(os.Stderr, "page:", err)
+		}
 	}
 }
 
@@ -750,13 +756,32 @@ func withoutTerminal(program []byte) ([]byte, error) {
 	return out, nil
 }
 
-const (
-	runKey   = `Software\Microsoft\Windows\CurrentVersion\Run`
-	shortcut = `$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:BATON_LINK); $s.TargetPath = $env:BATON_APP; $s.IconLocation = $env:BATON_ICON; $s.Save()`
-)
+const runKey = `Software\Microsoft\Windows\CurrentVersion\Run`
 
 func startMenu() string {
 	return filepath.Join(os.Getenv("APPDATA"), "Microsoft", "Windows", "Start Menu", "Programs", "Baton.lnk")
+}
+
+// shortcut is what the Start menu lists: https://learn.microsoft.com/windows/win32/api/shobjidl_core/nn-shobjidl_core-ishelllinkw
+func shortcut(at, program, icon string) error {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	if err := windows.CoInitializeEx(0, windows.COINIT_APARTMENTTHREADED); err == nil || err == syscall.Errno(1) {
+		defer windows.CoUninitialize()
+	}
+	class, kind := guid("00021401-0000-0000-C000-000000000046"), guid("000214F9-0000-0000-C000-000000000046")
+	var link *com
+	code, _, _ := combase.NewProc("CoCreateInstance").Call(uintptr(unsafe.Pointer(&class)), 0, 1, uintptr(unsafe.Pointer(&kind)), uintptr(unsafe.Pointer(&link)))
+	if err := failed(code); err != nil {
+		return err
+	}
+	defer link.release()
+	file, err := link.as("0000010B-0000-0000-C000-000000000046")
+	if err != nil {
+		return err
+	}
+	defer file.release()
+	return errors.Join(os.MkdirAll(filepath.Dir(at), 0o755), link.call(20, uintptr(unsafe.Pointer(wide(program)))), link.call(17, uintptr(unsafe.Pointer(wide(icon))), 0), file.call(6, uintptr(unsafe.Pointer(wide(at))), 1))
 }
 
 func stopDesk() {
@@ -797,7 +822,9 @@ func startDesk() (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	_ = powershell(shortcut, "BATON_LINK="+startMenu(), "BATON_APP="+appPath(), "BATON_ICON="+Home("baton.ico"))
+	if err := shortcut(startMenu(), appPath(), Home("baton.ico")); err != nil {
+		return false, err
+	}
 	return true, openDesk()
 }
 

@@ -33,8 +33,6 @@ function Press($right, $bottom) {
 function Bell { ([System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.Name -match 'Do not disturb on' } | Select-Object -First 1).Current.Name }
 
 Step 'build'
-Set-WinUserLanguageList zh-Hans-CN, en-US -Force
-Set-ItemProperty 'HKCU:\Control Panel\Desktop' PreferredUILanguages ([string[]]@('zh-CN')) -Type MultiString
 $env:CGO_ENABLED = 0
 go build -trimpath -ldflags '-s -w' -o "$env:TEMP\baton.exe" .
 go test -c -o "$env:TEMP\demo.exe" ./internal/server
@@ -52,8 +50,8 @@ Get-Process WWAHost, UserOOBEBroker, CloudExperienceHostBroker -ErrorAction Sile
 New-Item 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments' -Force | New-ItemProperty -Name Baton.exe -Value '--remote-debugging-port=9333' | Out-Null
 
 Step 'setup'
-& "$env:TEMP\baton.exe" setup
-Picture '1-first' 9; node test/look.js
+& "$env:TEMP\baton.exe" setup | ForEach-Object { $_ }
+Picture '1-first' 9; node test/look.js http://localhost:7999 | ForEach-Object { $_ }
 Ok 'it runs' ([Baton.Native]::FindWindowW('BatonDesk', [NullString]::Value) -ne [IntPtr]::Zero)
 Get-Process Baton, msedgewebview2 -ErrorAction SilentlyContinue | Format-Table Name, Id, WorkingSet64
 Get-ChildItem $home2, "$home2\app" | Format-Table Name, Length
@@ -88,14 +86,14 @@ Ok 'a press starts Claude Code in its folder' ((Get-Content C:\claude.log -Raw) 
 
 Step 'night'
 Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' AppsUseLightTheme 0
-& "$env:TEMP\baton.exe" open; Picture '9-night' 3; node test/look.js
+& "$env:TEMP\baton.exe" open; Picture '9-night' 3; node test/look.js | ForEach-Object { $_ }
 Step 'log'
 Get-Content "$home2\desk.log"
 Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Level = 1, 2; StartTime = (Get-Date).AddMinutes(-10) } -ErrorAction SilentlyContinue | Where-Object Message -match 'aton' | Select-Object -First 3 | Format-List TimeCreated, Message
 Ok 'it still runs' ([Baton.Native]::FindWindowW('BatonDesk', [NullString]::Value) -ne [IntPtr]::Zero)
 
 Step 'leave'
-& "$env:TEMP\baton.exe" leave --yes
+& "$env:TEMP\baton.exe" leave --yes | ForEach-Object { $_ }
 Ok 'nothing of it is left' (-not (Test-Path $home2) -and -not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Baton.lnk") -and -not (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run').Baton -and [Baton.Native]::FindWindowW('BatonDesk', [NullString]::Value) -eq [IntPtr]::Zero)
 Get-ChildItem $home2 -Recurse -ErrorAction SilentlyContinue | Select-Object -First 9 FullName
 Stop-Transcript | Out-Null
