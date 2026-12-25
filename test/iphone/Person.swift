@@ -35,6 +35,8 @@ final class Person: XCTestCase {
         e.tap()
         return true
     }
+    /// A new iPhone explains Safari's buttons once, and takes the first tap for that.
+    func hush() { if let x = find(safari, ["xmark.circle.fill"], 4) { x.tap(); Thread.sleep(forTimeInterval: 1.5) } }
     func get(_ path: String) -> String {
         var r = URLRequest(url: URL(string: hub + path)!)
         r.setValue("Basic " + Data("lin@t.i:right".utf8).base64EncodedString(), forHTTPHeaderField: "Authorization")
@@ -50,10 +52,12 @@ final class Person: XCTestCase {
         continueAfterFailure = true
         safari.open(URL(string: hub + "/demo/as/lin")!)
         picture("1-safari", after: 8); write("safari", safari)
+        hush()
         tap(safari, "怎么放", "Show me how"); picture("2-how", after: 3)
         if find(safari, ["从主屏幕打开 Baton"], 5) == nil { say("    the first tap did nothing"); tap(safari, "怎么放", "Show me how"); picture("2b-how", after: 5) }
         ok("it says how to put it on the Home Screen", find(safari, ["从主屏幕打开 Baton"], 5) != nil)
 
+        hush()
         // Where the button to share is depends on the version of iOS, and on how its owner has set Safari.
         if !tap(safari, "ShareButton", "共享", "分享", "Share", wait: 3) {
             tap(safari, "MoreMenuButton", "更多", "More", "页面菜单"); picture("3-menu"); write("menu", safari)

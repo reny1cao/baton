@@ -31,10 +31,21 @@ const shade = (open) => sh('cmd statusbar ' + (open ? 'expand-notifications' : '
   const [device] = await android.devices()
   sh('pm grant com.android.chrome android.permission.POST_NOTIFICATIONS')
   sh('settings put secure show_ime_with_hard_keyboard 1')
-  const chrome = await device.launchBrowser({ locale: 'zh-CN' }), page = chrome.pages()[0] ?? await chrome.newPage()
-  page.on('pageerror', (e) => { bad++; console.log('NO  the page has an error', e.message) })
-  await page.goto(HOST + '/demo/as/lin'); await page.waitForSelector('.row')
-  await picture('1-list', 2500)
+  // In a new language Chrome starts itself once more, which would end what holds on to it
+  sh('am set-debug-app --persistent com.android.chrome')
+  sh('echo "_ --disable-fre --no-first-run --no-default-browser-check" > /data/local/tmp/chrome-command-line')
+  sh('am start -a android.intent.action.VIEW -d about:blank com.android.chrome'); await wait(25000); await picture('0-chrome'); sh('am force-stop com.android.chrome'); await wait(3000)
+  let page
+  for (let again = 0; ; again++) {
+    try {
+      const chrome = await device.launchBrowser({ locale: 'zh-CN' })
+      page = chrome.pages()[0] ?? await chrome.newPage()
+      page.on('pageerror', (e) => { bad++; console.log('NO  the page has an error', e.message) })
+      await page.goto(HOST + '/demo/as/lin', { timeout: 90000 }); await page.waitForSelector('.row', { timeout: 90000 }); await wait(10000)
+      await page.evaluate(() => document.title); break
+    } catch (e) { console.log('   Chrome went away:', e.message.split('\n')[0]); if (again > 3) throw e; await wait(8000) }
+  }
+  await picture('1-list')
 
   const card = page.locator('.card button')
   if (await card.count()) { await card.first().tap(); await wait(1500); await picture('2-may-it-ring'); await tap(/^(Allow|允许)$/, 8) }
