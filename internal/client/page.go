@@ -114,6 +114,15 @@ func (b *Baton) File(ctx context.Context, m *Msg, f File) ([]byte, error) {
 	return b.box(m).Download(ctx, f.BlobID, f.Type)
 }
 
+// Late is what this person sent that nobody has reacted to for days.
+func (b *Board) Late(me string) []*Msg { return b.late(me) }
+
+// Silent is who has not reacted to it.
+func (b *Board) Silent(m *Msg) []string {
+	who, _ := b.silent(m)
+	return who
+}
+
 // Heard is one notification for these messages, in the reader's words.
 func Heard(msgs []*Msg, t *Team, b *Board, me string, say Say) (title, body string) {
 	return popupText(msgs, t, b, me, say)

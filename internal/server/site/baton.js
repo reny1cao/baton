@@ -176,24 +176,49 @@ if (alerts) {
 }
 if (document.body.classList.contains('in')) {
   navigator.serviceWorker?.register('/sw.js').catch(() => {})
-  navigator.clearAppBadge?.().catch(() => {})
   // An iPhone or iPad app needs a start address of its own: it does not share this browser's sign-in.
   if ('standalone' in navigator) $('link[rel=manifest]').href = '/app.webmanifest?own'
 }
 
+// ---- What only this device knows: its clock, and the number on its icon
+function local() {
+  all('input[name=tz]').forEach((x) => { x.value = x.defaultValue = new Date().getTimezoneOffset() })
+  all('time[data-at]').forEach((x) => {
+    const at = new Date(x.dataset.at * 1000), days = Math.round((new Date(at).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 864e5)
+    const time = at.toLocaleTimeString(document.documentElement.lang, { hour: 'numeric', minute: '2-digit' })
+    const day = days < 2 ? new Intl.RelativeTimeFormat(document.documentElement.lang, { numeric: 'auto' }).format(days, 'day') : at.toLocaleDateString(document.documentElement.lang, { weekday: 'long' })
+    x.textContent = days ? `${day} ${time}` : time; x.dateTime = at.toISOString()
+  })
+  // The number stays for as long as something waits, not only until somebody looked.
+  const now = $('#now'); if (now) navigator.setAppBadge?.(+now.dataset.count).catch(() => {})
+  // What was being written is still there after a look at something else.
+  all('form.write').forEach((f) => { const t = $('textarea', f), was = draft(f); if (was && !t.value) t.value = was })
+}
+const draft = (f, text) => { try { const k = 'draft ' + new URL(f.action).pathname; return text === undefined ? sessionStorage.getItem(k) : text ? sessionStorage.setItem(k, text) : sessionStorage.removeItem(k) } catch {} }
+document.addEventListener('input', (e) => { if (e.target.matches('form.write textarea')) draft(e.target.form, e.target.value) })
+document.addEventListener('submit', (e) => { if (e.target.matches('form.write')) draft(e.target, '') })
+local()
+// In the small window under the menu bar: as tall as the page, and it opens what was asked for.
+const desk = window.webkit?.messageHandlers?.baton
+if (desk) {
+  const tall = () => desk.postMessage($('main').offsetHeight + ($('.bar')?.offsetHeight ?? 0))
+  new ResizeObserver(tall).observe($('main')); tall()
+  window.batonShow = (to) => { if (location.pathname !== to || to !== '/') location.href = to; else if (!all('textarea').some((t) => t.value)) location.reload() }
+}
+
 // ---- What is new, without asking for it
 if (document.body.classList.contains('in')) {
-  const busy = () => all('textarea,input:not([type=hidden])', $('main')).some((x) => x.value !== x.defaultValue || x === document.activeElement)
+  const busy = () => $('.putoff details[open]') || all('textarea,input:not([type=hidden])', $('main')).some((x) => x.value !== x.defaultValue || x === document.activeElement)
   const refresh = async () => {
     const r = await fetch(location.href, { headers: { Accept: 'text/html', 'Baton-Refresh': '1' } })
     if (!r.ok) return
     const next = new DOMParser().parseFromString(await r.text(), 'text/html')
     // A connected computer changes what the whole page does.
     if (start) { if ($('[data-done]', next)) location.reload(); return }
-    const lists = '.rows,.field,.people,.wide,article'
+    const lists = '.rows,.field,.people,.wide,article,#now'
     if (!$(lists)) return
     if (alerts) $('#alerts', next)?.replaceWith(alerts) // it knows things about this device
-    const at = scrollY; $('main').replaceChildren(...$('main', next).childNodes); document.title = next.title; scrollTo(0, at)
+    const at = scrollY; $('main').replaceChildren(...$('main', next).childNodes); document.title = next.title; local(); scrollTo(0, at)
   }
   // What came while the page was open is read once somebody does something here. Until then it stays new.
   const read = () => {

@@ -41,3 +41,6 @@ func popupLinux(title, body string) error {
 	body = strings.NewReplacer("&", "&amp;", "<", "&lt;").Replace(body)
 	return quietly("notify-send", desktopEnv(), "--app-name=Baton", "--", title, body)
 }
+
+// InApp is true for the copy of this program that is in Baton.app. Started without a word, it is the one in the menu bar.
+func InApp() bool { return inApp() }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -17,7 +18,7 @@ import (
 // A Mailbox reads mail into messages and sends new ones. There are two: this
 // person's own, and the team's shared record, which can only be read.
 
-const cacheVersion = 3
+const cacheVersion = 4
 
 // doneKeyword marks a handoff the person has dealt with, on all their computers.
 const doneKeyword = "baton-done"
@@ -77,7 +78,7 @@ func toMsg(e *email, sent, me string) *Msg {
 	if d == domain {
 		from, _, _ = strings.Cut(local, "+")
 	}
-	m := &Msg{EID: e.ID, From: from, Address: address, Mine: address == strings.ToLower(me), ReceivedAt: e.ReceivedAt, Done: e.Keywords[doneKeyword]}
+	m := &Msg{EID: e.ID, From: from, Address: address, Mine: address == strings.ToLower(me), ReceivedAt: e.ReceivedAt, Done: e.Keywords[doneKeyword], Later: laterFrom(e.Keywords)}
 	m.Seen = m.Mine || e.Keywords["$seen"]
 	// The mail server puts its own time on a message when it is written, and that is the same on every copy.
 	if at, err := time.Parse(time.RFC3339, e.SentAt); err == nil {
@@ -541,7 +542,11 @@ func (b *Mailbox) Mark(ctx context.Context, msgs []*Msg, keyword string) error {
 func (b *Mailbox) mark(ctx context.Context, msgs []*Msg, keyword string, on bool) error {
 	update := map[string]any{}
 	for _, m := range msgs {
-		if had := keyword == "$seen" && m.Seen || keyword == doneKeyword && m.Done; !m.Shared && had != on {
+		had := keyword == "$seen" && m.Seen || keyword == doneKeyword && m.Done
+		for id, until := range laterFrom(map[string]bool{keyword: true}) {
+			had = m.Later[id] == until
+		}
+		if !m.Shared && had != on {
 			update[m.EID] = map[string]any{"keywords/" + keyword: map[bool]any{true: true}[on]}
 		}
 	}
@@ -561,6 +566,16 @@ func (b *Mailbox) mark(ctx context.Context, msgs []*Msg, keyword string, on bool
 				changed.Seen = on
 			case doneKeyword:
 				changed.Done = on
+			default:
+				changed.Later = maps.Clone(changed.Later)
+				for id, until := range laterFrom(map[string]bool{keyword: true}) {
+					if delete(changed.Later, id); on {
+						if changed.Later == nil {
+							changed.Later = map[string]int64{}
+						}
+						changed.Later[id] = until
+					}
+				}
 			}
 			b.msgs[id] = &changed
 		}
@@ -589,7 +604,7 @@ func merge(own, record []*Msg) []*Msg {
 		// What was said before this person joined is history, not news.
 		m.Seen = true
 		if o := mine[r.Env.ID]; o != nil && o.From == r.From {
-			m.EID, m.Seen, m.Done, m.Files, m.Shared = o.EID, o.Seen, o.Done, o.Files, false
+			m.EID, m.Seen, m.Done, m.Later, m.Files, m.Shared = o.EID, o.Seen, o.Done, o.Later, o.Files, false
 		}
 		// An id that someone else used before does not hide this person's own message.
 		taken[r.Env.ID] = mine[r.Env.ID] == nil || mine[r.Env.ID].From == r.From

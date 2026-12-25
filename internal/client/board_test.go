@@ -175,7 +175,7 @@ func TestAHandoffWaitsUntilSomeoneTakesIt(t *testing.T) {
 	same(t, len(as("alex", h, msg("renyi", Note, Envelope{Re: h.Env.ID, Closes: Declined})).waiting("alex").Sent), 1, "nobody can say no for someone else")
 	old := read
 	old.ReceivedAt = time.Now().Add(-40 * 24 * time.Hour).UTC().Format(time.RFC3339)
-	same(t, len(as("dana", &old).waiting("dana").Handoffs), 0, "nothing stays in the way forever")
+	same(t, len(as("dana", &old).waiting("dana").Handoffs), 1, "nothing that waits goes away by itself")
 }
 
 func TestAReplyDoesNotTakeTheWork(t *testing.T) {

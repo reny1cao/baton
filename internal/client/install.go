@@ -254,6 +254,11 @@ func setUp(only []string, say Printer) (restart string, err error) {
 			names = append(names, r.Tool.Name)
 		}
 	}
+	if on, err := startDesk(); err != nil {
+		say("  ✗ Menu bar: %v", err)
+	} else if on {
+		say("  %s Menu bar: what waits for you stays there", paint("32", "✓"))
+	}
 	restart = first(andList(names), "your AI tool")
 	// The first version was a Node program in this folder. Nothing starts it any more.
 	if exists(Home("app", "dist", "baton.mjs")) {

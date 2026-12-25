@@ -41,9 +41,12 @@ func unshown(keys ...string) []string {
 // show is one notification about all of these. When this computer could not show
 // it, they stay unshown, and the next round tries again.
 func show(title, body string, keys []string) {
-	if len(keys) == 0 || !Popup(title, body) {
-		return
+	if len(keys) > 0 && Popup(title, body) {
+		markShown(keys)
 	}
+}
+
+func markShown(keys []string) {
 	var before []string
 	_ = readJSON(Home("shown.json"), &before)
 	all := append(before, keys...)
@@ -322,7 +325,7 @@ func (b *Baton) showNew(ctx context.Context) (*Board, error) {
 	if err != nil {
 		return nil, err
 	}
-	if slices.ContainsFunc(board.news(b.Me()), func(m *Msg) bool { return t.Named(m.From) == m.From && len(unshown(m.Env.ID)) > 0 }) {
+	if slices.ContainsFunc(board.Rings(b.Me(), time.Now()), func(r Ring) bool { return t.Named(r.Msg.From) == r.Msg.From && len(unshown(r.Key)) > 0 }) {
 		if now, err := b.Hub.NewTeam(ctx); err == nil {
 			t = now // they joined just now
 		}
@@ -342,7 +345,12 @@ func showAll(b *Board, t *Team, me string) {
 		keys = unshown(each(from, key)...)
 		return slices.DeleteFunc(slices.Clone(from), func(m *Msg) bool { return !slices.Contains(keys, key(m)) }), keys
 	}
-	if msgs, keys := pick(b.news(me), func(m *Msg) string { return m.Env.ID }); len(msgs) > 0 {
+	// Only what needs them. The rest is there when they look.
+	rings := b.Rings(me, time.Now())
+	key := func(m *Msg) string {
+		return rings[slices.IndexFunc(rings, func(r Ring) bool { return r.Msg == m })].Key
+	}
+	if msgs, keys := pick(slices.Compact(each(rings, func(r Ring) *Msg { return r.Msg })), key); len(msgs) > 0 {
 		title, body := popupText(msgs, t, b, me, English)
 		show(title, body, keys)
 	}

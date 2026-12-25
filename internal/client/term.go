@@ -213,6 +213,16 @@ func (b *Baton) link(ctx context.Context, use string) (*Link, error) {
 	return &l, nil
 }
 
+// Look opens what waits: in the menu bar on a Mac, and elsewhere in the browser.
+func (b *Baton) Look(ctx context.Context, say Printer) error {
+	if showDesk() {
+		say("%s", Headline(b.Config.Team+" is open under the menu bar."))
+		say("\nIn the browser instead: %s open browser", CommandName())
+		return nil
+	}
+	return b.Open(ctx, say)
+}
+
 // Open shows the team in the browser, signed in.
 func (b *Baton) Open(ctx context.Context, say Printer) error {
 	l, err := b.link(ctx, "open")

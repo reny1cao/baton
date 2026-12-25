@@ -1,6 +1,7 @@
 package client
 
 import (
+	"errors"
 	"os/exec"
 	"syscall"
 )
@@ -17,3 +18,10 @@ func alive(pid int) bool {
 }
 
 func terminalColors() bool { return true }
+
+// The menu bar is only on a Mac so far.
+func inApp() bool                  { return false }
+func startDesk() (bool, error)     { return false, nil }
+func showDesk() bool               { return false }
+func RunDesk(version string) error { return errors.New("Only a Mac has Baton in its menu bar.") }
+func SayFromApp() error            { return errors.New("Only a Mac has an app for this.") }

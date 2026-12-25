@@ -178,14 +178,17 @@ func (p *pusher) listen(ctx context.Context, user string) {
 			continue
 		}
 		wait := time.Minute
-		if fresh := p.untold(user, board.News(user)); len(fresh) > 0 {
+		if next := board.Now(user, time.Now()).Next(); !next.IsZero() {
+			wait = min(wait, max(time.Second, time.Until(next))) // something comes back
+		}
+		if fresh := p.untold(user, board.Rings(user, time.Now())); len(fresh) > 0 {
 			hold := time.Duration(0)
 			if p.h.listening(user) {
-				for _, m := range fresh {
-					if _, ok := noticed[m.Env.ID]; !ok {
-						noticed[m.Env.ID] = time.Now()
+				for _, x := range fresh {
+					if _, ok := noticed[x.Key]; !ok {
+						noticed[x.Key] = time.Now()
 					}
-					hold = max(hold, patience-time.Since(noticed[m.Env.ID]))
+					hold = max(hold, patience-time.Since(noticed[x.Key]))
 				}
 			}
 			if hold <= 0 {
@@ -193,25 +196,25 @@ func (p *pusher) listen(ctx context.Context, user string) {
 				p.tell(user, fresh)
 				p.send(ctx, user, board, fresh)
 			} else {
-				wait = hold
+				wait = min(wait, hold)
 			}
 		}
 		b.WaitAfter(ctx, wait, board)
 	}
 }
 
-func (p *pusher) untold(user string, msgs []*wire.Msg) []*wire.Msg {
+func (p *pusher) untold(user string, rings []client.Ring) []client.Ring {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return slices.DeleteFunc(slices.Clone(msgs), func(m *wire.Msg) bool { return slices.Contains(p.saved.Told[user], m.Env.ID) })
+	return slices.DeleteFunc(rings, func(r client.Ring) bool { return slices.Contains(p.saved.Told[user], r.Key) })
 }
 
-func (p *pusher) tell(user string, msgs []*wire.Msg) {
+func (p *pusher) tell(user string, rings []client.Ring) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	all := p.saved.Told[user]
-	for _, m := range msgs {
-		all = append(all, m.Env.ID)
+	for _, r := range rings {
+		all = append(all, r.Key)
 	}
 	p.saved.Told[user] = all[max(0, len(all)-1000):]
 	_ = p.save()
@@ -237,17 +240,14 @@ func (p *pusher) note(lang, title, body, to, tag string, badge int) notification
 	return n
 }
 
-func (p *pusher) send(ctx context.Context, user string, board *client.Board, msgs []*wire.Msg) {
-	w := board.For(user)
-	badge := len(w.Questions) + len(w.Handoffs) + len(w.Reviews)
+func (p *pusher) send(ctx context.Context, user string, board *client.Board, rings []client.Ring) {
+	msgs := slices.Compact(each(rings, func(r client.Ring) *wire.Msg { return r.Msg }))
+	badge := len(board.Now(user, time.Now()).Things) // the same number as everywhere else
 	for _, s := range p.of(user) {
 		title, body := client.Heard(msgs, p.h.team(), board, user, func(x string, a ...any) string { return translate(s.Lang, x, a...) })
 		to, tag := "/", ""
 		if len(msgs) == 1 {
-			to, tag = "/m/"+msgs[0].Env.ID, msgs[0].Env.ID
-			if re := msgs[0].Env.Re; re != "" {
-				to = "/m/" + re // the answer, with the question it answers
-			}
+			to, tag = "/m/"+rings[0].ID, rings[0].ID
 		}
 		go p.deliver(ctx, s, p.note(s.Lang, title, body, to, tag, badge))
 	}
@@ -347,7 +347,7 @@ func (h *Hub) subscribe(w http.ResponseWriter, r *http.Request, v *view, auth st
 		return refuse(502, "%s", err.Error())
 	}
 	if len(p.of(s.User)) == 0 {
-		p.tell(s.User, board.News(s.User)) // what is there already is on the page
+		p.tell(s.User, board.Rings(s.User, time.Now())) // what is there already is on the page
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()

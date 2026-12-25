@@ -631,6 +631,8 @@ func (h *Hub) api(w http.ResponseWriter, r *http.Request) (any, error) {
 			t.Record = "/team"
 		}
 		return t, nil
+	case "GET /api/now":
+		return h.now(r, me)
 	case "PATCH /api/me":
 		var b struct {
 			Name, Role *string

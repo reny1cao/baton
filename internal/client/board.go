@@ -368,7 +368,7 @@ func (b *Board) concerns(m *Msg, me string) bool {
 	return true
 }
 
-// recent keeps what nobody picked up from staying in the way forever.
+// recent is how far back an agent looks for the work that a new handoff may continue.
 const recent = 30 * 24 * time.Hour
 
 func age(m *Msg) time.Duration {
@@ -422,7 +422,7 @@ type Waiting struct {
 func (b *Board) waiting(me string) (w Waiting) {
 	for _, m := range b.Msgs {
 		switch k := m.Env.Kind; {
-		case m.Mine && b.open(m) && age(m) < recent, m.Mine && len(b.waitsFor(m)) > 0 && age(m) < recent:
+		case m.Mine && (b.open(m) || len(b.waitsFor(m)) > 0):
 			w.Sent = append(w.Sent, m)
 		case m.Mine:
 		case k == Question:
@@ -430,7 +430,7 @@ func (b *Board) waiting(me string) (w Waiting) {
 				w.Questions = append(w.Questions, m)
 			}
 		case k == Handoff:
-			if slices.Contains(b.waitsFor(m), me) && !m.Done && (!m.Seen || age(m) < recent) {
+			if slices.Contains(b.waitsFor(m), me) && !m.Done {
 				w.Handoffs = append(w.Handoffs, m)
 			}
 		case m.Seen:

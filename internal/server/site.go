@@ -135,6 +135,7 @@ type view struct {
 	Here                   string // which part of the site, for the menu
 	Title                  string
 	Phone                  bool
+	Desk, Claude           bool   // in the app in the menu bar; and Claude Code can be opened from there
 	WeChat                 bool   // its own browser shares no sign-in with the phone's
 	Push                   string // the key a browser needs to ask for notifications
 	Data                   any
@@ -306,7 +307,7 @@ func (h *Hub) view(r *http.Request, me *client.Member) *view {
 		path = r.URL.RequestURI()
 	}
 	return &view{
-		Lang: language(r), Name: "Baton", Team: h.state.Team, Home: h.o.PublicURL, Me: me, Path: path, Phone: phoneAgent.MatchString(r.UserAgent()), WeChat: strings.Contains(r.UserAgent(), "MicroMessenger"),
+		Lang: language(r), Name: "Baton", Team: h.state.Team, Home: h.o.PublicURL, Me: me, Path: path, Phone: phoneAgent.MatchString(r.UserAgent()), WeChat: strings.Contains(r.UserAgent(), "MicroMessenger"), Desk: strings.Contains(r.UserAgent(), "BatonDesk"), Claude: strings.Contains(r.UserAgent(), "BatonDesk+Claude"),
 		Push: h.push.key(), people: slices.Clone(h.state.Members),
 	}
 }
@@ -737,6 +738,7 @@ type row struct {
 	ID, What, Title, More, At, Tag string
 	Who                            face
 	Unread                         bool
+	Until                          int64 // when it comes back
 	Lane                           *lane
 }
 
@@ -887,7 +889,7 @@ func (h *Hub) members(w http.ResponseWriter, r *http.Request, route string, v *v
 	path := strings.SplitN(strings.TrimPrefix(r.URL.Path, "/"), "/", 3)
 	switch {
 	case route == "GET /":
-		return h.home(w, r, v, board, team)
+		return h.home(w, r, v, b, board, team)
 	case route == "GET /projects":
 		return h.render(w, 200, "projects", v.projects(board, team))
 	case route == "GET /team":
@@ -916,7 +918,22 @@ func (h *Hub) members(w http.ResponseWriter, r *http.Request, route string, v *v
 			return refuse(404, "Not found.")
 		}
 		text := field(r, "text")
+		waited := slices.ContainsFunc(board.Now(me.User, time.Now()).Things, func(t client.Thing) bool { return t.ID == id })
 		switch path[2] {
+		case "later":
+			at, no := until(r, time.Now())
+			if no != nil {
+				return no
+			}
+			if err = b.PutOff(ctx, board, id, at); err == nil && at.IsZero() {
+				return back("/m/" + id)
+			} else if err == nil {
+				return back("/?later=" + id)
+			}
+		case "read":
+			if err = b.Read(ctx, board.About(id)); err == nil {
+				return back("/")
+			}
 		case "reply":
 			if field(r, "no") == "" {
 				err = b.Write(ctx, id, text)
@@ -960,59 +977,87 @@ func (h *Hub) members(w http.ResponseWriter, r *http.Request, route string, v *v
 		if path[2] == "done" {
 			return back("/?off=" + id)
 		}
+		// What waited is dealt with: on to the next one. A reply to work that still waits leaves it there.
+		if now, err := b.Board(ctx); err == nil && waited && !slices.ContainsFunc(now.Now(me.User, time.Now()).Things, func(t client.Thing) bool { return t.ID == id }) {
+			return back("/?did=" + id)
+		}
 		return back("/m/" + id + "?sent#last")
 	}
 	return refuse(404, "Not found.")
 }
 
 type home struct {
-	Rows, Mine, Sent, News []row
-	Older                  int // news that is not shown
-	Count                  int
-	Computer, Alone        bool
-	Fresh, Projects        bool     // nobody has sent them anything yet; there is something to look at
-	Try                    []string // things to say to one's AI
-	On                     string   // the computer that this AI is on, when there is one
-	Joined                 []face
-	Off, No                *row         // what was just taken off the list, or declined
-	Devices                []deviceView // that can read this person\'s mail since yesterday
+	Count           int
+	Open            *view // the first thing that waits, in full
+	Rows            []row // and the others
+	Later           []row
+	Mine            []row // their own work that is under way
+	Sent            []row // what is with others
+	News            []row // what needs nothing from them
+	Older           int   // news that is not shown
+	Computer, Alone bool
+	Fresh           bool     // nobody has sent them anything yet
+	Try             []string // things to say to one's AI
+	Joined          []face
+	Did             *row // what was just dealt with
+	How             string
+	Devices         []deviceView // that can read this person's mail since yesterday
 }
 
-func (h *Hub) home(w http.ResponseWriter, r *http.Request, v *view, b *client.Board, team *client.Team) error {
+// thing is a row for something that waits.
+func (v *view) thing(t client.Thing, b *client.Board, team *client.Team) row {
+	x := v.row(t.Msg, b, team)
+	x.Unread = false // everything that waits needs them, read or not
+	if t.Task != nil {
+		x.ID, x.Title, x.More = t.ID, t.Task.Title, ""
+		if t.Task.Reviewer == v.Me.User && t.Task.State == client.InReview {
+			x.What = v.say("%s wants your review", v.name(t.Task.Owner))
+		} else if t.Task.State == client.Open && t.Msg.Env.Kind == wire.Assign {
+			x.What = v.say("%s gives you a task", v.name(t.Msg.From))
+		}
+	}
+	if !t.Until.IsZero() {
+		x.Until = t.Until.Unix()
+	}
+	return x
+}
+
+func (h *Hub) home(w http.ResponseWriter, r *http.Request, v *view, baton *client.Baton, b *client.Board, team *client.Team) error {
 	have, err := h.mail.devices(r.Context(), v.Me.User, h.o.Domain)
 	if err != nil {
 		return err
 	}
-	x := b.For(v.Me.User)
-	d := home{Computer: slices.ContainsFunc(have, func(d client.Device) bool { return !strings.HasSuffix(d.Name, browserMark) }), Alone: len(v.people) < 2}
-	add := func(ms []*wire.Msg) {
-		for _, m := range ms {
-			n := v.row(m, b, team)
-			n.Unread = false // everything on this list needs them, read or not
-			d.Rows = append(d.Rows, n)
+	x, now := b.For(v.Me.User), b.Now(v.Me.User, time.Now())
+	d := home{Count: len(now.Things), Computer: slices.ContainsFunc(have, func(d client.Device) bool { return !strings.HasSuffix(d.Name, browserMark) }), Alone: len(v.people) < 2}
+	for i, t := range now.Things {
+		if i > 0 {
+			d.Rows = append(d.Rows, v.thing(t, b, team))
+			continue
 		}
+		open, _, err := h.talk(r, v, baton, b, team, t.ID)
+		if err != nil {
+			return err
+		}
+		row := v.thing(t, b, team)
+		open.What, open.Who, open.At, open.Act = row.What, row.Who, row.At, t.Act
+		inside := *v
+		inside.Data = *open
+		d.Open = &inside
 	}
-	add(x.Questions)
-	add(x.Handoffs)
-	for _, t := range x.Reviews {
-		n := v.task(t)
-		n.What, n.Lane = v.say("%s wants your review", v.name(t.Owner)), nil
-		d.Rows = append(d.Rows, n)
+	d.Later = each(now.Later, func(t client.Thing) row { return v.thing(t, b, team) })
+	waits := func(id string) bool {
+		return slices.ContainsFunc(slices.Concat(now.Things, now.Later), func(t client.Thing) bool { return t.ID == id })
 	}
-	add(x.Answers)
-	d.Count = len(x.Questions) + len(x.Handoffs) + len(x.Reviews)
 	for _, t := range x.Tasks {
-		n := v.task(t)
-		d.Mine = append(d.Mine, n)
+		if !waits(t.ID) {
+			d.Mine = append(d.Mine, v.task(t))
+		}
 	}
 	for _, t := range x.Given {
 		n := v.task(t)
 		n.What, n.Who, n.Lane = v.say("%s has your work to review", v.name(t.Reviewer)), v.face(t.Reviewer), nil
 		d.Sent = append(d.Sent, n)
 	}
-	slices.Reverse(x.Updates)
-	d.News = each(x.Updates[:min(20, len(x.Updates))], func(m *wire.Msg) row { return v.row(m, b, team) })
-	d.Older = len(x.Updates) - len(d.News)
 	for _, m := range x.Sent {
 		to := m.Env.To
 		if m.Env.Kind == wire.Handoff {
@@ -1024,21 +1069,33 @@ func (h *Hub) home(w http.ResponseWriter, r *http.Request, v *view, b *client.Bo
 		n.Unread = false
 		d.Sent = append(d.Sent, n)
 	}
+	quiet := b.Meanwhile(v.Me.User, time.Now())
+	d.News = each(quiet[:min(5, len(quiet))], func(m *wire.Msg) row { return v.row(m, b, team) })
+	d.Older = len(quiet) - len(d.News)
 	for _, m := range slices.Backward(v.people) { // whoever came last, first
 		if at, err := time.Parse(time.RFC3339, m.JoinedAt); err == nil && m.User != v.Me.User && time.Since(at) < 24*time.Hour && m.JoinedAt > v.Me.JoinedAt {
 			d.Joined = append(d.Joined, v.face(m.User))
 		}
 	}
-	if m := b.ByID[r.URL.Query().Get("off")]; m != nil && m.Done {
-		off := v.row(m, b, team)
-		d.Off = &off
-	}
-	if m := b.ByID[r.URL.Query().Get("no")]; m != nil && b.Declined(m.Env.ID, v.Me.User) {
-		no := v.row(m, b, team)
-		d.No = &no
+	for _, how := range []string{"did", "off", "no", "later"} {
+		id := r.URL.Query().Get(how)
+		m, t := b.ByID[id], b.Tasks[id]
+		if t != nil {
+			did := v.task(t)
+			d.Did, d.How = &did, how
+		} else if m != nil {
+			did := v.row(m, b, team)
+			d.Did, d.How = &did, how
+		}
+		// The address may be opened again when that is no longer so.
+		if how == "off" && (m == nil || !m.Done) || how == "no" && !b.Declined(id, v.Me.User) || how == "later" && !slices.ContainsFunc(now.Later, func(t client.Thing) bool { return t.ID == id }) {
+			if d.How == how {
+				d.Did = nil
+			}
+		}
 	}
 	this := thisDevice(r)
-	if v.Me != nil && settled(v.Me) {
+	if settled(v.Me) {
 		for _, x := range have {
 			if at, err := time.Parse(time.RFC3339, x.CreatedAt); err == nil && time.Since(at) < 24*time.Hour && x.ID != this {
 				label, web := strings.CutSuffix(x.Name, browserMark)
@@ -1046,19 +1103,61 @@ func (h *Hub) home(w http.ResponseWriter, r *http.Request, v *view, b *client.Bo
 			}
 		}
 	}
-	if i := slices.IndexFunc(have, func(x client.Device) bool { return !strings.HasSuffix(x.Name, browserMark) }); i >= 0 && len(have) > 0 {
-		d.On = have[i].Name
-		if slices.ContainsFunc(have[i+1:], func(x client.Device) bool { return !strings.HasSuffix(x.Name, browserMark) }) {
-			d.On = ""
-		}
-	}
-	d.Projects = len(b.Projects) > 0
 	d.Fresh = !slices.ContainsFunc(b.Msgs, func(m *wire.Msg) bool {
 		return (m.Env.Kind == wire.Handoff || m.Env.Kind == wire.Question || m.Env.Kind == wire.Review) && slices.Contains(m.Env.To, v.Me.User)
 	})
 	d.Try = v.tries()
 	v.Here, v.Title, v.Data = "home", v.say("Waiting for you"), d
-	return h.render(w, 200, "home", v)
+	if err := h.render(w, 200, "home", v); err != nil {
+		return err
+	}
+	// News that was on the page once is not new any more. It stays there for a day.
+	if r.Method == "GET" && r.Header.Get("Baton-Refresh") == "" && !strings.Contains(r.Header.Get("Sec-Purpose"), "prefetch") {
+		if err := baton.Read(r.Context(), quiet[:len(d.News)]); err != nil {
+			log.Printf("news: %v", err)
+		}
+	}
+	return nil
+}
+
+var github = regexp.MustCompile(`github\.com[:/]([\w.-]+/[\w.-]+?)(?:\.git)?/?$`)
+
+// openAI is a link that opens Claude Code with this sentence written in it, not
+// sent. Only the app in the menu bar knows whether this computer has it.
+func (v *view) openAI(tell string, m *wire.Msg) template.URL {
+	if tell == "" || !v.Claude {
+		return ""
+	}
+	q := "claude-cli://open?q=" + strings.ReplaceAll(url.QueryEscape(tell), "+", "%20")
+	if m.Env.Repo != nil {
+		if at := github.FindStringSubmatch(m.Env.Repo.Remote); at != nil {
+			q += "&repo=" + at[1]
+		}
+	}
+	return template.URL(q)
+}
+
+// until reads when something should come back. The page says how far its clock is from UTC.
+func until(r *http.Request, now time.Time) (time.Time, error) {
+	off, _ := strconv.Atoi(field(r, "tz")) // minutes, as browsers count: negative in the east
+	here := now.In(time.FixedZone("", -max(-14*60, min(off, 12*60))*60))
+	morning := func(days int) time.Time {
+		return time.Date(here.Year(), here.Month(), here.Day()+days, 9, 0, 0, 0, here.Location())
+	}
+	switch field(r, "until") {
+	case "now":
+		return time.Time{}, nil
+	case "hour":
+		return now.Add(time.Hour), nil
+	case "tomorrow":
+		if here.Hour() < 4 { // still up: tomorrow is after they have slept
+			return morning(0), nil
+		}
+		return morning(1), nil
+	case "monday":
+		return morning((8-int(here.Weekday()))%7 + map[bool]int{true: 7}[here.Weekday() == time.Monday]), nil
+	}
+	return time.Time{}, refuse(400, "Choose when this should come back.")
 }
 
 type projectView struct {
@@ -1171,6 +1270,8 @@ type talk struct {
 	Task               *client.TaskNow
 	Lane               *lane
 	First              *said
+	What, At           string // what brought it to this person, for the front page
+	Who                face
 	Work               *said // what the owner says is ready, for the reviewer
 	Rest               []said
 	After              []row
@@ -1182,10 +1283,14 @@ type talk struct {
 	Tell               string // what to say to one's AI
 	Waiting            []face
 	Sent               bool
-	Goes               string // who gets what is added
-	Undo               string // who is told when this person takes it back
-	Gone               string // that it was taken back
-	Unread             string // what nobody has seen yet, because the page changed by itself
+	Goes               string       // who gets what is added
+	Undo               string       // who is told when this person takes it back
+	Gone               string       // that it was taken back
+	Unread             string       // what nobody has seen yet, because the page changed by itself
+	CanWait            bool         // it waits for this person, who can put it off
+	Until              int64        // until when they did
+	OpenAI             template.URL // opens this person's AI with Tell written in it
+	Act                bool         // it asks something of them, and is not only to be read
 }
 
 func (v *view) said(m *wire.Msg, b *client.Board, team *client.Team) said {
@@ -1209,9 +1314,35 @@ func (v *view) said(m *wire.Msg, b *client.Board, team *client.Team) said {
 }
 
 func (h *Hub) message(w http.ResponseWriter, r *http.Request, v *view, b *client.Baton, board *client.Board, team *client.Team, id string) error {
+	d, shown, err := h.talk(r, v, b, board, team, id)
+	if err != nil {
+		return err
+	}
+	// A browser that only guesses this page may be next has not read it. Neither has
+	// a page that changed by itself, perhaps in a tab that nobody looks at: it says
+	// what is new on it, and the browser tells when somebody is there.
+	switch {
+	case strings.Contains(r.Header.Get("Sec-Purpose"), "prefetch"):
+	case r.Header.Get("Baton-Refresh") != "":
+		for _, x := range shown {
+			if !x.Seen && !x.Mine {
+				d.Unread = strings.TrimSpace(d.Unread + " " + x.Env.ID)
+			}
+		}
+	default:
+		if err := b.Read(r.Context(), shown); err != nil {
+			return err
+		}
+	}
+	v.Here, v.Title, v.Data = "home", d.Title, *d
+	return h.render(w, 200, "message", v)
+}
+
+// talk is a message or a task with everything said about it, and what this person can do about it.
+func (h *Hub) talk(r *http.Request, v *view, b *client.Baton, board *client.Board, team *client.Team, id string) (*talk, []*wire.Msg, error) {
 	m, t := board.ByID[id], board.Tasks[id]
 	if m == nil && t == nil {
-		return refuse(404, "Not found.")
+		return nil, nil, refuse(404, "Not found.")
 	}
 	if m == nil {
 		m = t.History[0]
@@ -1269,7 +1400,7 @@ func (h *Hub) message(w http.ResponseWriter, r *http.Request, v *view, b *client
 		// To add something to a message of one's own, one has to know who reads it.
 		to, err := b.Hears(r.Context(), board, id)
 		if err != nil {
-			return err
+			return nil, nil, err
 		}
 		to = slices.DeleteFunc(to, func(u string) bool { return u == v.Me.User }) // alone on the team
 		d.CanReply = len(to) > 0
@@ -1295,24 +1426,14 @@ func (h *Hub) message(w http.ResponseWriter, r *http.Request, v *view, b *client
 			x.Shown = h.shown(r.Context(), b, x.Msg, &open)
 		}
 	}
-	// A browser that only guesses this page may be next has not read it. Neither has
-	// a page that changed by itself, perhaps in a tab that nobody looks at: it says
-	// what is new on it, and the browser tells when somebody is there.
-	switch {
-	case strings.Contains(r.Header.Get("Sec-Purpose"), "prefetch"):
-	case r.Header.Get("Baton-Refresh") != "":
-		for _, x := range shown {
-			if !x.Seen && !x.Mine {
-				d.Unread = strings.TrimSpace(d.Unread + " " + x.Env.ID)
-			}
-		}
-	default:
-		if err := b.Read(r.Context(), shown); err != nil {
-			return err
-		}
+	now := board.Now(v.Me.User, time.Now())
+	is := func(t client.Thing) bool { return t.ID == id }
+	if i := slices.IndexFunc(now.Later, is); i >= 0 {
+		d.Until = now.Later[i].Until.Unix()
 	}
-	v.Here, v.Title, v.Data = "home", d.Title, d
-	return h.render(w, 200, "message", v)
+	d.CanWait = slices.ContainsFunc(now.Things, is) || d.Until > 0
+	d.OpenAI = v.openAI(d.Tell, m)
+	return &d, shown, nil
 }
 
 // shownFile is a file that came with a message, as the page shows it.
@@ -1537,7 +1658,7 @@ func (h *Hub) events(w http.ResponseWriter, r *http.Request, b *client.Baton, us
 		h.mu.Lock()
 		arrivals, arrived := h.arrivals, h.arrived
 		h.mu.Unlock()
-		say, now := ": still here\n\n", fmt.Sprint(len(board.Msgs), " ", arrivals)
+		say, now := ": still here\n\n", fmt.Sprint(len(board.Msgs), " ", arrivals, " ", standing(board.Now(user, time.Now())))
 		if last != "" && now != last {
 			say = "data: new\n\n"
 		}
@@ -1554,10 +1675,16 @@ func (h *Hub) events(w http.ResponseWriter, r *http.Request, b *client.Baton, us
 			case <-wait.Done():
 			}
 		}()
-		b.Wait(wait, 25*time.Second)
+		b.WaitAfter(wait, 25*time.Second, board)
 		stop()
 	}
 	return nil
+}
+
+// standing changes whenever something starts or stops waiting.
+func standing(n client.Now) string {
+	id := func(t client.Thing) string { return t.ID }
+	return strings.Join(each(n.Things, id), " ") + "|" + strings.Join(each(n.Later, id), " ")
 }
 
 func (h *Hub) problem(w http.ResponseWriter, r *http.Request, err error) {

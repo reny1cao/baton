@@ -1,0 +1,27 @@
+# Baton in the menu bar of a real Mac, with a made-up day in it. The pictures are
+# for eyes: nothing else can tell whether it looks right.
+name: Menu bar
+on:
+  push:
+    paths: ['internal/client/*darwin*', 'internal/client/now.go', 'internal/server/**', 'assets/**', '.github/workflows/desk.yml', 'test/desk.sh']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  desk:
+    runs-on: macos-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: bash test/desk.sh
+      - if: '!cancelled()'
+        uses: actions/upload-artifact@v7
+        with:
+          name: desk
+          path: /tmp/desk

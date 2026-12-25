@@ -109,7 +109,7 @@ func TestSayingNoAndTakingBackOnThePage(t *testing.T) {
 	holds(t, text, "took this back, so there is nothing left to do.")
 	holdsNot(t, text, "Send the answer")
 	holdsNot(t, open(alex, "/m/q-aaaaaaaa"), "is told that it is no longer needed")
-	holds(t, open(renyi, "/"), "All clear.")
+	holds(t, open(renyi, "/"), "Nothing waits for you.")
 
 	// Taking it and taking it back at the same moment: one of the two.
 	if err := h.claim("alex", "h-bbbbbbbb", "alex", true); err != nil {

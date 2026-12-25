@@ -8,3 +8,8 @@ var ICNS []byte
 
 //go:embed baton.png
 var PNG []byte
+
+// MenuBar is the mark in one colour. macOS paints it to go with the menu bar.
+//
+//go:embed menubar.png
+var MenuBar []byte

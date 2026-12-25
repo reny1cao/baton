@@ -100,6 +100,22 @@ body:not(.in){display:flex;flex-direction:column}body:not(.in) main{flex:1;displ
 .alerts{margin-top:20px;padding:15px 18px;background:var(--soft);border-radius:12px}.alerts .acts{margin-top:10px}.alerts ol{margin:8px 0 0 22px;list-style:decimal}
 h2+.alerts{margin-top:0}
 
+/* ---- What waits: the first thing in full, ready to be dealt with */
+#now .say1{font-size:22px;line-height:1.25;margin-bottom:14px}#now .clear{font-size:clamp(28px,5vw,38px)}
+.strip{border:1.5px solid var(--line);border-top:6px solid var(--track);border-radius:6px 6px 14px 14px;padding:20px 22px 18px}
+.strip h2{font-size:clamp(22px,3.4vw,27px);margin:0 0 4px;text-wrap:pretty}.strip h2 a{text-decoration:none}.strip h2 a:hover{text-decoration:underline}
+.strip .body{font-size:17px;margin-top:10px;max-height:9.2em;overflow:auto}.strip .stops{margin-top:14px;padding:10px 16px 12px}.strip .write{margin:16px 0 0;padding:0;background:none}.strip .tell{margin-top:16px}
+.whole{margin-top:10px;color:var(--mute);font-size:16px}.whole a{display:inline-block;padding:6px 0}
+.putoff{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:flex-start;margin-top:16px}.putoff form{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.putoff details form{margin-top:10px}.putoff summary{list-style:none;width:max-content}.putoff summary::-webkit-details-marker{display:none}.putoff details[open]{flex-basis:100%}.putoff details[open] summary{opacity:.6}
+.next{margin-top:14px}.next li:first-child{border-top:0}
+.quiet{margin-top:34px}.quiet h2.h{color:var(--mute);font-weight:650}
+.lately a{display:flex;gap:12px;align-items:flex-start;padding:8px;margin:0 -8px;border-radius:8px;text-decoration:none;font-size:16px;color:var(--mute)}.lately a:hover{background:var(--soft)}.lately b{font-weight:600;color:var(--ink)}.lately .face{width:26px;height:26px;font-size:12px}
+.did{display:flex;flex-wrap:wrap;gap:2px 8px;align-items:center;color:var(--mute);margin:-6px 0 14px;font-size:16px}.did a{color:var(--green);font-weight:650}.did span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+.ways2{display:flex;flex-wrap:wrap;gap:8px}.strip .copy{flex-direction:column;align-items:flex-start;gap:12px}article .putoff details{border:0;padding:0;margin:0}article .putoff summary::before,article .putoff summary::after{content:none}
+/* The same page in the small window under the menu bar. */
+.desk main{padding:16px 18px 28px!important}.desk .bar{padding:4px 10px}.desk .bar .home{display:none}.desk .bar nav{position:static;border:0;margin:0;padding:0;width:100%;gap:2px}.desk .bar nav a{flex:1;flex-direction:row;justify-content:center;gap:6px;min-height:40px;padding:0 6px;font-size:14px}.desk .bar nav a[aria-current]{background:var(--soft);color:var(--ink)}.desk .bar svg{width:17px;height:17px}
+.desk .crumb{margin-top:-8px}.desk #now .say1{font-size:18px;margin-bottom:10px}.desk .strip{padding:15px 17px}.desk .strip textarea{min-height:74px}.desk .foot{display:none}
+
 /* ---- One message */
 .crumb{display:flex;gap:18px;font-size:16px;color:var(--mute);margin:-10px 0 14px}.crumb a{display:inline-flex;align-items:center;min-height:44px}
 .by{display:flex;gap:12px;align-items:center;margin-bottom:12px}.by small{color:var(--mute);display:block}

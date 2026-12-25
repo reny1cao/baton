@@ -167,8 +167,10 @@ type Msg struct {
 	Mine    bool   `json:"mine"`
 	Seen    bool   `json:"seen"`
 	// Dealt with, without telling anyone.
-	Done       bool   `json:"done,omitempty"`
-	ReceivedAt string `json:"receivedAt"`
+	Done bool `json:"done,omitempty"`
+	// Put off by this person: until when, by the id of what waits.
+	Later      map[string]int64 `json:"later,omitempty"`
+	ReceivedAt string           `json:"receivedAt"`
 	// When it was written, if it arrived later than that.
 	SentAt string `json:"sentAt,omitempty"`
 	Files  []File `json:"files"`

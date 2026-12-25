@@ -129,7 +129,7 @@ func TestANotificationThatFailedComesAgain(t *testing.T) {
 	showAll(as("renyi", q, h), team, "renyi")
 	s.broken = false
 	showAll(as("renyi", q, h, n), team, "renyi")
-	same(t, s.take(), []string{"2 new from Alex Kim, Dana | Alex Kim hands you work: Retry\nDana asks you: Lunch?"})
+	same(t, s.take(), []string{"2 new from Dana, Alex Kim | Dana asks you: Lunch?\nAlex Kim hands you work: Retry"})
 	s.broken = true
 	late := msg("alex", Question, Envelope{Body: "Still there?"})
 	showAll(as("renyi", late), team, "renyi")
