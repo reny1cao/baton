@@ -294,7 +294,7 @@ var chinese = map[string]string{
 	"%s is not on the team any more.":                                "%s 已经不在团队里了。",
 	"To get notifications, put Baton on the Home Screen first.":      "要收到通知，先把 Baton 放到主屏幕。",
 	"Show me how":                                                    "怎么放",
-	"Should it ring when somebody writes to you?":                    "有人找你时，要不要响一声？",
+	"Do you want a notification when somebody writes to you?":        "有人找你时，要不要响一声？",
 	"Turn on notifications":                                          "打开通知",
 	"This browser could not turn them on. Its reason: ":              "这个浏览器没能打开通知。它的原因：",
 	// What the hub writes into a conversation

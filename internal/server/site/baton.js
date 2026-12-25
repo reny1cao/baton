@@ -29,7 +29,8 @@ const put = (sentence, mark, what) => {
 // ---- What was written and is not sent yet, kept on the device. null: this browser keeps nothing, as in a private window
 const drawer = new Promise((yes, no) => { const r = indexedDB.open('baton', 1); r.onupgradeneeded = () => r.result.createObjectStore('out', { keyPath: 'id' }); r.onsuccess = () => yes(r.result); r.onerror = () => no(r.error); setTimeout(no, 2000) })
 drawer.catch(() => {})
-const store = async (f) => { try { const s = (await drawer).transaction('out', 'readwrite').objectStore('out'), r = f(s); return await new Promise((yes) => { r.onsuccess = () => yes(r.result); r.onerror = () => yes(null) }) } catch { return null } }
+// A device that is full says so only at the end of the whole, not when it is asked.
+const store = async (f) => { try { const all = (await drawer).transaction('out', 'readwrite'), r = f(all.objectStore('out')); return await new Promise((yes) => { all.oncomplete = () => yes(r.result); all.onabort = () => yes(null) }) } catch { return null } }
 
 async function copy(text, button) {
   try { await navigator.clipboard.writeText(text) } catch {

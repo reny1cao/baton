@@ -4,35 +4,9 @@
 //	node e2e/chat.js
 //
 // It needs a demo that was just started, and Playwright with Chromium.
-const { chromium } = require('playwright')
-const HOST = process.env.BATON_URL ?? 'http://localhost:7999'
-const agent = {
-  ios: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1',
-  android: 'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Mobile Safari/537.36',
-  mac: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36',
-  win: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36',
-}
-const PAY = 'p/jie-zhang'
-let bad = 0
-const ok = (what, yes, more = '') => { if (!yes) bad++; console.log(yes ? 'ok ' : 'NO ', what, yes ? '' : more) }
+const { HOST, PAY, ok, person, row, last, until, say, back, run } = require('./people.js')
 
-;(async () => {
-  const browser = await chromium.launch()
-  const person = async (user, os, size, o = {}) => {
-    const phone = os === 'ios' || os === 'android'
-    const c = await browser.newContext({ userAgent: agent[os], viewport: { width: size[0], height: size[1] }, hasTouch: phone, isMobile: phone, locale: 'zh-CN', timezoneId: 'Asia/Shanghai', permissions: ['clipboard-read', 'clipboard-write'], ...o })
-    const p = await c.newPage()
-    p.on('pageerror', (e) => ok(`${user}: no error`, false, e.stack))
-    p.on('console', (m) => { if (m.type() === 'error' && !/ERR_INTERNET_DISCONNECTED|ERR_NETWORK|ERR_UPLOAD_FILE_CHANGED|ERR_FAILED|status of/.test(m.text())) ok(`${user}: a quiet console`, false, m.text()) })
-    p.on('response', async (r) => { if (r.status() >= 400 && r.status() !== 401 && !p.fails) ok(`${user}: nothing is refused`, false, `${r.status()} ${r.url()} ${r.request().postData()} ${await r.text().catch(() => '')}`) })
-    if (user) await p.goto(HOST + '/demo/as/' + user)
-    return p
-  }
-  const row = (p, id) => p.locator(`.row[data-id="${id}"]`), last = (p) => p.locator('.page.log .m').last()
-  const until = async (what, f, ms = 5000) => { const end = Date.now() + ms; let x; do { try { x = await f() } catch { x = false } if (x) break; await new Promise((r) => setTimeout(r, 50)) } while (Date.now() < end); ok(what, x); return x }
-  const say = async (p, x) => { await p.locator('.say textarea').pressSequentially(x); await p.locator('.send').click() }
-  const back = async (p) => { await p.locator('.page:last-of-type [data-a=back]').first().click(); await p.waitForTimeout(500) }
-
+run(async () => {
   const lin = await person('lin', 'ios', [393, 760]), dana = await person('dana', 'mac', [400, 620])
 
   // ---- The list, and what is new
@@ -277,6 +251,4 @@ const ok = (what, yes, more = '') => { if (!yes) bad++; console.log(yes ? 'ok ' 
   noor.on('dialog', (d) => { asks = d.message(); d.accept() }); await noor.click('text=退出登录')
   await until('it warns of what would be lost', async () => asks.includes('还有 1 条消息没发出去'))
   await until('signed out', async () => new URL(noor.url()).pathname === '/' && await noor.locator('.row').count() === 0 && (await noor.locator('h1').innerText()).includes('海港'))
-  console.log(bad ? `${bad} went wrong` : 'all is well')
-  await browser.close(); process.exit(bad ? 1 : 0)
-})()
+})

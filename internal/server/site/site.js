@@ -83,11 +83,11 @@
   // ---- What was seen
   const seen = new Map()
   let soon = 0
-  const tell = async () => { soon = 0; for (const [c, ids] of [...seen]) { seen.delete(c); await ask('/api/seen', { c, ids: [...ids] }).catch((e) => { if (!e.status) seen.set(c, new Set([...ids, ...seen.get(c) ?? []])) }) } }
+  const tell = async () => { soon = 0; for (const [c, ids] of [...seen]) { seen.delete(c); await ask('/api/seen', { c, ids: [...ids] }).catch((e) => { if (!e.status || e.status >= 500) { seen.set(c, new Set([...ids, ...seen.get(c) ?? []])); soon ||= setTimeout(tell, 8000) } }) } }
   const look = () => { soon ||= setTimeout(tell, 150) }
 
   // ---- What was written. It is kept on the device until the hub has it, also when the page is closed.
-  const keep = (m, more) => store((s) => s.put({ id: m.id, me: at.me, ...more, m: { ...m, files: m.files?.map(({ n, s, pic, raw, up }) => ({ n, s, pic, raw, up })) } }))
+  const keep = async (m, more) => { m.kept = !!await store((s) => s.put({ id: m.id, me: at.me, ...more, m: { ...m, files: m.files?.map(({ n, s, pic, raw, up }) => ({ n, s, pic, raw, up })) } })) || m.kept }
   const out = [], held = new Map() // what waits to be sent, and until when it can be called back without a trace
   const busy = new Set() // the conversations in which something is on its way
   let wait = 1000, again = 0
@@ -109,9 +109,10 @@
     for (let m; (m = out.find((m) => m.c === c));) {
       if (held.get(m.id) > Date.now()) { setTimeout(flush, held.get(m.id) - Date.now() + 10); break }
       try {
-        // Another page of this browser may have sent it, or taken it back
         const kept = await store((s) => s.get(m.id))
-        if (kept === undefined) { gone(m); if (app.msg(m.id)?.wait) app.take({ drop: [m.id] }); continue }
+        // Another page of this browser may have sent it, or taken it back. Not so on a device that is
+        // full: that keeps nothing, and this page has it alone.
+        if (kept === undefined && m.kept) { gone(m); if (app.msg(m.id)?.wait) app.take({ drop: [m.id] }); continue }
         if (kept?.off) m.off = true
         if (!m.off) {
           for (const f of m.files ?? []) if (!f.up) { f.up = await upload(f); if (out.includes(m)) keep(m) }
@@ -207,7 +208,7 @@
   const tidy = async (open = unseen) => { for (const n of await (await navigator.serviceWorker?.getRegistration())?.getNotifications() ?? []) if (n.data?.talk ? !open.includes(n.data.talk) : n.tag === 'many' && !open.length) n.close() }
   const hello = () => {
     if (os === 'ios' && !able && !shell && !navigator.standalone && !/MicroMessenger/.test(ua)) return { text: t('To get notifications, put Baton on the Home Screen first.'), button: t('Show me how'), go: () => app.go('install') }
-    return told === false ? { text: t('Should it ring when somebody writes to you?'), button: t('Turn on notifications'), go: ring } : null
+    return told === false ? { text: t('Do you want a notification when somebody writes to you?'), button: t('Turn on notifications'), go: ring } : null
   }
   if ('serviceWorker' in navigator && !shell) {
     navigator.serviceWorker.register('/sw.js').catch(() => {})
@@ -217,7 +218,8 @@
   if ('standalone' in navigator) document.querySelector('link[rel=manifest]').href = '/app.webmanifest?own'
 
   // ---- What the conversations ask of the device
-  const draft = (c) => `draft ${at.me} ${c}`
+  const draft = (c) => `draft ${at.me} ${c}`, parse = (s) => { try { return JSON.parse(s) } catch { return null } }
+  addEventListener('storage', (e) => { if (e.key?.startsWith(draft(''))) app.drafted(e.key.slice(draft('').length), parse(e.oldValue), parse(e.newValue)) })
   const copy = async (text) => {
     try { await navigator.clipboard.writeText(text) } catch {
       // Without https a browser has only this old way.
@@ -257,7 +259,7 @@
     id: () => 'n-' + Array.from(crypto.getRandomValues(new Uint8Array(10)), (x) => 'abcdefghijklmnopqrstuvwxyz234567'[x & 31]).join(''),
     hello, push, back: () => { mine = true; history.back() }, hide: () => say('hide'),
     count: (n, open) => { document.title = n ? `(${n}) Baton` : 'Baton'; navigator[n ? 'setAppBadge' : 'clearAppBadge']?.(n).catch(() => {}); say('count', n); unseen = open },
-    keep: (c, { x, re }) => { try { if (x || re) localStorage.setItem(draft(c), JSON.stringify({ x, re })); else localStorage.removeItem(draft(c)) } catch { /* nothing is kept */ } }, kept: (c) => { try { return JSON.parse(localStorage.getItem(draft(c))) } catch { return null } },
+    keep: (c, { x, re, q }) => { try { if (x || re) localStorage.setItem(draft(c), JSON.stringify({ x, re, q })); else localStorage.removeItem(draft(c)) } catch { /* nothing is kept */ } }, kept: (c) => { try { return parse(localStorage.getItem(draft(c))) } catch { return null } },
     undo: true, send: (m, button) => { pictures(m); if (button && !m.fail) held.set(m.id, Date.now() + 5000); if (!out.some((x) => x.id === m.id)) out.push(m); keep(m); flush() },
     drop: (id) => {
       const m = out.find((m) => m.id === id)
@@ -265,7 +267,10 @@
       if (m) gone(m)
       store((s) => s.delete(id))
     },
-    unsay: (m) => { const x = { ...m, off: true, sent: true }; out.push(x); keep(x, { off: true }); flush() },
+    unsay: (m) => {
+      const x = out.find((x) => x.id === m.id) ?? { ...m }; Object.assign(x, { off: true, sent: true }) // the answer to sending it may still be on its way
+      if (!out.includes(x)) out.push(x); keep(x, { off: true }); flush()
+    },
     seen: (c, ids) => { const all = seen.get(c) ?? new Set(); seen.set(c, all); ids.forEach((id) => { all.add(id); saw.add(id) }); look(); tidy(unseen.filter((id) => id !== c)) },
     older: async (id, before, to) => { const d = took(await ask('/api/chat?' + new URLSearchParams({ id, before: before ?? '', to: to ?? '' }))); remember(); return d },
     files: async (id) => (await ask('/api/files?' + new URLSearchParams({ id }))).msgs,
@@ -275,6 +280,7 @@
     // Until now an invite was only looked at, and nobody else sees it in the list
     share: async (l) => { ask('/api/invites/given', { link: l.link }).catch(() => {}); if (phone && navigator.share) try { return void await navigator.share({ url: l.link }) } catch (e) { if (e.name === 'AbortError') return } await copy(l.link); return 'copied' },
     copy, file: (f) => { const a = Object.assign(document.createElement('a'), { href: f.url, download: f.n }); a.click() },
+    text: (f) => ask(f.url + '?text'),
     project: async (name, who) => { const d = await ask('/api/project', { name, who }); app.take(took({ chats: d.chats })); return d.id },
     start: () => { location.href = '/start' }, about: team,
   }
@@ -291,14 +297,15 @@
     at.open = kind === 'c' && app.has(what) ? { c: what } : kind === 'm' && app.msg(what) ? { c: app.msg(what).c, m: what } : {}
     at.tab = ''; app.line(false)
   }
-  if (location.pathname !== '/') history.replaceState(null, '', '/')
+  const again2 = history.state?.n === 1 && history.state.kind === 'c' && at.open.c === history.state.arg // loaded once more: the list lies under it already
+  if (location.pathname !== '/' && !again2) history.replaceState(null, '', '/')
   if (at.open.p) { app.go(at.open.p, undefined, { still: true }); push(at.open.p) }
-  if (at.open.c) { app.go('c', at.open.c, { m: at.open.m, still: true }); push('c', at.open.c) }
+  if (at.open.c) { app.go('c', at.open.c, { m: at.open.m, still: true }); if (again2) deep = 1; else push('c', at.open.c) }
   store((s) => s.getAll()).then((all) => {
     for (const { m, me, fail, off } of (all ?? []).sort((a, b) => a.m.t - b.m.t)) {
       if (me !== at.me || out.some((x) => x.id === m.id)) continue
       if (app.msg(m.id) && !off) { store((s) => s.delete(m.id)); continue } // it did arrive
-      if (!fail) out.push(Object.assign(m, { tried: true, off }))
+      if (!fail) out.push(Object.assign(m, { tried: true, off, kept: true }))
       if (off) app.take(m.sent ? { msgs: [{ ...m, gone: true }] } : { drop: [m.id] })
       else { pictures(m); app.take({ msgs: [{ ...m, wait: fail ? undefined : true, fail }] }) }
     }

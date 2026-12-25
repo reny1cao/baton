@@ -100,7 +100,7 @@ func TestDemo(t *testing.T) {
 				e.V, e.At, e.Thread = 1, time.Now().UTC().Format(time.RFC3339), e.ID
 				data, _ := wire.Encode(&e)
 				s.mu.Lock()
-				s.put(recordUser, &post{box: "inbox", from: m.f, data: string(data)})
+				s.put(recordUser, &post{box: "inbox", from: m.f, data: string(data), arrived: true})
 				s.mu.Unlock()
 			}
 		}
@@ -118,8 +118,13 @@ func TestDemo(t *testing.T) {
 				p.keywords["baton-heard"] = m.at != "" // what comes later rings
 				for _, name := range m.files {
 					data := []byte(strings.Repeat("x", 12000+len(name)*900))
-					if strings.HasSuffix(name, ".png") {
+					switch {
+					case strings.HasSuffix(name, ".png"):
 						data = shot
+					case strings.HasSuffix(name, ".md"):
+						data = []byte(say("# 导出报表，做到这里\n\n按月筛选好了，在 `orders/export.go`。\n\n## 试过\n\n| 行数 | 结果 |\n|---|---|\n| 1,000 | 2 秒 |\n| 10,000 | 28 秒 |\n| 12,400 | 超时 |\n\n## 没定\n\n- 金额含不含运费，**等 Dana 定**\n- 分批以后，要不要合成一个文件\n"))
+					case strings.HasSuffix(name, ".patch"):
+						data = []byte("diff --git a/orders/export.go b/orders/export.go\n@@ -41,6 +41,9 @@ func Export(w io.Writer, month time.Month) error {\n \trows, err := db.Query(byMonth, month)\n \tif err != nil {\n \t\treturn err\n \t}\n+\tif rows.Len() > 10_000 {\n+\t\treturn errTooMany // in parts\n+\t}\n \treturn write(w, rows)\n")
 					}
 					s.blobs[name] = data
 					p.files = append(p.files, obj{"type": "application/octet-stream", "name": name, "disposition": "attachment", "blobId": name, "size": len(data)})
@@ -127,9 +132,8 @@ func TestDemo(t *testing.T) {
 			}
 		}
 	}
-	for i, name := range map[string]string{pay: "结账改版", web: "官网首页"} {
-		put(said{id: "n-open" + i[2:5] + "00", c: i, f: "dana", at: "2 9:00"}, wire.Envelope{Opens: &wire.Opening{Name: say(name)}})
-	}
+	put(said{id: "n-openweb00", c: web, f: "dana", at: "2 9:00"}, wire.Envelope{Opens: &wire.Opening{Name: say("官网首页")}})
+	put(said{id: "n-openpay00", c: pay, f: "dana", at: "2 9:20"}, wire.Envelope{Opens: &wire.Opening{Name: say("结账改版")}})
 	for _, m := range []said{
 		{id: "n-day00001", c: pay, f: "dana", at: "1 16:20", x: "这周把新的结账页放上去。目标：少一步。"},
 		{id: "n-day00002", c: pay, f: "alex", at: "1 16:41", x: "支付那块我来，退款接口先让我的 AI 写。"},

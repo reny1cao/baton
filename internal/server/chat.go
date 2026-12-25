@@ -52,13 +52,15 @@ type chat struct {
 	// With this it has all from the oldest of these messages on.
 	Asked bool `json:"asked,omitempty"`
 	// Nobody reads what would be written here.
-	Shut bool `json:"shut,omitempty"`
+	Shut bool     `json:"shut,omitempty"`
+	Left []string `json:"left,omitempty"`
 }
 
 type attached struct {
 	N   string `json:"n"`
 	S   int    `json:"s"`
 	Pic bool   `json:"pic,omitempty"`
+	Txt bool   `json:"txt,omitempty"` // it can be read here
 	URL string `json:"url"`
 	W   int    `json:"w,omitempty"`
 	H   int    `json:"h,omitempty"`
@@ -191,6 +193,13 @@ func (l *looking) chat(x *client.Talk) chat {
 		c.Who, c.H = []string{x.ID}, l.v.color(x.ID)%7
 		c.Shut = l.v.color(x.ID) == 8
 	case client.Group:
+		if strings.HasPrefix(x.ID, "g/") { // it is these people, and without one of them it is another conversation
+			for _, u := range x.Who {
+				if l.v.color(u) == 8 {
+					c.Shut, c.Left = true, append(c.Left, l.team.Named(u))
+				}
+			}
+		}
 		if x.Who == nil {
 			c.Who = each(l.team.Members, func(m client.Member) string { return m.User })
 		} else { // whoever left gets nothing more of it
@@ -311,6 +320,7 @@ func (l *looking) line(m, before *wire.Msg, x *client.Talk) line {
 			size := l.size(f.BlobID)
 			a.W, a.H = size[0], size[1]
 		}
+		a.Txt = readable(f)
 		y.Files = append(y.Files, a)
 	}
 	if e.Kind == wire.Handoff {

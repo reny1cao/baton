@@ -26,6 +26,10 @@ xcrun simctl shutdown "$id"; xcrun simctl boot "$id"; xcrun simctl bootstatus "$
 open -a Simulator --args -CurrentDeviceUDID "$id"
 xcrun simctl status_bar "$id" override --time 9:41 --batteryState charged --batteryLevel 100 --wifiBars 3 --cellularBars 4
 until curl -s -m 2 -o /dev/null localhost:7999; do sleep 1; done
+# A busy test Mac shows the first page and takes the first picture late, and the test does not wait for that
+xcrun simctl openurl "$id" http://localhost:7999/
+for i in 1 2 3 4 5 6; do xcrun simctl io "$id" screenshot $out/0-warm.png && break; sleep 5; done
+sleep 10
 TEST_RUNNER_OUT=$out xcodebuild test -project test/iphone/Phone.xcodeproj -scheme Phone -destination "id=$id" -derivedDataPath /tmp/built >$out/xcode.log 2>&1
 grep -E '^@@|error:|Test Case|\*\* ' $out/xcode.log
 ! grep -q '^@@ NO\|TEST FAILED\|BUILD FAILED' $out/xcode.log

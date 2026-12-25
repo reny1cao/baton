@@ -23,7 +23,7 @@ final class Person: XCTestCase {
         let end = Date() + wait
         repeat {
             for n in names {
-                let all = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@ OR identifier == %@ OR label BEGINSWITH %@", n, n, n + "，"))
+                let all = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@ OR identifier == %@ OR label BEGINSWITH %@ OR label BEGINSWITH %@", n, n, n + "，", n + " "))
                 for i in 0 ..< min(all.count, 4) where all.element(boundBy: i).isHittable { return all.element(boundBy: i) }
             }
             Thread.sleep(forTimeInterval: 0.4)
@@ -78,7 +78,7 @@ final class Person: XCTestCase {
         picture("7-app", after: 10); write("app", baton)
 
         tap(baton, "打开通知", "Turn on notifications", wait: 3); picture("8-may-it", after: 2)
-        tap(board, "允许", "Allow", wait: 4); picture("9-list", after: 3); write("list", baton)
+        tap(board, "允许", "Allow", wait: 4); picture("9-list", after: 1); write("list", baton); picture("9b-list", after: 8); write("list2", baton)
         tap(baton, "结账改版"); picture("10-conversation", after: 2); write("conversation", baton)
         if let field = find(baton, ["发消息", "Message"], 4) ?? Optional(baton.textViews.firstMatch), field.exists {
             field.tap(); picture("11-keyboard", after: 2)

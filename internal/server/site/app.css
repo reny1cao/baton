@@ -85,7 +85,7 @@ font:400 var(--t)/var(--lh) var(--font);color:var(--ink);background:var(--bg);po
 .app[data-os=ios] .glass{background:color-mix(in srgb,var(--raise) 86%,transparent);-webkit-backdrop-filter:blur(20px) saturate(1.8);backdrop-filter:blur(20px) saturate(1.8);box-shadow:0 0 0 .5px var(--line),0 4px 18px #00000014,inset 0 .5px 0 #ffffff59}
 @media (prefers-color-scheme:dark){.app[data-os=ios] .glass{box-shadow:0 0 0 .5px var(--line),0 4px 18px #00000059,inset 0 .5px 0 #ffffff1f}}
 .app[data-os=ios] .who{flex:0 1 auto;height:44px;min-height:0;border-radius:22px;padding:0 16px 0 5px;margin-right:auto;line-height:1.2}.app[data-os=ios] .who .av{--av:34px}.app[data-os=ios] .who b{line-height:1.2}.app[data-os=ios] .who small{line-height:1.15}
-.app[data-os=ios] .bar h2{flex:1;text-align:center;padding:0 calc(var(--tap) + 8px) 0 0}
+.app[data-os=ios] .bar h2{flex:1;text-align:center;padding:0 calc(var(--tap) + 8px) 0 0}.app[data-os=ios] .bar h2:has(+.ib){padding:0 8px}
 .app[data-os=ios] .bar~.scroll{padding-top:calc(var(--bar) + 10px + var(--st))}
 .app[data-os=ios] .top~.scroll{padding-top:calc(var(--bar) + var(--st))}
 
@@ -127,6 +127,7 @@ font:400 var(--t)/var(--lh) var(--font);color:var(--ink);background:var(--bg);po
 .app .day{position:sticky;top:8px;z-index:2;padding:3px 10px;border-radius:12px;background:color-mix(in srgb,var(--raise) 82%,transparent);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);box-shadow:0 0 0 .5px var(--hair)}
 .app .moved .day{transition:opacity .3s}.app .day.stuck{opacity:0}.app .scrolling .day.stuck{opacity:1}
 .app[data-os=ios] .day{top:calc(var(--bar) + 8px + var(--st))}
+.app .ended{padding:16px 24px 10px;text-align:center;font-size:var(--s);color:var(--soft)}
 .app .fresh{align-self:stretch;display:flex;align-items:center;gap:12px;color:var(--redt);font-weight:600}.app .fresh:before,.app .fresh:after{content:"";flex:1;border-top:1px solid currentColor;opacity:.25}
 .app .m{display:flex;align-items:flex-end;gap:7px;position:relative;margin-top:2px;padding-right:44px}.app .m.a{margin-top:9px}.app .m.me{justify-content:flex-end;padding:0 0 0 52px}.app:is([data-os=ios],[data-os=android]) .m:not(.me){padding-right:26px}
 .app .m .av{--av:30px}.app .m .gap{width:30px;flex:none}.app:is([data-os=mac],[data-os=win]) .m .av{--av:26px}.app:is([data-os=mac],[data-os=win]) .m .gap{width:26px}
@@ -207,6 +208,7 @@ font:400 var(--t)/var(--lh) var(--font);color:var(--ink);background:var(--bg);po
 .app[data-os=win] .btn{border-radius:4px}.app[data-os=mac] .btn{border-radius:8px}.app .btn.wide{width:100%}.app:is([data-os=mac],[data-os=win]) .btn.wide{width:max-content;margin-left:auto}
 .app .card{margin:4px var(--pad) 10px;padding:14px;border-radius:14px;background:var(--fill);display:grid;gap:12px;font-size:var(--s)}.app:is([data-os=mac],[data-os=win]) .home .card{margin-inline:8px}
 .app .tip{position:absolute;left:50%;top:calc(var(--bar) + 14px + var(--st));z-index:9;width:max-content;text-align:center;transform:translateX(-50%);max-width:calc(100% - 40px);padding:9px 16px;border-radius:20px;background:#2b2725f2;color:#fff;font-size:var(--s);animation:tip .2s var(--ease)}@keyframes tip{from{opacity:0;transform:translate(-50%,-8px)}}
+.app:has(.page:last-of-type .line) .tip{top:auto;bottom:calc(var(--tap) + 40px + var(--sb,0px))}
 .app .over{position:absolute;inset:0;z-index:8;display:grid;place-items:center;border:2px dashed var(--tint);background:color-mix(in srgb,var(--wall) 88%,transparent);font-weight:600;color:var(--tint)}
 
 /* ---- Menus */
@@ -231,7 +233,7 @@ font:400 var(--t)/var(--lh) var(--font);color:var(--ink);background:var(--bg);po
 .app .li+.li:before{content:"";position:absolute;left:calc(26px + var(--lav));right:0;top:0;border-top:.5px solid var(--line)}.app .li.nof+.li.nof:before{left:14px}@media (hover:hover){.app button.li:hover,.app label.li:hover{background:var(--press)}}
 .app .li .fl{margin:0;padding:0;background:none;min-height:40px}
 .app .info h3{font-size:var(--s);font-weight:600;color:var(--soft);padding:0 4px 7px}
-.app .info .mid{text-align:center}.app [data-fill=qr]{min-height:230px}
+.app .info pre.x{font:var(--s)/1.55 ui-monospace,"SF Mono",Consolas,"Roboto Mono",monospace;overflow-wrap:anywhere}.app .info .mid{text-align:center}.app [data-fill=qr]{min-height:230px}
 .app .info .txt{color:var(--soft);font-size:var(--s);padding:0 4px;margin:10px 0 16px;text-wrap:pretty}
 .app .line{display:block;width:100%;height:calc(var(--tap) + 6px);padding:0 14px;border:0;border-radius:12px;background:var(--fill);margin-bottom:18px}.app[data-os=win] .line{border-radius:4px}.app[data-os=mac] .line{border-radius:8px}
 .app .field{display:block;padding:0 4px;font-size:var(--s);color:var(--soft)}.app .field .line{width:calc(100% + 8px);margin:6px -4px 14px;font-size:var(--t);color:var(--ink)}
@@ -261,7 +263,7 @@ font:400 var(--t)/var(--lh) var(--font);color:var(--ink);background:var(--bg);po
 .alone label{display:block;text-align:left;font-size:var(--s);color:var(--soft)}.alone label .line{font-size:var(--t);color:var(--ink);margin:6px 0 14px}.app .sheet label .line{margin-bottom:0}
 .app .sheet .box{text-align:left;list-style:none;margin:4px 0}.app .li b{font-weight:600}.app .sheet .li:before{left:14px!important}
 .app .crew{display:flex;justify-content:center;gap:6px}.app .crew .av{--av:38px}
-.app .fine{font-size:var(--s)}.app a.btn{text-decoration:none}.app .fine a,.app .link{color:var(--tint);text-decoration:none}.app .link{padding:6px 4px;font-weight:500}.app .link.bad{color:var(--warn)}
+.app .fine{font-size:var(--s)}.app a.btn{text-decoration:none}.app .fine a,.app .link{color:var(--tint);text-decoration:none}.app .link{padding:6px 4px;font-weight:500;white-space:nowrap}.app .link.bad{color:var(--warn)}
 .app .wrong{color:var(--warn)!important;font-size:var(--s)}
 .app .tabs{display:flex;padding:3px;border-radius:11px;background:var(--fill)}.app .tabs button{flex:1;padding:7px 8px;border-radius:8px;text-align:center;font-weight:500;color:var(--soft)}.app .tabs [aria-pressed=true]{background:var(--raise);color:var(--ink);box-shadow:0 1px 3px #0000001f}
 .app .code{border-radius:12px;background:var(--fill);text-align:left}.app .code pre,.app code{font:500 13px/1.5 ui-monospace,"SF Mono",Consolas,monospace}.app .code pre{padding:14px 16px;max-height:220px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;-webkit-user-select:all;user-select:all}

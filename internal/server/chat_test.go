@@ -383,6 +383,41 @@ func TestFilesInAConversation(t *testing.T) {
 	if code, _, _ := surf(t, "GET", hub.URL+f[0].URL, signedIn(t, hub, "dana"), ""); code != 404 {
 		t.Error("Dana gets a file that was not for them", code)
 	}
+
+	// What holds only text is read in the page. It is told as data, never as a page of its own.
+	note, page, sham := up("note.md", "# Done\n\n<script>1</script>"), up("x.html", "<script>1</script>"), up("sham.txt", "\xff\xfe\x00")
+	if code, text := renyi.ask("/api/send", map[string]any{"id": "n-bbbbbbbb", "c": "alex", "files": []wire.File{note, page, sham, one}}); code != 200 {
+		t.Fatal(code, text)
+	}
+	_, text = alex.get("/api/chat?id=renyi")
+	f = into[news](t, text).line("n-bbbbbbbb").Files
+	if !f[0].Txt || !f[1].Txt || f[3].Txt {
+		t.Error(text)
+	}
+	read := func(i int) (int, map[string]string) {
+		code, text, head := surf(t, "GET", hub.URL+strings.TrimSuffix(f[i].URL, "?look")+"?text", alex.cookie, "", "Sec-Fetch-Site", "same-origin")
+		if code != 200 {
+			return code, nil
+		}
+		if !strings.HasPrefix(head.Get("Content-Type"), "application/json") {
+			t.Error(head)
+		}
+		return code, into[map[string]string](t, text)
+	}
+	if _, d := read(0); !strings.Contains(d["h"], "<h1") || strings.Contains(d["h"], "<script") {
+		t.Error(d)
+	}
+	if _, d := read(1); d["x"] != "<script>1</script>" || d["h"] != "" {
+		t.Error(d)
+	}
+	for _, i := range []int{2, 3} {
+		if code, d := read(i); code != 415 {
+			t.Error(f[i].N, code, d)
+		}
+	}
+	if code, _, _ := surf(t, "GET", hub.URL+f[0].URL+"?text", signedIn(t, hub, "dana"), ""); code != 404 {
+		t.Error("Dana reads a file that was not for them", code)
+	}
 }
 
 func TestTheAppOnAComputerIsTold(t *testing.T) {
@@ -552,6 +587,39 @@ func TestWritingToSomebodyWhoLeft(t *testing.T) {
 	}
 	if code, _ := alex.get("/api/chat?id=renyi"); code != 401 && code != 403 {
 		t.Error(code)
+	}
+}
+
+// Without one of a few, the others would get it in the conversation that is only theirs.
+func TestSomebodyOfAFewLeft(t *testing.T) {
+	mail, h, hub := harbor(t)
+	h.mu.Lock() // with Kim, three are not the whole team
+	h.state.Members = append(h.state.Members, client.Member{User: "kim", Name: "Kim", JoinedAt: time.Now().UTC().Format(time.RFC3339)})
+	h.mu.Unlock()
+	mail.mu.Lock()
+	mail.boxes["kim"] = &postbox{}
+	mail.mu.Unlock()
+	renyi, few := at(t, hub, "renyi", "/"), "g/alex,dana,renyi"
+	if code, text := renyi.ask("/api/send", map[string]any{"id": "n-aaaaaaaa", "c": few, "x": "The three of us"}); code != 200 {
+		t.Fatal(code, text)
+	}
+	if _, err := h.signOut(t.Context(), "alex", ""); err != nil {
+		t.Fatal(err)
+	}
+	mail.mu.Lock()
+	before := len(mail.boxes["dana"].mail)
+	mail.mu.Unlock()
+	if code, text := renyi.ask("/api/send", map[string]any{"id": "n-bbbbbbbb", "c": few, "x": "Now two"}); code != 400 || !strings.Contains(text, "not on the team any more") {
+		t.Error(code, text)
+	}
+	mail.mu.Lock()
+	if len(mail.boxes["dana"].mail) != before {
+		t.Error("Dana got it")
+	}
+	mail.mu.Unlock()
+	_, text := renyi.get("/api/chat?id=" + url.QueryEscape(few))
+	if c := into[news](t, text).chat(few); c == nil || !c.Shut || len(c.Left) != 1 {
+		t.Error(text)
 	}
 }
 

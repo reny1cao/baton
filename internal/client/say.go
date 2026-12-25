@@ -31,7 +31,16 @@ func (b *Baton) into(ctx context.Context, board *Board, talk string, env *Envelo
 		env.To, err = b.everyoneElse(ctx)
 	case isFew:
 		env.In = ""
-		env.To, err = b.stillHere(ctx, strings.Split(few, ","))
+		who := strings.Split(few, ",")
+		if env.To, err = b.stillHere(ctx, who); err != nil {
+			return err
+		}
+		// Without one of them the others would get it in another conversation.
+		for _, u := range b.notMe(who) {
+			if !slices.Contains(env.To, u) {
+				return &Plain{"%s is not on the team any more.", []any{u}}
+			}
+		}
 	case board.room(talk) != nil:
 		who := board.room(talk)
 		if !slices.Contains(who, b.Me()) {

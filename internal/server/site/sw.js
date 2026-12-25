@@ -29,6 +29,8 @@ self.addEventListener('push', (e) => {
   const actions = x.options?.length ? x.options.map((title, i) => ({ action: 'pick' + i, title })) : x.reply ? [{ action: 'reply', type: 'text', title: x.reply, placeholder: x.reply }] : []
   e.waitUntil(Promise.all([
     self.registration.showNotification(n.title, { body: n.body, tag: n.tag, renotify: !!n.tag, lang: n.lang, icon: '@S@/icon-192.png', badge: '@S@/badge.png', data: { ...x, to: n.navigate }, actions }),
+    // How one looks was shown when they were turned on, and is no message
+    x.id && self.registration.getNotifications({ tag: 'on' }).then((all) => all.forEach((n) => n.close())),
     d.app_badge && self.navigator.setAppBadge?.(+d.app_badge).catch(() => {}),
     x.id && fetch('/api/got', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Baton-Me': x.me }, body: JSON.stringify({ id: x.id }) }).catch(() => {}),
   ]))

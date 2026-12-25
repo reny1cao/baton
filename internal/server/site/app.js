@@ -21,7 +21,7 @@ const Baton = (root, host) => {
     undo: line('<path d="M3 12a9 9 0 1 0 9-9 9.750 9.750 0 0 0-6.740 2.740L3 8"/><path d="M3 3v5h5"/>'), eye: line('<path d="M2.062 12.348a1 1 0 0 1 0-.696 10.750 10.750 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.750 10.750 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/>'),
     bad: line('<circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/>'), group: line('<path d="M12 10v6M9 13h6"/><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.900a2 2 0 0 1-1.690-.9L9.600 3.900A2 2 0 0 0 7.930 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>'),
     invite: line('<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6M22 11h-6"/>'), phone: line('<rect x="6" y="2" width="12" height="20" rx="2"/><path d="M12 18h.01"/>'), desk: line('<rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8M12 17v4"/>'),
-    share: line('<path d="M12 2v13M16 6l-4-4-4 4"/><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/>'), off: line('<path d="M12 20h.01M8.500 16.429a5 5 0 0 1 7 0M5 12.859a10 10 0 0 1 5.170-2.690M19 12.859a10 10 0 0 0-2.007-1.523M2 8.820a15 15 0 0 1 4.177-2.643M22 8.820a15 15 0 0 0-11.288-3.764M2 2l20 20"/>'),
+    save: line('<path d="M12 3v12M7 10l5 5 5-5M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>'), share: line('<path d="M12 2v13M16 6l-4-4-4 4"/><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/>'), off: line('<path d="M12 20h.01M8.500 16.429a5 5 0 0 1 7 0M5 12.859a10 10 0 0 1 5.170-2.690M19 12.859a10 10 0 0 0-2.007-1.523M2 8.820a15 15 0 0 1 4.177-2.643M22 8.820a15 15 0 0 0-11.288-3.764M2 2l20 20"/>'),
     doc: line('<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4M9 13h6M9 17h6"/>'),
     team: line('<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M16 3.128a4 4 0 0 1 0 7.744M22 21v-2a4 4 0 0 0-3-3.870"/><circle cx="9" cy="7" r="4"/>'),
     star: line('<path d="M12 2.500c.8 5.400 4.100 8.700 9.500 9.500-5.400.8-8.700 4.100-9.500 9.500-.8-5.400-4.100-8.700-9.500-9.500 5.400-.8 8.700-4.100 9.500-9.500Z"/>'),
@@ -204,6 +204,7 @@ const Baton = (root, host) => {
     // Nobody would answer, and the person could not know why
     const lone = c.k === 'ai' && !linked()
     if (l.length && lone && !c.waiting) days.push(['lone', `<div class="none part"><span>${t('You write here, and nobody reads it yet. Connect the AI on your computer.')}</span>${connect}</div>`])
+    if (l.length && c.shut) days.push(['shut', `<p class="ended">${t('%s is not on the team any more.', esc(new Intl.ListFormat(host.lang).format(c.left ?? [c.n])))}</p>`])
     if (!l.length) days.push(['none', c.waiting ? ghosts() : `<div class="none">${face(c)}<b>${esc(c.n)}</b><span>${c.k === 'ai' ? t('Open Claude Code, Codex or Cursor once on a computer with Baton. It connects by itself and then writes here.') : c.shut ? t('%s is not on the team any more.', esc(c.n)) : c.k === 'group' ? t('%s can see everything here.', esc(names(c))) : t('Only the two of you see what is written here.')}</span>${lone ? connect : ''}</div>`])
     patch(box, days); snug(box); $('.log .say').hidden = !!c.shut
     const net = $('.log .net'); if (net) net.hidden = !off
@@ -275,11 +276,14 @@ const Baton = (root, host) => {
 
   // ---- Writing
   const draft = () => write[cur().id] ??= {}, jot = () => host.keep?.(cur().id, draft())
+  // What is quoted may lie further back than what this page has the next time
+  const cite = (id) => { const m = msgs.get(id), d = draft(); d.re = id; d.q = { f: m.f, ai: m.ai, n: m.n, x: flat(m).slice(0, 300) }; jot(); above(); $('.say textarea').focus() }
+  const quoted = (d) => d.re && (msgs.get(d.re) ?? (d.q && { ...d.q, id: d.re, c: cur().id }))
   const at0 = (el) => { const m = el.value.slice(0, el.selectionStart).match(/(^|[^\w])@([^\s@]*)$/); return m && cur().k === 'group' ? m[2].toLowerCase() : null }
   let picked = 0
   const pickable = (q) => cur().who.filter((u) => u !== me && people[u] && (nm(u).toLowerCase().split(/\s+/).some((w) => w.startsWith(q)) || u.startsWith(q))).slice(0, 5)
   function above() {
-    const el = $('.say textarea'), d = draft(), q = document.activeElement === el ? at0(el) : null, who = q === null ? [] : pickable(q), re = d.re && msgs.get(d.re)
+    const el = $('.say textarea'), d = draft(), q = document.activeElement === el ? at0(el) : null, who = q === null ? [] : pickable(q), re = quoted(d)
     picked = Math.min(picked, Math.max(0, who.length - 1))
     $('.over2').innerHTML = !who.length ? '' : `<div class="up" role="listbox" aria-label="${t('Who do you mean?')}">${who.map((u, i) => `<button type="button" class="it ${i === picked ? 'on' : ''}" role="option" aria-selected="${i === picked}" data-a="name" data-id="${u}">${face(people[u])}<span class="cut">${esc(people[u].n)}</span></button>`).join('')}</div>`
     const h = (re ? `<div class="re">${quote(re)}<button type="button" class="ib" data-a="nore" aria-label="${t('Do not quote it')}">${icon.x}</button></div>` : '') +
@@ -310,7 +314,7 @@ const Baton = (root, host) => {
     const c = cur(), d = draft(), x = (d.x ?? '').trim(); if (!x && !d.files?.length) return
     const el = $('.say textarea')
     delete write[c.id]; el.value = ''; typed()
-    send(c, x, { ...(msgs.has(d.re) ? { re: d.re } : {}), ...(d.files?.length ? { files: d.files } : {}) })
+    send(c, x, { ...(quoted(d) ? { re: d.re, q: d.q } : {}), ...(d.files?.length ? { files: d.files } : {}) })
     el.focus()
   }
 
@@ -341,16 +345,17 @@ const Baton = (root, host) => {
   const bar = (title) => `<header class="bar"><button class="ib glass" data-a="back" aria-label="${t('Back')}">${icon.back}</button><h2 class="cut">${title}</h2></header>`
   const page = (title, h) => `<section class="page" aria-label="${title}">${bar(title)}<div class="scroll"><div class="info">${h}</div></div></section>`
   const person = (u, small = '', tag = 'button', more = '') => `<${tag} class="li" ${tag === 'button' ? `data-a="open" data-id="${u}"` : ''}>${face(people[u] ?? { n: u })}<span class="in"><span class="cut">${esc(people[u]?.n ?? u)}${more}</span>${small ? `<small>${small}</small>` : ''}</span></${tag}>`
+  const there = (kind, arg) => stack.find((p) => p.kind === kind && p.arg === arg)?.el // until an answer comes, the person may be somewhere else
   const views = {
     c: (id) => conversation(chats.get(id)),
     info: (id) => {
       const c = chats.get(id), files = (l) => { const fs = l.filter((m) => !m.gone).flatMap((m) => (m.files ?? []).map((f, i) => [f, i, m.id])).reverse(); return fs.length ? `<h3>${t('Files')}</h3><div class="box">${fs.map(([f, i, m]) => `<div class="li nof">${file(f, i, m)}</div>`).join('')}</div>` : '' }
-      host.files?.(id).then((l) => { l.forEach((m) => found.set(m.id, m)); const b = $('.page .files'); if (b) b.innerHTML = files(l) }).catch(() => {})
+      host.files?.(id).then((l) => { l.forEach((m) => found.set(m.id, m)); const p = there('info', id); if (p) $('.files', p).innerHTML = files(l) }).catch(() => {})
       return page(c.k === 'group' ? t('Project') : esc(c.n), `<div class="head">${face(c)}<b>${esc(c.n)}</b></div>${c.k === 'group' ? `<h3>${t('%d people', c.who.length)}</h3><div class="box">${c.who.filter((u) => u !== me).map((u) => person(u)).join('')}${person(me, '', 'div', t(' (you)'))}</div>` : ''}<div class="files">${files(of(id))}</div>`)
     },
     seenby: (id) => {
       const m = msgs.get(id), box = page(chats.get(m.c).k === 'group' ? t('Seen by') : t('When it was seen'), `<div class="box">${chats.get(m.c).who.filter((u) => u !== me).map((u) => person(u, t('Looking…'), 'div')).join('')}</div>`)
-      host.who(id).then((all) => { const b = $('.page:last-of-type .box'); if (b) b.innerHTML = all.map((w) => person(w.u, w.seen ? t('Seen %s', `${ago(w.seen) ? dayName(w.seen) + ' ' : ''}${clock(w.seen)}`) : w.seen === 0 ? t('Seen') : w.got ? t('Delivered') : t('Not delivered'), 'div')).join('') }).catch(() => {})
+      host.who(id).then((all) => { const p = there('seenby', id); if (p) $('.box', p).innerHTML = all.map((w) => person(w.u, w.seen ? t('Seen %s', `${ago(w.seen) ? dayName(w.seen) + ' ' : ''}${clock(w.seen)}`) : w.seen === 0 ? t('Seen') : w.got ? t('Delivered') : t('Not delivered'), 'div')).join('') }).catch(() => {})
       return box
     },
     project: () => page(t('New project'), `<input class="line" name="project" maxlength="80" placeholder="${t('Project name')}" aria-label="${t('Project name')}" autocomplete="off"><h3>${t('Members')}</h3><div class="box">${Object.keys(people).filter((u) => u !== me).map((u) => `<label class="li">${face(people[u])}<span class="in cut">${esc(people[u].n)}</span><input type="checkbox" value="${u}" checked></label>`).join('')}</div><button class="btn wide" data-a="made" disabled>${t('Create')}</button>`),
@@ -360,6 +365,11 @@ const Baton = (root, host) => {
     ai: () => page(t('Connect my AI'), `<div class="head">${face({ k: 'ai' })}</div><p class="txt mid">${t('Open Claude Code, Codex or Cursor once on a computer with Baton. It connects by itself and then writes here.')}</p>`),
     team: () => page(t('Team and devices'), ''),
     install: () => page(t('Put it on the Home Screen'), `<p class="txt">${t('iPhone only lets an app on the Home Screen show notifications.')}</p><ol class="steps">${/Version\/(\d+)/.exec(navigator.userAgent)?.[1] >= 26 ? `<li>${t('Tap ⋯ at the bottom, then “Share”')}</li><li>${t('Tap “View More”, then “Add to Home Screen”')}</li>` : `<li><span>${t('Tap Share in the browser')}</span>${icon.share}</li><li>${t('Choose “Add to Home Screen”')}</li>`}<li>${t('Open Baton from the Home Screen')}</li></ol>`),
+    doc: (id, i) => {
+      const f = get(id).files[i]
+      host.text(f).then((d) => { const p = there('doc', id); if (p) $('.x', p).outerHTML = d.h ? `<div class="x md">${d.h}</div>` : `<pre class="x">${esc(d.x)}</pre>` }).catch((e) => { if (!there('doc', id)) return; if (e.status) { back(); host.file(f) } else tip(t('Could not reach the team server.')) })
+      return page(esc(f.n), '<div class="x"></div>').replace('</header>', `<button class="ib glass" data-a="save" data-id="${id}" data-i="${i}" aria-label="${t('Save')}">${icon.save}</button></header>`)
+    },
     pic: (id, i) => { const f = get(id).files[i]; return `<section class="page photo" aria-label="${t('Picture')}"><header class="bar"><button class="ib" data-a="back" aria-label="${t('Back')}">${icon.back}</button></header><div class="fit" data-a="back">${f.svg ?? `<img data-a="zoom" src="${esc(f.url)}" alt="${esc(f.n)}">`}</div></section>` },
   }
   const kinds = { invite: 'teammate', device: phone ? 'computer' : 'phone' }
@@ -373,7 +383,7 @@ const Baton = (root, host) => {
   function go(kind, arg, o = {}) {
     shut?.(true)
     if (kind === 'c' && cur()?.id === arg) { if (o.m) jump(o.m); return }
-    leave()
+    leave(); all('.page.out').forEach((e) => e.remove()) // the one that still slides away must not be taken for the new one
     if (wide || kind === 'c') while (stack.length > 1 && (kind === 'c')) stack.pop().el.remove()
     const el = make(views[kind](arg, o.i)), under = stack.at(-1)
     stack.push({ kind, arg, el }); root.append(el)
@@ -446,7 +456,7 @@ const Baton = (root, host) => {
     const c = cur(), s = scroller()
     // Whoever is almost at the end stays at the end
     if (c && s && s.scrollHeight - s.scrollTop - s.clientHeight < 120 && fresh.some((id) => msgs.get(id)?.c === c.id)) pin = true
-    if (c && msgs.get(draft().re)?.gone) { delete draft().re; jot() }
+    if (c && msgs.get(draft().re)?.gone) { delete draft().re; delete draft().q; jot() }
     if (c && touched.has(c.id)) { above(); talk(c); fresh.forEach((id) => { const m = msgs.get(id); if (!mine(m)) $(`.m[data-id="${CSS.escape(id)}"]`)?.classList.add('came') }) }
     list()
   }
@@ -462,6 +472,13 @@ const Baton = (root, host) => {
     found.clear()
     if (stack.at(-1).kind === 'c' && !cur()) back()
     take(d); ready()
+  }
+  // Another window of this browser wrote on what was the same here, or sent it
+  function drafted(id, was, now) {
+    const d = write[id], c = cur(); if (!d || (d.x ?? '') !== (was?.x ?? '')) return
+    Object.assign(d, { x: now?.x ?? '', re: now?.re, q: now?.q })
+    if (c?.id === id) { $('.say textarea').value = d.x; typed() }
+    list()
   }
   const tip = (s) => { $('.tip')?.remove(); const e = make(`<div class="tip" role="status">${esc(s)}</div>`); root.append(e); clearTimeout(wrote); wrote = setTimeout(() => e.remove(), 2200) }
 
@@ -483,7 +500,7 @@ const Baton = (root, host) => {
     clear: () => { const i = $('.home input'); i.value = ''; i.focus(); search() },
     jump: (e) => jump(e.dataset.id), menu: (e) => about(e.dataset.id, os === 'mac' || os === 'win' ? e : $('.b', e.parentNode)),
     unfold: (e) => { pin = false; msgs.get(e.dataset.id).wide = true; talk(cur()) },
-    reply: (e) => { shut(true); draft().re = e.dataset.id; jot(); above(); $('.say textarea').focus() }, nore: () => { delete draft().re; jot(); above(); $('.say textarea').focus() },
+    reply: (e) => { shut(true); cite(e.dataset.id) }, nore: () => { delete draft().re; delete draft().q; jot(); above(); $('.say textarea').focus() },
     copy: (e) => { const m = msgs.get(e.dataset.id); shut(); host.copy(m.x) },
     seenby: (e) => { shut(true); go('seenby', e.dataset.id) },
     unsay: (e) => { const m = msgs.get(e.dataset.id); shut?.(); if (m.wait || m.fail) { take({ drop: [m.id] }); host.drop(m.id); return } take({ msgs: [{ ...m, gone: true, off: true }] }); host.unsay(m) },
@@ -493,7 +510,7 @@ const Baton = (root, host) => {
     pick: (e) => { const m = msgs.get(e.dataset.id); send(chats.get(m.c), m.opts[e.dataset.i], { picks: m.id }) },
     name: (e) => { const el = $('.say textarea'), i = el.selectionStart, head = el.value.slice(0, i).replace(/@[^\s@]*$/, '@' + people[e.dataset.id].n + ' '); el.value = head + el.value.slice(i); el.focus(); el.setSelectionRange(head.length, head.length); typed() },
     attach: () => $('.say input[type=file]').click(), drop: (e) => { draft().files.splice(e.dataset.i, 1); typed() },
-    file: (e) => host.file(get(e.dataset.id).files[e.dataset.i]), pic: (e) => go('pic', e.dataset.id, { i: e.dataset.i }),
+    file: (e) => { const f = get(e.dataset.id).files[e.dataset.i]; if (f.txt) go('doc', e.dataset.id, { i: e.dataset.i }); else host.file(f) }, save: (e) => host.file(get(e.dataset.id).files[e.dataset.i]), pic: (e) => go('pic', e.dataset.id, { i: e.dataset.i }),
     share: async (e) => { spare = null; if (await host.share(e.link, phone) !== 'copied') return; const h = e.innerHTML; e.textContent = t('Copied'); setTimeout(() => { e.innerHTML = h }, 1600) },
     made: async (e) => { const p = e.closest('.page'); e.disabled = true; try { const id = await host.project($('.line', p).value.trim(), all('input:checked', p).map((x) => x.value)); if (stack.at(-1).el === p) go('c', id) } catch (err) { e.disabled = false; tip(err.message) } },
   }
@@ -514,7 +531,7 @@ const Baton = (root, host) => {
   root.addEventListener('load', () => { if (pin) bottom() }, true)
   root.addEventListener('keydown', (ev) => {
     if (ev.isComposing || ev.keyCode === 229) return
-    const k = ev.key, e = ev.target, box = e.closest('.menu,.rows'), names = $('.up [role=option]')
+    const k = shut && ev.key === 'Tab' ? (ev.shiftKey ? 'ArrowUp' : 'ArrowDown') : ev.key, e = ev.target, box = e.closest('.menu,.rows'), names = $('.up [role=option]')
     if (k === 'Escape') { ev.preventDefault(); if (shut) shut(); else if (names) { $('.over2').innerHTML = '' } else if (cur() && draft().re) act.nore(); else if (e.type === 'search' && e.value) act.clear(); else if (stack.length > (wide ? 2 : 1)) back(); else host.hide?.(); return }
     if ((ev.metaKey || ev.ctrlKey) && ['f', 'k'].includes(k)) { ev.preventDefault(); if (stack.length > 1 && !wide) back(); $('.home input').focus(); return }
     if (names && e.matches('textarea')) { const n = all('.up [role=option]').length; if (k === 'ArrowDown' || k === 'ArrowUp') { ev.preventDefault(); picked = (picked + (k === 'ArrowDown' ? 1 : n - 1)) % n; above(); return } if (k === 'Enter' || k === 'Tab') { ev.preventDefault(); act.name(all('.up [role=option]')[picked]); return } }
@@ -538,7 +555,7 @@ const Baton = (root, host) => {
     if (!touch.pull && (Math.abs(dy) > 10 || dx < -8)) { touch = null; return }
     if (dx > 12) { touch.pull = Math.min(64, (dx - 12) * .6); touch.b.style.transform = `translateX(${touch.pull}px)` }
   })
-  const lift = () => { if (!touch) return; clearTimeout(touch.timer); const { b, m, pull } = touch; touch = null; if (!pull) return; b.style.transition = 'transform .2s'; b.style.transform = ''; setTimeout(() => { b.style.transition = '' }, 220); if (pull > 38) { held = true; navigator.vibrate?.(8); draft().re = m.dataset.id; jot(); above(); $('.say textarea').focus() } }
+  const lift = () => { if (!touch) return; clearTimeout(touch.timer); const { b, m, pull } = touch; touch = null; if (!pull) return; b.style.transition = 'transform .2s'; b.style.transform = ''; setTimeout(() => { b.style.transition = '' }, 220); if (pull > 38) { held = true; navigator.vibrate?.(8); cite(m.dataset.id) } }
   root.addEventListener('pointerup', lift); root.addEventListener('pointercancel', lift)
 
   // ---- Start
@@ -554,7 +571,7 @@ const Baton = (root, host) => {
   new MutationObserver(() => { const s = $('.say'); if (s && !s.watched) { s.watched = true; grow.observe(s) } }).observe(root, { childList: true })
   // What somebody will most likely open is there before they do
   const ready = async () => { for (const c of [...chats.values()].filter((c) => c.more && !c.asked).sort((a, b) => !!b.nw.length - !!a.nw.length || at(b) - at(a)).slice(0, 8)) if (!await fill(c)) return }
-  return { take, go, pop, tip, list, count, menu, ready, shut: () => !!shut && (shut(), true), get busy() { return !!cur() && (!!draft().files?.length || performance.now() - typedAt < 5000) }, see: () => { if (cur()) talk(cur()) }, line: (on) => {
+  return { take, go, pop, tip, list, count, menu, ready, shut: () => !!shut && (shut(), true), drafted, get busy() { return Object.values(write).some((d) => d.files?.length) || !!cur() && performance.now() - typedAt < 5000 }, see: () => { if (cur()) talk(cur()) }, line: (on) => {
       const c = cur(), again = on && off; off = !on; list(); if (c) talk(c)
       // What could not be fetched before
       if (again && c?.more && !c.asked) fill(c).then((ok) => { if (ok && cur() === c) talk(c) })

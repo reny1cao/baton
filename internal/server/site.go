@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
@@ -852,6 +853,14 @@ func picture(data []byte) string {
 	return ""
 }
 
+// written are the files that hold nothing but text, as an AI hands them on.
+var written = strings.Fields(".md .markdown .txt .log .csv .tsv .patch .diff .json .yaml .yml .toml .ini .conf .xml .html .css .js .mjs .ts .tsx .jsx .go .py .rb .rs .java .kt .swift .c .h .cpp .cs .php .sh .ps1 .sql")
+
+// readable is true for a file that a page can show as it is. Longer ones are for a program that is made for them.
+func readable(f wire.File) bool {
+	return f.Size <= 300<<10 && slices.Contains(written, strings.ToLower(path.Ext(f.Name)))
+}
+
 // file sends what came with a message. It is a download, for it may be a page with scripts in it. Only pictures can be shown.
 func (h *Hub) file(w http.ResponseWriter, r *http.Request, b *client.Baton, board *client.Board, id, which string) error {
 	m := board.ByID[id]
@@ -871,6 +880,17 @@ func (h *Hub) file(w http.ResponseWriter, r *http.Request, b *client.Baton, boar
 		head.Set("X-Content-Type-Options", "nosniff")
 		head.Set("Cache-Control", "private, max-age=3600")
 		_, _ = w.Write(data)
+		return nil
+	}
+	if r.URL.Query().Has("text") {
+		if !readable(m.Files[n]) || !utf8.Valid(data) {
+			return refuse(415, "This file cannot be shown here.")
+		}
+		out := map[string]string{"x": string(data)}
+		if e := strings.ToLower(path.Ext(m.Files[n].Name)); e == ".md" || e == ".markdown" {
+			out["h"] = string(markdown(string(data)))
+		}
+		answer(w, 200, out)
 		return nil
 	}
 	head.Set("Content-Type", "application/octet-stream")

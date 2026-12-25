@@ -45,7 +45,7 @@ $home2 = "$env:USERPROFILE\.baton"; New-Item $home2 -ItemType Directory -Force |
 for ($i = 0; $i -lt 60; $i++) { try { Hub '/api/team' | Out-Null; break } catch { Start-Sleep 1 } }
 
 # A new Windows has questions of its own, over everything else.
-Get-Process WWAHost, UserOOBEBroker, CloudExperienceHostBroker, wsl, WindowsTerminal -ErrorAction SilentlyContinue | Stop-Process -Force
+Get-Process WWAHost, UserOOBEBroker, CloudExperienceHostBroker, wsl -ErrorAction SilentlyContinue | Stop-Process -Force
 (New-Object -ComObject Shell.Application).MinimizeAll()
 New-Item 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments' -Force | New-ItemProperty -Name Baton.exe -Value '--remote-debugging-port=9333' | Out-Null
 

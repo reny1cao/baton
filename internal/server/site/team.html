@@ -2,7 +2,7 @@
 <h3>{{t "Team"}}</h3>
 <ul class="box">{{range $d.People}}<li class="li">{{template "face" .Face}}<span class="in">{{.Name}}{{if .Face.Me}}{{t " (you)"}}{{end}}{{if .About}}<small>{{.About}}</small>{{end}}</span></li>{{end}}
 {{range $d.Invites}}<li class="li"><span class="av none" aria-hidden="true"></span><span class="in">{{or .Name (t "Open invite")}}<small>{{if .Late}}{{t "invite expired"}}{{else if .Name}}{{t "invited, not here yet"}}{{else}}{{t "not used yet"}}{{end}}</small></span><form method="post" action="/team/invites/{{.User}}" data-sure="{{t "Cancel this invite? The link stops working at once."}}"><button class="link">{{t "Cancel"}}</button></form></li>{{end}}</ul>
-{{if $d.Local}}<p class="txt">{{t $d.Local}}</p>{{else if not .Me.Admin}}<p class="txt">{{t "Only these can invite people:"}} {{$d.Admins}}</p>{{end}}
+{{if and $d.Local .Me.Admin}}<p class="txt">{{t $d.Local}}</p>{{else if not .Me.Admin}}<p class="txt">{{t "Only these can invite people:"}} {{$d.Admins}}</p>{{end}}
 
 <h3>{{t "My devices"}}</h3>
 <ul class="box">{{range $d.Devices}}<li class="li nof"><span class="in">{{.Label}}<small>{{if .This}}{{t "This device"}}{{else}}{{t "added %s" (ago .CreatedAt)}}{{end}}</small></span>{{if not .This}}<form method="post" action="/team/devices/{{.ID}}" data-sure="{{t "Remove %s? It loses access at once." .Label}}"><button class="link">{{t "Remove"}}<span class="sr"> {{.Label}}</span></button></form>{{end}}</li>{{end}}
