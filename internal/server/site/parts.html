@@ -30,4 +30,4 @@
 
 {{define "tongue"}}<form method="post" action="/lang"><input type="hidden" name="to" value="{{if eq .Lang "zh"}}en{{else}}zh{{end}}"><input type="hidden" name="back" value="{{.Path}}"><button class="link" lang="{{if eq .Lang "zh"}}en{{else}}zh-Hans{{end}}">{{if eq .Lang "zh"}}English{{else}}中文{{end}}</button></form>{{end}}
 
-{{define "face"}}<span class="av h{{.Hue}}{{if .Two}} two{{end}}" aria-hidden="true">{{.Initials}}</span>{{end}}
+{{define "face"}}<span class="av h{{.Hue}}{{if .Two}} two{{end}}" aria-hidden="true"><span>{{.Initials}}</span></span>{{end}}

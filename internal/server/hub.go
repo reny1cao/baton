@@ -74,6 +74,7 @@ type spent struct {
 type state struct {
 	Team    string          `json:"team"`
 	Members []client.Member `json:"members"`
+	Left    []client.Member `json:"left,omitempty"`
 	Invites []invite        `json:"invites"`
 	Spent   []spent         `json:"spent,omitempty"`
 	// The password for reading the team's shared record.
@@ -690,7 +691,7 @@ func (h *Hub) api(w http.ResponseWriter, r *http.Request) (any, error) {
 			client.Team
 			// Where the first version of Baton looks for a newer one.
 			Program string `json:"program"`
-		}{client.Team{Name: h.state.Team, Domain: h.o.Domain, Members: slices.Clone(h.state.Members), Version: h.o.Version}, h.shim}
+		}{client.Team{Name: h.state.Team, Domain: h.o.Domain, Members: slices.Clone(h.state.Members), Left: slices.Clone(h.state.Left), Version: h.o.Version}, h.shim}
 		if h.state.Record != "" {
 			t.Record = "/team"
 		}
@@ -931,6 +932,11 @@ func (h *Hub) signOut(ctx context.Context, user, device string) (any, error) {
 	}
 	if device == "" {
 		// The mailbox stays, so the team keeps the history and an admin can restore access.
+		if m := h.member(user); m != nil {
+			gone := *m
+			gone.LeftAt = time.Now().UTC().Format(time.RFC3339)
+			h.state.Left = append(h.state.Left, gone)
+		}
 		h.state.Members = slices.DeleteFunc(h.state.Members, func(m client.Member) bool { return m.User == user })
 		// The invites they made go with them. Whoever should still come gets one from someone who is here.
 		h.state.Invites = slices.DeleteFunc(h.state.Invites, func(i invite) bool { return i.User == user || i.By == user })

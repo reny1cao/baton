@@ -68,7 +68,7 @@ if (join) {
     // § stands for the person who invited.
     const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
     while (walk.nextNode()) walk.currentNode.data = put(put(walk.currentNode.data, /§/, [i.by || '']), /¤/, [i.name || ''])
-    all('[data-fill=faces]', el).forEach((x) => { x.replaceChildren(...people.map((p) => Object.assign(document.createElement('span'), { className: `av h${p.Hue}${p.Two ? ' two' : ''}`, textContent: p.Initials, title: p.Name }))) })
+    all('[data-fill=faces]', el).forEach((x) => { x.replaceChildren(...people.map((p) => { const e = document.createElement('span'), s = document.createElement('span'); e.className = `av h${p.Hue}${p.Two ? ' two' : ''}`; e.title = p.Name; s.textContent = p.Initials; e.append(s); return e })) })
   }
   const enter = async (el, name) => {
     const b = $('.btn', el), oops = $('[data-fill=wrong]', el)
@@ -176,6 +176,7 @@ const bell = (alerts, after) => {
 
 // ---- When something is down, try again by itself
 if ($('[data-again]')) {
+  const h = $('[data-on]'); if (h && navigator.onLine) h.textContent = h.dataset.on
   let wait = 3000
   const again = async () => {
     try { if ((await fetch(location.href, { headers: { Accept: 'text/html' }, cache: 'no-store' })).ok) return location.reload() } catch { /* not yet */ }

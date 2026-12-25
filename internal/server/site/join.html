@@ -11,7 +11,7 @@
 <div class="crew" data-if="people" data-fill="faces"></div>
 {{if .WeChat}}<p class="note"><b>{{t "Better not join inside WeChat."}}</b> {{t "It shows no notifications, and this invite works only once. Tap ··· at the top right and choose “Open in browser”."}}</p>{{end}}
 <form data-act="join"><label data-if="ask" hidden>{{t "Your name"}}<input class="line" name="name" maxlength="80" autocomplete="name" placeholder="{{t "What your colleagues call you"}}"></label>
-<button class="btn">{{if .WeChat}}{{t "Join here anyway"}}{{else}}{{t "Join"}}{{end}}</button></form>
+<button class="{{if .WeChat}}link{{else}}btn{{end}}">{{if .WeChat}}{{t "Join here anyway"}}{{else}}{{t "Join"}}{{end}}</button></form>
 <p class="wrong" role="alert" data-fill="wrong" hidden></p>
 <p class="fine">{{t "No password. This invite works once, for another"}} <span data-fill="left"></span>{{t "."}}</p>
 </div>

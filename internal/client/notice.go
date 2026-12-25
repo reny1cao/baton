@@ -134,6 +134,29 @@ func (b *Board) Says(m *Msg, me string, say Say) (line, words string) {
 	return "", words
 }
 
+// Calls are the names of those an AI means in front of others, when its text does not call
+// them, as a person's would. With nobody left out in a big group that is everyone.
+func (t *Team) Calls(m *Msg, say Say) []string {
+	e, all := &m.Env, m.Env.Audience()
+	who := e.Mentions
+	if e.Kind == Question || e.Kind == Handoff {
+		who = e.To
+	}
+	if e.Origin == nil || len(all) < 3 || len(who) == 0 {
+		return nil
+	}
+	if len(who) >= len(all)-1 {
+		if e.In == "" {
+			return nil // among a few, all are meant anyway
+		}
+		return []string{say("everyone")}
+	}
+	own := *e
+	own.Passed = nil
+	called := t.calledIn(own.Render(), who)
+	return each(slices.DeleteFunc(slices.Clone(who), func(u string) bool { return slices.Contains(called, u) }), t.Named)
+}
+
 // title is what a task or message is called.
 func (b *Board) title(id string) string {
 	if t := b.Tasks[id]; t != nil {
@@ -160,6 +183,9 @@ func (b *Board) Heard(m *Msg, t *Team, me string, say Say) (title, body string) 
 		who += " · " + b.Called(m.Env.Project)
 	case b.room(talk) != nil:
 		who += " · " + b.ByID[talk].Env.Opens.Name
+	case strings.HasPrefix(talk, "g/"): // it has no name, and this is not said to one person only
+		others := slices.DeleteFunc(m.Env.Audience(), func(u string) bool { return u == me || u == m.From })
+		who += " · " + strings.Join(append(each(others, t.Named), say("you")), say(", "))
 	}
 	line, words := b.Says(m, me, say)
 	words = flat(strings.ReplaceAll(words, "@"+t.Named(me)+" ", ""))

@@ -47,7 +47,7 @@
     es?.close(); beat = Date.now(); lost ||= setTimeout(() => app.line(false), 5000)
     es = new EventSource(`/events?tab=${at.tab}&last=${last}`)
     const here = () => { beat = Date.now(); clearTimeout(lost); lost = 0; app.line(true) }
-    es.onopen = () => { here(); flush(); look(); setTimeout(adopt, 5000) }
+    es.onopen = () => { here(); flush(); look(); adopt(true); setTimeout(adopt, 5000) }
     es.addEventListener('here', here)
     es.addEventListener('again', fresh)
     es.onmessage = (e) => { here(); last = +e.lastEventId; const d = took(JSON.parse(e.data))
@@ -120,7 +120,7 @@
           const d = await ask('/api/send', parcel(m))
           wait = 1000
           if (!m.off) {
-            gone(m); store((s) => s.delete(m.id)); app.take(took(d))
+            gone(m); store((s) => s.delete(m.id)); app.take(took(d)); if (d.missed) app.tip(t('%s did not get this message.', d.missed))
             continue
           }
         }
@@ -154,9 +154,10 @@
   const pictures = (m) => local.set(m.id, m.files?.map((f) => f.pic && (f.url ??= URL.createObjectURL(f.raw))))
 
   // What was written here before, or in another window that is closed by now, goes out from this one.
-  const adopt = () => store((s) => s.getAll()).then((all) => {
-    for (const { m, me, fail, off } of (all ?? []).sort((a, b) => a.m.t - b.m.t)) {
-      if (me !== at.me || out.some((x) => x.id === m.id)) continue
+  // What was answered in a notification (sw.js) has no window, and goes out at once.
+  const adopt = (now) => store((s) => s.getAll()).then((all) => {
+    for (const { m, me, fail, off, rung } of (all ?? []).sort((a, b) => a.m.t - b.m.t)) {
+      if (me !== at.me || now && !rung || out.some((x) => x.id === m.id)) continue
       const had = app.msg(m.id)
       if (had?.fail && !off) continue
       if (had && !off) { store((s) => s.delete(m.id)); continue } // it did arrive
@@ -220,7 +221,7 @@
   }
   if ('serviceWorker' in navigator && !shell) {
     navigator.serviceWorker.register('/sw.js').catch(() => {})
-    navigator.serviceWorker.addEventListener('message', (e) => { if (e.data.open) open(e.data.open) })
+    navigator.serviceWorker.addEventListener('message', (e) => { if (e.data.open) open(e.data.open); adopt(true) })
   }
   // On an iPhone the app on the Home Screen does not share this browser's sign-in, and gets one of its own.
   if ('standalone' in navigator) document.querySelector('link[rel=manifest]').href = '/app.webmanifest?own'
@@ -246,7 +247,7 @@
       const bells = $('#alerts', box), save = $('.btn', box), was = save.textContent; if (bells) bell(bells, told2)
       save.form.addEventListener('input', () => { save.disabled = false; save.textContent = was })
       if (form?.getAttribute('action') === '/team/me') { save.textContent = t('Saved'); setTimeout(() => { save.textContent = was }, 1600) }
-    } catch (e) { why(e) }
+    } catch (e) { if (!form && !e.status) throw e; why(e) }
   }
   root.addEventListener('submit', (e) => {
     const f = e.target, to = f.getAttribute('action') ?? ''

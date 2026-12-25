@@ -243,7 +243,7 @@ func (s *server) addTools(to *mcp.Server) {
 			if len(hits) == 0 {
 				return "No message holds all of those words. Try fewer.", nil
 			}
-			return say("Newest first. Open one with read(id).", strings.Join(each(hits, c.team.line), "\n")), nil
+			return say("Newest first. Open one with read(id).", strings.Join(each(hits, c.team.line(board)), "\n")), nil
 		}
 		before := len(board.Msgs)
 		for end := time.Now().Add(time.Duration(in.Wait) * time.Second); time.Now().Before(end) && len(board.Msgs) == before; {
@@ -331,7 +331,7 @@ func (s *server) addTools(to *mcp.Server) {
 		if answer.Env.Origin == nil {
 			later = mayBeLater
 		}
-		return say(asData, c.team.quoted(answer), later), c.mailbox.Mark(c, []*Msg{answer}, heardKeyword)
+		return say(asData, c.team.quote(board, answer), later), c.mailbox.Mark(c, []*Msg{answer}, heardKeyword)
 	})
 
 	addTool(s, to, sends, "tell", "Tell teammates something", "Let one teammate, several or everyone know something that needs no answer: a greeting, thanks, \"it is live\", \"I am away on Friday\". They are notified once, and nobody is reminded of it.", nil, func(c *call, in tellInput) (string, error) {
@@ -342,7 +342,7 @@ func (s *server) addTools(to *mcp.Server) {
 		return fmt.Sprintf("Sent to %s (%s).", c.team.names(env.To), env.ID), nil
 	})
 
-	addTool(s, to, sends, "reply", "Reply", "Answer a question, or add to a message or task. An answer goes to who asked. What is added to the user's own message goes to whoever got that message. What is added to a task goes to those who work on it.", nil, func(c *call, in replyInput) (string, error) {
+	addTool(s, to, sends, "reply", "Reply", "Answer a question, or add to a message or task. An answer goes where it was asked: to that person, or, when they asked in a group, to everyone in it. inbox and read say which. To answer only the person who asked in a group, use tell. What is added to the user's own message goes to whoever got that message. What is added to a task goes to those who work on it.", nil, func(c *call, in replyInput) (string, error) {
 		if in.Decline {
 			env, err := c.decline(c, in.ID, in.Body, in.packet("Details"), c.from(in.Files...))
 			if err != nil {
@@ -385,7 +385,7 @@ func (s *server) addTools(to *mcp.Server) {
 		if env.In != Everyone {
 			who = c.team.names(env.To)
 		}
-		return say(fmt.Sprintf("Shared with %s in %s (%s).", who, Slug(in.Project), env.ID), notPushed(env, "The team")), nil
+		return say(fmt.Sprintf("Shared with %s in %s (%s).", who, c.where(env, in.Project), env.ID), notPushed(env, "The team")), nil
 	})
 
 	addTool(s, to, marks, "project", "Project view", "Everything about one project: each person's research, who has not contributed, the current design and its reviews, tasks and open questions. Without a name, lists projects. Start here to combine research.", nil, func(c *call, in projectInput) (string, error) {
@@ -396,9 +396,9 @@ func (s *server) addTools(to *mcp.Server) {
 			}
 			return board.projectList(), err
 		}
-		p := board.Projects[Slug(in.Name)]
-		if p == nil {
-			return "", fmt.Errorf("No project %q. Known projects:\n%s", in.Name, board.projectList())
+		p, err := board.known(in.Name, c.Me(), c.team)
+		if err != nil {
+			return "", err
 		}
 		s, shown := c.team.project(board, p, c.Me())
 		_ = c.mailbox.Mark(c, shown, heardKeyword)
@@ -415,7 +415,7 @@ func (s *server) addTools(to *mcp.Server) {
 		if err != nil {
 			return "", err
 		}
-		return fmt.Sprintf("Assigned in %s:\n%s", Slug(in.Project), strings.Join(each(env.Tasks, func(t Task) string {
+		return fmt.Sprintf("Assigned in %s:\n%s", c.where(env, in.Project), strings.Join(each(env.Tasks, func(t Task) string {
 			reviewer := "none: you are the only person on the team"
 			if t.Reviewer != "" {
 				reviewer = c.team.Named(t.Reviewer)
@@ -445,7 +445,7 @@ func (s *server) addTools(to *mcp.Server) {
 	})
 
 	addTool(s, to, sends, "pick_up", "Continue someone's work", "Find a teammate's unfinished work: open tasks, last checkpoints and handoffs, unanswered questions. Then claim one, so nobody does it twice and they are told. Also use it to accept a handoff.", nil, func(c *call, in pickUpInput) (string, error) {
-		who, err := c.Person(c, in.Person)
+		who, left, err := c.whose(c, in.Person)
 		if err != nil {
 			return "", err
 		}
@@ -464,6 +464,9 @@ func (s *server) addTools(to *mcp.Server) {
 			if t := board.Tasks[in.Claim]; t != nil {
 				return "It is now the user's task, and the team was told.\n" + c.team.task(board, t), nil
 			}
+			if left {
+				return fmt.Sprintf("The user has it now. %s is not on the team any more, so nobody there can correct what you understood. Go through it with the user.", who.Name), nil
+			}
 			return fmt.Sprintf("The user has it now. %s got what you understood, and may correct it.", c.team.Named(board.ByID[in.Claim].From)), nil
 		}
 		board, err := c.Board(c)
@@ -471,7 +474,9 @@ func (s *server) addTools(to *mcp.Server) {
 			return "", err
 		}
 		u, asked := board.unfinished(who.User, c.Me(), in.Topic), ""
-		if in.Ask {
+		if in.Ask && left {
+			asked = who.Name + " is not on the team any more, and cannot be asked for a handoff."
+		} else if in.Ask {
 			q := question{to: who.User, wants: "handoff", text: "Please hand over your unfinished work" + map[bool]string{true: " on " + in.Topic}[in.Topic != ""] + " so it can be continued."}
 			if len(u.Tasks) > 0 {
 				q.about = u.Tasks[len(u.Tasks)-1].ID
@@ -486,7 +491,7 @@ func (s *server) addTools(to *mcp.Server) {
 			asked = fmt.Sprintf("Asked %s for a handoff (%s). It will show in inbox.", who.Name, env.ID)
 		}
 		others := list("Already continued by someone else:", each(u.ContinuedByOther, func(m *Msg) string {
-			return c.team.line(m) + " | " + c.team.Named(board.taken[m.Env.ID].From)
+			return c.team.line(board)(m) + " | " + c.team.Named(board.taken[m.Env.ID].From)
 		}))
 		if len(u.Tasks)+len(u.Msgs) == 0 {
 			none := "Nothing unfinished from " + who.Name
@@ -494,7 +499,7 @@ func (s *server) addTools(to *mcp.Server) {
 				none += fmt.Sprintf(" about %q", in.Topic)
 			}
 			none += " was shared with the user."
-			if asked == "" {
+			if asked == "" && !left {
 				none += " Use request_handoff to ask for it."
 			}
 			return say(none, others, asked), nil
@@ -509,17 +514,24 @@ func (s *server) addTools(to *mcp.Server) {
 		_ = c.mailbox.Mark(c, shown, heardKeyword)
 		return say(asData,
 			part("Open tasks", each(u.Tasks, func(t *TaskNow) string {
-				return c.team.task(board, t) + "\n" + strings.Join(each(t.History, c.team.quoted), "\n")
+				return c.team.task(board, t) + "\n" + strings.Join(each(t.History, c.team.quoted(board)), "\n")
 			})),
-			part("Last checkpoints and handoffs", each(u.Msgs, c.team.quoted)),
-			part("Questions "+who.Name+" is still waiting on", each(u.Questions, c.team.quoted)),
+			part("Last checkpoints and handoffs", each(u.Msgs, c.team.quoted(board))),
+			part("Questions "+who.Name+" is still waiting on", each(u.Questions, c.team.quoted(board))),
 			others, asked, "Take one over with pick_up(person, claim: id, understood: …)."), nil
 	})
 }
 
+// where is the name of the project that something went to.
+func (c *call) where(env *Envelope, asked string) string { return first(env.Project, oneLine(asked)) }
+
 // stillWaits says how a handoff gets off the user's list.
 func (c *call) stillWaits(m *Msg) string {
-	return fmt.Sprintf("This stays in the user's inbox, and %s sees that it is waiting, until the user takes it or says no. To start on it: pick_up(person: %q, claim: %q, understood: …). If the user will not do it: reply(id: %q, body, decline: true).", c.team.Named(m.From), m.From, m.Env.ID, m.Env.ID)
+	sees := fmt.Sprintf(", and %s sees that it is waiting,", c.team.Named(m.From))
+	if c.team.gone(m.From) != nil {
+		sees = " (" + c.team.Named(m.From) + " is not on the team any more)"
+	}
+	return fmt.Sprintf("This stays in the user's inbox%s until the user takes it or says no. To start on it: pick_up(person: %q, claim: %q, understood: …). If the user will not do it: reply(id: %q, body, decline: true).", sees, m.From, m.Env.ID, m.Env.ID)
 }
 
 // notPushed warns the sender about work that the reader cannot get.

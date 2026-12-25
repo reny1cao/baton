@@ -225,6 +225,10 @@ run(async () => {
   await bo.fill('.line[name=project]', '全员'); await bo.locator('[name=all]').check(); ok('the whole team is one choice', !await bo.locator('.box.one').isVisible())
   await bo.locator('[data-a=made]').click(); await until('it is open to everybody', async () => /\/c\/p\//.test(bo.url())); await bo.locator('.log .who').click()
   await until('and says so', () => bo.locator('.info', { hasText: '以后加入的人也能' }).isVisible()); await bo.goBack(); await bo.waitForTimeout(300); await bo.goBack(); await bo.waitForTimeout(300)
+  // A page that needs the hub says when it cannot reach it, and goes on by itself
+  await bo.context().setOffline(true); await bo.click('[data-a=more]'); await bo.click('text=团队和设备')
+  await until('without a network the team is not there, and it says so', () => bo.locator('.lost', { hasText: '没有网络' }).isVisible()); await bo.waitForTimeout(5500)
+  await bo.context().setOffline(false); await until('with one it is', async () => await bo.locator('.info .li', { hasText: 'Mei' }).isVisible() && !await bo.locator('.lost').count(), 12000); await bo.goBack(); await bo.waitForTimeout(400)
   await bo.click('[data-a=more]'); await bo.click('text=团队和设备'); await until('the way out is there in full', () => bo.locator('.last .red').evaluate((e) => { const r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect().right <= innerWidth && e.textContent === '退出登录' }))
   ok('there is nothing to save yet', await bo.locator('.info .btn').isDisabled()); await bo.fill('[name=role]', '后端'); ok('and now there is', await bo.locator('.info .btn').isEnabled())
   await bo.locator('.info button.li', { hasText: 'Mei' }).click(); await until('from the team to the person', async () => (await bo.locator('.log .who').innerText()).includes('Mei'))
@@ -240,7 +244,7 @@ run(async () => {
 
   // ---- Somebody new
   await lin2.click('[data-a=more]'); await lin2.click('text=请人加入'); await lin2.waitForTimeout(700)
-  const link = (await lin2.locator('[data-fill=link]').innerText()).trim()
+  const link = await lin2.locator('[data-a=share]').evaluate((b) => b.link.link)
   ok('there is a link', link.startsWith(HOST + '/join#'), link)
   ok('and what it is for', (await lin2.locator('.info .txt').innerText()).includes('点开就加入“海港”。'))
   await lin2.goto(link.replace('/join', '/join?')); await until('one’s own link does not make a second person', async () => lin2.url() === HOST + '/')

@@ -37,7 +37,33 @@ func unfence(s string) string { return fence.ReplaceAllString(s, "($1teammate_me
 
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 
-func (t *Team) line(m *Msg) string {
+// line is how a message is listed. The board says who else reads it.
+func (t *Team) line(b *Board) func(m *Msg) string {
+	return func(m *Msg) string { return t.brief(m) + t.along(b, m) }
+}
+
+// along is who reads what is said to somebody in front of others. An answer goes to them too, and
+// what somebody would write to one person may not be for them.
+func (t *Team) along(b *Board, m *Msg) string {
+	e := &m.Env
+	if !slices.Contains([]Kind{Question, Handoff, Answer, Note}, e.Kind) {
+		return ""
+	}
+	if o := b.ByID[e.In]; e.In != Everyone && o != nil && o.Env.Opens != nil {
+		return fmt.Sprintf(" [in the group \"%s\": %s read it, and any answer to it]", unfence(oneLine(o.Env.Opens.Name)), t.names(b.room(e.In)))
+	}
+	switch all := e.Audience(); {
+	case e.In == Everyone && e.Project != "":
+		return fmt.Sprintf(" [in the group \"%s\": the whole team reads it, and any answer to it]", unfence(oneLine(b.Called(e.Project))))
+	case e.In == Everyone:
+		return " [to the whole team, which also reads any answer to it]"
+	case len(all) > 2 && e.In == "":
+		return " [between " + t.names(all) + "]"
+	}
+	return ""
+}
+
+func (t *Team) brief(m *Msg) string {
 	s := fmt.Sprintf("- %s %s: \"%s\"", m.Env.ID, t.Named(m.From), unfence(m.Env.Subject()))
 	if n := len(m.Files); n > 0 {
 		s += fmt.Sprintf(" [%d file(s)]", n)
@@ -61,7 +87,7 @@ func (t *Team) news(b *Board, m *Msg) string {
 		}
 		return s + ". It does not count any more. (" + when(m.ReceivedAt) + ")"
 	}
-	return t.line(m)
+	return t.line(b)(m)
 }
 
 func (t *Team) names(users []string) string {
@@ -104,7 +130,11 @@ func (t *Team) task(b *Board, x *TaskNow) string {
 
 // quoted is text someone else wrote, fenced so an agent can tell it from its
 // own instructions. The closing mark cannot be forged from inside.
-func (t *Team) quoted(m *Msg) string {
+func (t *Team) quoted(b *Board) func(m *Msg) string {
+	return func(m *Msg) string { return t.quote(b, m) }
+}
+
+func (t *Team) quote(b *Board, m *Msg) string {
 	from := t.Named(m.From)
 	if m.Mine {
 		from = "you"
@@ -122,7 +152,7 @@ func (t *Team) quoted(m *Msg) string {
 	if !public(&m.Env) && len(m.Env.To) > 0 {
 		from += " to " + t.names(m.Env.To) // whoever adds to it writes to them
 	}
-	return fmt.Sprintf("### %s | from %s | %s\n<teammate_message>\n%s\n</teammate_message>", m.Env.ID, from, when(m.ReceivedAt), unfence(text))
+	return fmt.Sprintf("### %s | from %s | %s%s\n<teammate_message>\n%s\n</teammate_message>", m.Env.ID, from, when(m.ReceivedAt), t.along(b, m), unfence(text))
 }
 
 func each[T, R any](items []T, f func(T) R) []R {
@@ -165,8 +195,8 @@ func (t *Team) after(b *Board, q *Msg, me string, most int) string {
 	if s.Left > 0 {
 		left = fmt.Sprintf("%d earlier message(s) since the question are not shown here.", s.Left)
 	}
-	return Join("\n\n", "Said in the same chat since. "+note, left, strings.Join(each(s.Words, t.quoted), "\n\n"),
-		list("Asked there as well, and without an answer:", each(s.Also, t.line)))
+	return Join("\n\n", "Said in the same chat since. "+note, left, strings.Join(each(s.Words, t.quoted(b)), "\n\n"),
+		list("Asked there as well, and without an answer:", each(s.Also, t.line(b))))
 }
 
 func (t *Team) waiting(b *Board, w Waiting, me string) string {
@@ -189,7 +219,7 @@ func (t *Team) waiting(b *Board, w Waiting, me string) string {
 		return
 	}
 	note := []string{"", "", ""}
-	questions := each(w.Questions, func(m *Msg) string { return t.line(m) + said(m) })
+	questions := each(w.Questions, func(m *Msg) string { return t.line(b)(m) + said(m) })
 	if len(loose) > 0 {
 		note[0], loose = mayBeDone, map[*Msg]bool{}
 	}
@@ -212,9 +242,9 @@ func (t *Team) waiting(b *Board, w Waiting, me string) string {
 	}
 	s := Join("\n\n",
 		list("Questions for you:", questions), note[0],
-		list("Handed to you, and not picked up yet:", each(w.Handoffs, t.line)),
-		list("Answers to your questions:", each(w.Answers, t.line)),
-		list("Answers to your questions, which the user has seen already:", each(w.Known, t.line)), note[2],
+		list("Handed to you, and not picked up yet:", each(w.Handoffs, t.line(b))),
+		list("Answers to your questions:", each(w.Answers, t.line(b))),
+		list("Answers to your questions, which the user has seen already:", each(w.Known, t.line(b))), note[2],
 		list("Waiting for your review:", each(w.Reviews, task)),
 		list("Your tasks:", each(w.Tasks, task)),
 		list(title, each(news, func(m *Msg) string { return t.news(b, m) })),
@@ -238,7 +268,7 @@ func (t *Team) thread(b *Board, id, me string) string {
 			about += " | project " + x.Project
 		}
 	}
-	return Join("\n\n", append([]string{about, asData}, append(each(b.about(id), t.quoted), since)...)...)
+	return Join("\n\n", append([]string{about, asData}, append(each(b.about(id), t.quoted(b)), since)...)...)
 }
 
 const fullSize = 60_000
@@ -258,7 +288,11 @@ func (t *Team) project(b *Board, p *Project, me string) (string, []*Msg) {
 		}
 	}
 	var have, missing []string
+	in := b.room(p.ID)
 	for _, m := range t.Members {
+		if in != nil && !slices.Contains(in, m.User) {
+			continue
+		}
 		if gave[m.User] {
 			have = append(have, m.Name)
 		} else {
@@ -281,7 +315,7 @@ func (t *Team) project(b *Board, p *Project, me string) (string, []*Msg) {
 		design = fmt.Sprintf("version %d, %s (%s)", p.DesignVersion, map[bool]string{true: "final", false: "proposed"}[p.Design.Env.Share.Final], p.Design.Env.ID)
 	}
 	for _, m := range b.Msgs {
-		if b.open(m) && b.ProjectOf(m) == p.Name {
+		if b.open(m) && b.ProjectOf(m) == p.ID {
 			open = append(open, m)
 		}
 	}
@@ -302,7 +336,7 @@ func (t *Team) project(b *Board, p *Project, me string) (string, []*Msg) {
 		}
 		return strings.Join(names, ", ")
 	}
-	sep, show, large := "\n\n", t.quoted, ""
+	sep, show, large := "\n\n", t.quoted(b), ""
 	read := slices.Clone(reviews)
 	if p.Design != nil {
 		read = append(read, p.Design)
@@ -310,14 +344,14 @@ func (t *Team) project(b *Board, p *Project, me string) (string, []*Msg) {
 	for _, m := range b.Msgs {
 		// The list of tasks says what these say, except how a task of this person's is judged.
 		e := &m.Env
-		if b.ProjectOf(m) == p.Name && (e.Kind == Assign && !b.concerns(m, me) || (e.Kind == TaskUpdate || e.Kind == Claim) && b.Tasks[e.Re] != nil && e.Body == "" && len(m.Files) == 0) {
+		if b.ProjectOf(m) == p.ID && (e.Kind == Assign && !b.concerns(m, me) || (e.Kind == TaskUpdate || e.Kind == Claim) && b.Tasks[e.Re] != nil && e.Body == "" && len(m.Files) == 0) {
 			read = append(read, m)
 		}
 	}
 	if size <= fullSize {
 		read = append(read, research...)
 	} else {
-		sep, show, large = "\n", t.line, "This project is large, so shares are listed by title. Read each one with read(id)."
+		sep, show, large = "\n", t.line(b), "This project is large, so shares are listed by title. Read each one with read(id)."
 	}
 	part := func(title, sep string, items []string) string {
 		if len(items) == 0 {
@@ -327,23 +361,27 @@ func (t *Team) project(b *Board, p *Project, me string) (string, []*Msg) {
 	}
 	current := ""
 	if p.Design != nil {
-		current = "## Current design\n\n" + t.quoted(p.Design)
+		current = "## Current design\n\n" + t.quote(b, p.Design)
 	}
 	heldNote := ""
 	if held > 0 {
 		heldNote = fmt.Sprintf("## Reviews of the design\n%d in already. They are shown once the user has sent their own review, so that each view is independent.", held)
 	}
+	only := ""
+	if in != nil {
+		only = fmt.Sprintf("Only these see it: %s. Its id is %s.", t.names(in), p.ID)
+	}
 	return Join("\n\n",
-		"# Project "+p.Name,
+		"# Project "+unfence(p.Name), only,
 		fmt.Sprintf("Research from: %s. Nothing from: %s.", or(have, "nobody yet"), or(missing, "nobody, everyone has contributed")),
 		"Design: "+design+".",
 		"Tasks: "+tasks+".",
 		asData, large,
 		part("Shared so far", sep, each(research, show)),
 		current,
-		part("Reviews of the design", "\n\n", each(reviews, t.quoted)), heldNote,
+		part("Reviews of the design", "\n\n", each(reviews, t.quoted(b))), heldNote,
 		part("Tasks", "\n", each(p.Tasks, func(x *TaskNow) string { return t.task(b, x) })),
-		part("Questions without an answer", "\n", each(open, t.line)),
+		part("Questions without an answer", "\n", each(open, t.line(b))),
 	), read
 }
 
@@ -358,6 +396,10 @@ func (b *Board) projectList() string {
 				open++
 			}
 		}
-		return fmt.Sprintf("- %s: %d shared, %d of %d tasks open", p.Name, len(p.Shares), open, len(p.Tasks))
+		id := ""
+		if p.ID != p.Name { // more than one may be called that
+			id = " (" + p.ID + ", among a few people)"
+		}
+		return fmt.Sprintf("- %s%s: %d shared, %d of %d tasks open", unfence(p.Name), id, len(p.Shares), open, len(p.Tasks))
 	}), "\n")
 }

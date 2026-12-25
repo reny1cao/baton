@@ -43,7 +43,7 @@ const Baton = (root, host) => {
   }
   const face = (o) => {
     const l = letters(o.n, o.k === 'group')
-    return `<span class="av h${o.h ?? 7} ${o.k === 'group' ? 'g' : ''} ${l.length > 1 ? 'two' : ''}" aria-hidden="true">${esc(l)}</span>`
+    return `<span class="av h${o.h ?? 7} ${o.k === 'group' ? 'g' : ''} ${l.length > 1 ? 'two' : ''}" aria-hidden="true"><span>${esc(l)}</span></span>`
   }
 
   // ---- Times
@@ -57,7 +57,7 @@ const Baton = (root, host) => {
   // ---- What is known
   const get = (id) => msgs.get(id) ?? found.get(id), nm = (u) => people[u]?.n ?? u
   const mine = (m) => m.f === me
-  const name = (m) => m.f === me ? (m.ai ? t('My AI') : t('You')) : m.ai ? t('%s’s AI', nm(m.f)) : people[m.f]?.n ?? m.n ?? m.f
+  const name = (m) => m.f === me ? (m.ai ? t('My AI') : t('You')) : m.ai ? t('%s’s AI', people[m.f]?.n ?? m.n ?? m.f) : people[m.f]?.n ?? m.n ?? m.f
   // A message in one line. What an AI wrote has signs in it that are not meant to be read.
   const bare = (h) => { const x = document.createElement('template'); x.innerHTML = h.replace(/<\/(p|li|h\d|pre|td|blockquote)>|<br>/g, '$& '); return x.content.textContent }
   const flat = (m) => {
@@ -98,11 +98,15 @@ const Baton = (root, host) => {
     had.forEach((e) => e.remove())
   }
 
+  const calm = () => matchMedia('(prefers-reduced-motion:reduce)').matches
+  // That there is no connection, and whether that is the network here or the team's server
+  const why = () => navigator.onLine === false ? t('No network') : t('Can’t reach the team server')
+  const cut = (net) => { if (!net) return; net.hidden = !off; if (off) $('span', net).textContent = why() }
+
   // ---- The list
   const row = (c) => {
     const m = last(c), d = (write[c.id] ??= host.kept?.(c.id) ?? {}).x?.trim(), on = wide && stack.some((p) => p.kind === 'c' && p.arg === c.id)
-    const text = d ? `<em>${t('[Draft]')}</em> ${esc(d.replace(/\s+/g, ' '))}` : !m ? '' :
-      (c.named?.length ? `<em>${t('[@You]')}</em> ` : '') + (mine(m) && !m.gone ? (m.fail ? `<em>${t('[Not sent]')}</em> ` : tick[state(m)]) : '') + (!m.gone && (mine(m) ? m.ai : c.k === 'group') ? esc(name(m)) + t(': ') : '') + tight(esc(m.at?.includes(me) ? flat(m).replace('@' + nm(me), '').trim() : flat(m)))
+    const text = (c.named?.length ? `<em>${t('[@You]')}</em> ` : '') + (d ? `<em>${t('[Draft]')}</em> ${esc(d.replace(/\s+/g, ' '))}` : !m ? '' : (mine(m) && !m.gone ? (m.fail ? `<em>${t('[Not sent]')}</em> ` : tick[state(m)]) : '') + (!m.gone && (mine(m) ? m.ai : c.k === 'group') ? esc(name(m)) + t(': ') : '') + tight(esc(m.at?.includes(me) ? flat(m).replace('@' + nm(me), '').trim() : flat(m))))
     return `<button class="row ${c.nw.length && loud(c) ? 'new' : ''} ${on ? 'on' : ''}" data-a="open" data-id="${esc(c.id)}">${face(c)}<span class="in"><span class="a"><b class="cut">${esc(c.n)}</b>${m ? `<time>${when(m.t)}</time>` : ''}</span><span class="z"><span class="pv cut">${text}</span>${c.nw.length ? `<span class="n ${loud(c) ? '' : 'calm'}" aria-label="${t('%d unread', c.nw.length)}">${c.nw.length > 99 ? '99+' : c.nw.length}</span>` : ''}</span></span></button>`
   }
   const hello = () => { const h = host.hello?.(); return h ? `<div class="card"><span>${esc(h.text)}</span><button class="ib" data-a="later" aria-label="${t('Not now')}" title="${t('Not now')}">${icon.x}</button><button class="btn" data-a="hello">${esc(h.button)}</button></div>` : '' }
@@ -110,7 +114,7 @@ const Baton = (root, host) => {
     const box = $('.home .rows'); if (!box) return
     const q = $('.home input')?.value.trim(), net = $('.home .net')
     const cs = [...chats.values()].sort((a, b) => at(b) - at(a))
-    net.hidden = !off
+    cut(net)
     host.count?.(count(), cs.filter((c) => c.nw.length).map((c) => c.id))
     // In a conversation, that somebody wrote in another one
     const c = cur(), there = $('.log .cnt'), n = count() - (c && loud(c) ? c.nw.length : 0); if (there) there.textContent = n > 99 ? '99+' : n || ''
@@ -118,15 +122,21 @@ const Baton = (root, host) => {
     const before = phone ? null : new Map(all('.row', box).map((e) => [e.dataset.id, e.offsetTop]))
     const h = hello(), alone = !cs.some((c) => c.k === 'person')
     patch(box, [...(h ? [['hello', h]] : []), ...cs.map((c) => [c.id, row(c)]), ...(alone ? [['alone', `<div class="none part"><b>${t('It’s only you here so far')}</b><span>${t('Once a colleague joins, you can write to each other and hand work over here.')}</span>${host.invites === false ? '' : `<button class="btn" data-a="page" data-id="invite">${t('Invite someone')}</button>`}</div>`]] : [])])
-    before?.forEach((y, id) => { const e = all('.row', box).find((e) => e.dataset.id === id), d = y - e?.offsetTop; if (d) e.animate?.([{ transform: `translateY(${d}px)` }, { transform: 'none' }], { duration: 220, easing: 'cubic-bezier(.2,0,0,1)' }) })
+    before?.forEach((y, id) => { const e = all('.row', box).find((e) => e.dataset.id === id), d = y - e?.offsetTop; if (d && !calm()) e.animate?.([{ transform: `translateY(${d}px)` }, { transform: 'none' }], { duration: 220, easing: 'cubic-bezier(.2,0,0,1)' }) })
   }
   const home = () => {
-    const find = `<div class="find"><label>${icon.find}<input type="search" placeholder="${t('Search')}" aria-label="${t('Search')}" enterkeyhint="search" autocomplete="off"><button class="ib" data-a="clear" aria-label="${t('Clear')}" hidden>${icon.x}</button></label></div>`, more = `<button class="ib ${os === 'ios' ? 'glass' : ''}" data-a="more" aria-label="${t('More')}" aria-haspopup="menu">${icon.more}</button>`, net = `<p class="net" role="status" hidden>${icon.off}${t('No network')}</p>`
+    const find = `<div class="find"><label>${icon.find}<input type="search" placeholder="${t('Search')}" aria-label="${t('Search')}" enterkeyhint="search" autocomplete="off"><button class="ib" data-a="clear" aria-label="${t('Clear')}" hidden>${icon.x}</button></label></div>`, more = `<button class="ib ${os === 'ios' ? 'glass' : ''}" data-a="more" aria-label="${t('More')}" aria-haspopup="menu">${icon.more}</button>`, net = `<p class="net" role="status" hidden>${icon.off}<span></span></p>`
     return `<section class="page home" aria-label="Baton"><header class="bar top">${phone ? `<h1>Baton</h1>${more}` : find + more}</header>${phone ? '' : net}<div class="scroll">${phone ? `${os === 'ios' ? '<h1 class="big">Baton</h1>' : ''}${find}${net}` : ''}<div class="rows"></div></div></section>`
   }
 
   // ---- Search
-  const marked = (s, q) => { const i = s.toLowerCase().indexOf(q.toLowerCase()); return i < 0 ? esc(s) : (i > 12 ? '…' + esc(s.slice(i - 8, i)) : esc(s.slice(0, i))) + `<mark>${esc(s.slice(i, i + q.length))}</mark>` + esc(s.slice(i + q.length)) }
+  const marked = (s, q) => {
+    const i = s.toLowerCase().indexOf(q.toLowerCase()), whole = /[\p{Script=Latin}\d]/u
+    // What stands before it is cut where a word begins
+    let lead = i > 12 ? [...s.slice(0, i)].slice(-8).join('') : ''
+    if (lead && whole.test(s[i - lead.length - 1])) lead = lead.replace(/^[\p{Script=Latin}\d]+/u, '')
+    return i < 0 ? esc(s) : (i > 12 ? '…' + esc(lead) : esc(s.slice(0, i))) + `<mark>${esc(s.slice(i, i + q.length))}</mark>` + esc(s.slice(i + q.length))
+  }
   let asked = 0, again = null
   async function search() {
     const input = $('.home input'), q = input.value.trim(), box = $('.home .rows'), mineNow = ++asked
@@ -136,9 +146,9 @@ const Baton = (root, host) => {
     const draw = (all, off, hits = all?.map((m) => msgs.get(m.id) ?? m).filter((m) => !m.gone)) => patch(box, [
       ...cs.map((c) => [c.id, row(c)]),
       ...(hits?.length ? [['sec', `<p class="sec">${t('Messages')}</p>`]] : []),
-      ...(hits ?? []).map((m) => { const c = chats.get(m.c), hit = [flat(m), m.x, ...(m.files ?? []).map((f) => f.n)].find((s) => s?.toLowerCase().includes(q.toLowerCase())) ?? flat(m); return ['m' + m.id, `<button class="row" data-a="hit" data-id="${m.id}">${face(c)}<span class="in"><span class="a"><b class="cut">${esc(c.n)}</b><time>${when(m.t)}</time></span><span class="z"><span class="pv cut">${c.k === 'group' || mine(m) ? esc(name(m)) + t(': ') : ''}${marked(hit.replace(/^\[[^\]]*\] /, '').replace(/\s+/g, ' '), q)}</span></span></span></button>`] }),
+      ...(hits ?? []).map((m) => { const c = chats.get(m.c), hit = [flat(m), m.h ? bare(m.h) : m.x, ...(m.files ?? []).map((f) => f.n)].find((s) => s?.toLowerCase().includes(q.toLowerCase())) ?? flat(m); return ['m' + m.id, `<button class="row" data-a="hit" data-id="${m.id}">${face(c)}<span class="in"><span class="a"><b class="cut">${esc(c.n)}</b><time>${when(m.t)}</time></span><span class="z"><span class="pv cut">${c.k === 'group' || mine(m) ? esc(name(m)) + t(': ') : ''}${marked(hit.replace(/^\[[^\]]*\] /, '').replace(/\s+/g, ' '), q)}</span></span></span></button>`] }),
       ...(hits && !hits.length && !cs.length ? [['none', `<div class="none part"><b>${t('Nothing found')}</b><span>${t('No person, project, message or file has “%s” in it.', esc(q))}</span></div>`]] : []),
-      ...(off ? [['off', `<p class="sec">${t('Without a network, only names are searched.')}</p>`]] : []),
+      ...(off ? [['off', `<p class="sec">${t('Without a connection, only names are searched.')}</p>`]] : []),
     ])
     draw(); again = draw
     const hits = (await host.find(q).catch(() => null))?.filter((m) => chats.has(m.c))
@@ -192,9 +202,9 @@ const Baton = (root, host) => {
       its.push([m.id, bubble(m, c, !joined(l[i - 1], m), !joined(m, l[i + 1])), null, mine(m) && !m.gone ? ticks(m) : undefined])
     })
     if (l.length && c.shut) days.push(['shut', `<p class="ended">${t('%s is not on the team any more.', esc(new Intl.ListFormat(host.lang).format(c.left ?? [c.n])))}</p>`])
-    if (!l.length) days.push(['none', c.waiting ? ghosts() : `<div class="none">${face(c)}<b>${esc(c.n)}</b><span>${c.shut ? t('%s is not on the team any more.', esc(c.n)) : c.k === 'group' ? (open(c) ? t('The whole team can read this, also who joins later.') : t('%s can see everything here.', esc(names(c)))) : t('Only the two of you see what is written here.')}</span></div>`])
+    if (!l.length) days.push(['none', c.waiting ? ghosts() : `<div class="none">${face(c)}<b>${esc(c.n)}</b><span>${c.shut ? t('%s is not on the team any more.', esc(c.n)) : c.k === 'group' ? (open(c) ? t('The whole team can read this, including anyone who joins later.') : t('%s can see everything here.', esc(names(c)))) : t('Only the two of you see what is written here.')}</span></div>`])
     patch(box, days); snug(box); $('.log .say').hidden = !!c.shut
-    const net = $('.log .net'); if (net) net.hidden = !off
+    cut($('.log .net'))
     if (pin) { bottom(); if (early(c)) return }
     if (!still) see()
   }
@@ -214,17 +224,19 @@ const Baton = (root, host) => {
   // A bubble is as wide as its longest line. A style sheet cannot say that: where the time finds
   // no room beside the last line, the bubble would be as wide as can be.
   function snug(box) {
+    // Nor how wide it will be, before the picture in it is there
+    for (const i of all('.pic img[width]', box)) i.parentNode.style.setProperty('--w', i.getAttribute('width') + 'px')
     const todo = all('.run>.x', box).filter((x) => x.fits !== root.clientWidth && (!x.matches('.md') || [...x.children].every((e) => e.tagName === 'P')))
     for (const x of todo) { x.style.width = ''; x.fits = root.clientWidth }
     const widths = todo.map((x) => {
       const parts = x.matches('.md') ? [...x.children] : [x], left = x.getBoundingClientRect().left, r = document.createRange()
       const lines = parts.flatMap((p) => { r.selectNodeContents(p); return [...r.getClientRects()] }), low = Math.max(...lines.map((q) => q.bottom))
       const longest = Math.max(...lines.map((q) => q.right)) - left, last = Math.max(...lines.filter((q) => q.bottom > low - 6).map((q) => q.right)) - left + parseFloat(getComputedStyle(parts.at(-1), '::after').width)
-      return [Math.max(longest, last <= x.clientWidth + 1 ? last : 0), x.clientWidth]
+      return [Math.max(longest, last <= x.getBoundingClientRect().width + .1 ? last : 0), x.clientWidth]
     })
     todo.forEach((x, i) => { const [w, was] = widths[i]; if (w > 0 && w < was - 1) x.style.width = Math.ceil(w) + 1 + 'px' })
   }
-  const conversation = (c) => `<section class="page log" aria-label="${esc(c.n)}"><header class="bar"><button class="ib glass" data-a="back" aria-label="${t('Back')}">${icon.back}<span class="cnt"></span></button><button class="who glass" data-a="page" data-id="info" data-of="${esc(c.id)}">${face(c)}<span><b class="cut">${esc(c.n)}</b>${c.k === 'group' ? `<small class="cut">${esc(c.who.filter((u) => u !== me).map(nm).concat(t('You')).join(t(', ')))}</small>` : ''}</span></button></header><p class="net" role="status" hidden>${icon.off}${t('No network')}</p><div class="scroll" tabindex="-1"><div class="msgs" role="log" aria-label="${t('Messages')}"></div></div><footer class="say"${c.shut ? ' hidden' : ''}><button class="low" data-a="low" aria-label="${t('To the newest')}" hidden>${icon.down}<span class="n" hidden></span></button><div class="over2"></div><form><button type="button" class="ib add ${os === 'ios' ? 'glass' : ''}" data-a="attach" aria-label="${t('Add a photo or file')}">${icon.add}</button><div class="tx ${os === 'ios' ? 'glass' : ''}" data-a="write"><div class="with"></div><textarea rows="1" placeholder="${t('Message')}" aria-label="${t('Message')}" enterkeyhint="${phone ? 'enter' : 'send'}"></textarea></div><button class="send" aria-label="${t('Send')}" disabled>${icon.send}</button></form><input type="file" multiple hidden></footer></section>`
+  const conversation = (c) => `<section class="page log" aria-label="${esc(c.n)}"><header class="bar"><button class="ib glass" data-a="back" aria-label="${t('Back')}">${icon.back}<span class="cnt"></span></button><button class="who glass" data-a="page" data-id="info" data-of="${esc(c.id)}">${face(c)}<span><b class="cut">${esc(c.n)}</b>${c.k === 'group' ? `<small class="cut">${esc(c.who.filter((u) => u !== me).map(nm).concat(t('You')).join(t(', ')))}</small>` : ''}</span></button></header><p class="net" role="status" hidden>${icon.off}<span></span></p><div class="scroll" tabindex="-1"><div class="msgs" role="log" aria-label="${t('Messages')}"></div></div><footer class="say"${c.shut ? ' hidden' : ''}><button class="low" data-a="low" aria-label="${t('To the newest')}" hidden>${icon.down}<span class="n" hidden></span></button><div class="over2"></div><form><button type="button" class="ib add ${os === 'ios' ? 'glass' : ''}" data-a="attach" aria-label="${t('Add a photo or file')}">${icon.add}</button><div class="tx ${os === 'ios' ? 'glass' : ''}" data-a="write"><div class="with"></div><textarea rows="1" placeholder="${t('Message')}" aria-label="${t('Message')}" enterkeyhint="${phone ? 'enter' : 'send'}"></textarea></div><button class="send" aria-label="${t('Send')}" disabled>${icon.send}</button></form><input type="file" multiple hidden></footer></section>`
   const cur = () => { const p = stack.at(-1); return p?.kind === 'c' ? chats.get(p.arg) : null }
   const scroller = () => stack.at(-1)?.kind === 'c' ? $('.scroll', stack.at(-1).el) : null
   const bottom = (smooth) => { const s = scroller(); s?.scrollTo({ top: s.scrollHeight, behavior: smooth ? 'smooth' : 'instant' }) }
@@ -339,16 +351,16 @@ const Baton = (root, host) => {
     info: (id) => {
       const c = chats.get(id), files = (l) => { const fs = l.filter((m) => !m.gone).flatMap((m) => (m.files ?? []).map((f, i) => [f, i, m.id])).reverse(); return fs.length ? `<h3>${t('Files')}</h3><div class="box">${fs.map(([f, i, m]) => `<div class="li nof">${file(f, i, m)}</div>`).join('')}</div>` : '' }
       host.files?.(id).then((l) => { l.forEach((m) => found.set(m.id, m)); const p = there('info', id); if (p) $('.files', p).innerHTML = files(l) }).catch(() => {})
-      return page(c.k === 'group' ? t('Project') : t('Chat info'), `<div class="head">${face(c)}<b>${esc(c.n)}</b>${people[id]?.a ? `<span>${esc(people[id].a)}</span>` : ''}</div>${c.k === 'group' ? `<h3>${t('%d people', c.who.length)}</h3><div class="box">${c.who.filter((u) => u !== me).map((u) => person(u)).join('')}${person(me, '', 'div', t(' (you)'))}</div>${open(c) ? `<p class="txt under">${t('The whole team can read this, also who joins later.')}</p>` : ''}` : ''}<div class="files">${files(of(id))}</div>`)
+      return page(c.k === 'group' ? t('Project') : t('Chat info'), `<div class="head">${face(c)}<b>${esc(c.n)}</b>${people[id]?.a ? `<span>${esc(people[id].a)}</span>` : ''}</div>${c.k === 'group' ? `<h3>${t('%d people', c.who.length)}</h3><div class="box">${c.who.filter((u) => u !== me).map((u) => person(u)).join('')}${person(me, '', 'div', t(' (you)'))}</div>${open(c) ? `<p class="txt under">${t('The whole team can read this, including anyone who joins later.')}</p>` : ''}` : ''}<div class="files">${files(of(id))}</div>`)
     },
     seenby: (id) => {
       const m = msgs.get(id), box = page(chats.get(m.c).k === 'group' ? t('Seen by') : t('When it was seen'), `<div class="box">${chats.get(m.c).who.filter((u) => u !== me).map((u) => person(u, t('Looking…'), 'div')).join('')}</div>`)
       host.who(id).then((all) => { const p = there('seenby', id); if (p) $('.box', p).innerHTML = all.map((w) => person(w.u, w.seen ? t('Seen %s', `${ago(w.seen) ? dayName(w.seen) + ' ' : ''}${clock(w.seen)}`) : w.seen === 0 ? t('Seen') : w.got ? t('Delivered') : t('Not delivered'), 'div')).join('') }).catch(() => {})
       return box
     },
-    project: () => page(t('New project'), `<input class="line" name="project" maxlength="80" placeholder="${t('Project name')}" aria-label="${t('Project name')}" autocomplete="off"><h3>${t('Members')}</h3><div class="box"><label class="li"><span class="in">${t('The whole team')}<small>${t('Also who joins later')}</small></span><input type="checkbox" name="all"></label></div><div class="box one">${Object.keys(people).filter((u) => u !== me).map((u) => `<label class="li">${face(people[u])}<span class="in cut">${esc(people[u].n)}</span><input type="checkbox" value="${u}"></label>`).join('')}</div><button class="btn wide" data-a="made" disabled>${t('Create')}</button>`),
-    invite: () => page(t('Invite someone'), `<p class="txt">${t('Send them this link. Whoever opens it joins %s. It works once, for 48 hours.', esc(host.team))}</p><div class="box"><div class="li nof"><span class="in cut" data-fill="link">…</span></div></div><button class="btn wide" data-a="share" disabled>${phone ? icon.share + t('Send the link') : icon.copy + t('Copy the link')}</button>`),
-    device: () => phone ? page(t('Add a computer'), `<p class="txt">${t('Open this link on the computer and you are signed in there. It works once, for an hour.')}</p><div class="box"><div class="li nof"><span class="in cut" data-fill="link">…</span></div></div><button class="btn wide" data-a="share" disabled>${icon.share}${t('Send the link')}</button>`) :
+    project: () => page(t('New project'), `<input class="line" name="project" maxlength="80" placeholder="${t('Project name')}" aria-label="${t('Project name')}" autocomplete="off"><h3>${t('Members')}</h3><div class="box"><label class="li"><span class="in">${t('The whole team')}<small>${t('Including anyone who joins later')}</small></span><input type="checkbox" name="all"></label></div><div class="box one">${Object.keys(people).filter((u) => u !== me).map((u) => `<label class="li">${face(people[u])}<span class="in cut">${esc(people[u].n)}</span><input type="checkbox" value="${u}"></label>`).join('')}</div><button class="btn wide" data-a="made" disabled>${t('Create')}</button>`),
+    invite: () => page(t('Invite someone'), `<p class="txt">${t('Send them this link. Whoever opens it joins %s. It works once, for 48 hours.', esc(host.team))}</p><button class="btn wide" data-a="share" disabled>${phone ? icon.share + t('Send the link') : icon.copy + t('Copy the link')}</button>`),
+    device: () => phone ? page(t('Add a computer'), `<p class="txt">${t('Open this link on the computer and you are signed in there. It works once, for an hour.')}</p><button class="btn wide" data-a="share" disabled>${icon.share}${t('Send the link')}</button>`) :
       page(t('Add a phone'), `<div data-fill="qr"></div><p class="txt mid">${t('Point the phone’s camera at it and you are signed in there. It works once, for an hour.')}</p>`),
     team: () => page(t('Team and devices'), ''),
     install: () => page(t('Put it on the Home Screen'), `<p class="txt">${t('iPhone only lets an app on the Home Screen show notifications.')}</p><ol class="steps">${/Version\/(\d+)/.exec(navigator.userAgent)?.[1] >= 26 ? `<li>${t('Tap ⋯ at the bottom, then “Share”')}</li><li>${t('Tap “View More”, then “Add to Home Screen”')}</li>` : `<li><span>${t('Tap Share in the browser')}</span>${icon.share}</li><li>${t('Choose “Add to Home Screen”')}</li>`}<li>${t('Open Baton from the Home Screen')}</li></ol>`),
@@ -369,10 +381,13 @@ const Baton = (root, host) => {
     if (!spare) spared = Date.now()
     return spare ??= host.link(kinds[kind]).catch((e) => { spare = null; throw e })
   }
-  const linked = (kind, el) => link(kind).then((l) => { const f = $('[data-fill=link]', el), b = $('[data-a=share]', el), q = $('[data-fill=qr]', el); if (f) { f.textContent = l.link; b.disabled = false; b.link = l } if (q) q.innerHTML = `<svg class="qr" viewBox="0 0 ${l.size} ${l.size}" role="img" aria-label="${t('QR code')}"><path d="${l.qr}"/></svg>` }).catch((e) => { const b = $('.info', el); if (e.status && b) b.innerHTML = `<p class="txt mid">${esc(e.message)}</p>`; else tip(t('Could not reach the team server.')) })
+  const linked = (kind, el) => link(kind).then((l) => { missing(el, false); const b = $('[data-a=share]', el), q = $('[data-fill=qr]', el); if (b) { b.disabled = false; b.link = l } if (q) q.innerHTML = `<svg class="qr" viewBox="0 0 ${l.size} ${l.size}" role="img" aria-label="${t('QR code')}"><path d="${l.qr}"/></svg>` }).catch((e) => { const b = $('.info', el); if (e.status && b) b.innerHTML = `<p class="txt mid">${esc(e.message)}</p>`; else missing(el, true) })
+  // A page that needs the hub says so when it cannot reach it, and goes on when it can again
+  const missing = (el, yes) => { $('.lost', el)?.remove(); if (yes) $('.info', el)?.append(make(`<p class="txt mid lost" role="status">${t('%s. This goes on by itself once there is a connection.', why())}</p>`)) }
+  const filled = ({ kind, el }) => { if (kinds[kind]) linked(kind, el); else if (kind === 'team') host.about(el).then(() => missing(el, false), () => missing(el, true)) }
 
   // ---- Going from page to page
-  const quiet = () => wide || matchMedia('(prefers-reduced-motion:reduce)').matches
+  const quiet = () => wide || calm()
   const leave = () => { const c = cur(); if (c) { mark = null; asked++ } }
   function go(kind, arg, o = {}) {
     shut?.(true)
@@ -385,8 +400,7 @@ const Baton = (root, host) => {
     if (!o.still && !quiet()) { el.classList.add('in'); under?.el.classList.add('away'); el.addEventListener('animationend', (e) => { if (e.target === el) { el.classList.remove('in'); under?.el.classList.remove('away'); cover() } }) } else cover()
     if (kind === 'c') enter(chats.get(arg), o)
     else { el.tabIndex = -1; (!phone && $('.line', el) || el).focus({ preventScroll: true }) }
-    if (kind === 'team') host.about(el)
-    if (kinds[kind]) linked(kind, el)
+    filled(stack.at(-1))
     list()
   }
   const cover = () => stack.forEach((p, i) => p.el.classList.toggle('under', i < stack.length - 1 && !(wide && i === 0)))
@@ -565,6 +579,7 @@ const Baton = (root, host) => {
   return { take, go, pop, tip, list, count, menu, ready, shut: () => !!shut && (shut(), true), drafted, get busy() { return Object.values(write).some((d) => d.files?.length) || !!cur() && performance.now() - typedAt < 5000 }, see: () => { if (cur()) talk(cur()) }, line: (on) => {
       const c = cur(), again = on && off; off = !on; list(); if (c) talk(c)
       // What could not be fetched before
+      if (again) stack.filter((p) => $('.lost', p.el)).forEach(filled)
       if (again && c?.more && !c.asked) fill(c).then((ok) => { if (ok && cur() === c) talk(c) })
     }, anew, get place() { const c = cur(); return { c: c?.id ?? '', to: c?.asked ? of(c.id).find((m) => !m.wait && !m.fail)?.id ?? '' : '' } }, get at() { const p = stack.at(-1); return { kind: p.kind, arg: p.arg } }, get unsent() { return [...msgs.values()].filter((m) => m.wait || m.fail) }, msg: (id) => msgs.get(id), has: (id) => chats.has(id),
     // What there is to read when this is opened without a connection

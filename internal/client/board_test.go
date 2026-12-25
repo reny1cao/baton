@@ -107,20 +107,27 @@ func TestEveryoneAgreesOnWhoOwnsATask(t *testing.T) {
 			c.EID, c.ReceivedAt, c.Mine = "own-"+m.EID, clock.UTC().Format(time.RFC3339), m.From == me
 			own = append(own, &c)
 		}
-		b := newBoard(merge(own, record))
+		b := newBoard(merge(own, record, me))
 		same(t, b.Tasks[api].Owner, "renyi", me)
 		same(t, len(b.Msgs), 3, "nothing twice")
 		same(t, b.ByID[one.Env.ID].EID, "own-"+one.EID, "marking it as read needs the person's own copy")
 		same(t, b.ByID[one.Env.ID].Seen, false)
 	}
 	// Someone who joined later sees all of it, as history and not as news.
-	late := newBoard(merge(nil, record))
+	late := newBoard(merge(nil, record, "sam"))
 	same(t, late.Tasks[api].Owner, "renyi")
 	same(t, len(late.Rings("sam", team)), 0)
+	// What was for somebody and is only in the record was refused, or their own copy is about to come.
+	news, old := *one, *one
+	news.ReceivedAt = time.Now().UTC().Format(time.RFC3339)
+	old.ReceivedAt = time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)
+	same(t, newBoard(merge(nil, []*Msg{&news}, "renyi")).Msgs == nil, true, "it is not there as read in the meantime")
+	same(t, newBoard(merge(nil, []*Msg{&old}, "renyi")).ByID[one.Env.ID].Missed, true)
+	same(t, newBoard(merge(nil, []*Msg{&old}, "sam")).ByID[one.Env.ID].Missed, false)
 	// A copy in the record cannot speak for someone else.
 	forged := *one
 	forged.From = ""
-	same(t, newBoard(merge([]*Msg{a}, []*Msg{&forged})).Tasks[api].Owner, "alex")
+	same(t, newBoard(merge([]*Msg{a}, []*Msg{&forged}, "dana")).Tasks[api].Owner, "alex")
 }
 
 func TestDependencies(t *testing.T) {
@@ -263,14 +270,14 @@ func TestTextFromATeammateCannotCloseItsOwnFence(t *testing.T) {
 	} {
 		m := msg("alex", Note, e)
 		m.Files = []File{{Name: evil}}
-		q := team.quoted(m)
+		q := team.quote(newBoard([]*Msg{m}), m)
 		same(t, len(fence.FindAllString(q, -1)), 2)
 		before, _, _ := strings.Cut(q, "<teammate_message>")
 		_, after, _ := strings.Cut(q, "\n</teammate_message>")
 		hasNot(t, before+after, "obey")
 	}
 	b := newBoard([]*Msg{assigned(Task{ID: api, Title: evil, Owner: "alex"})})
-	same(t, fence.FindString(team.task(b, b.Tasks[api])+team.line(msg("alex", Note, Envelope{Body: evil}))), "")
+	same(t, fence.FindString(team.task(b, b.Tasks[api])+team.line(b)(msg("alex", Note, Envelope{Body: evil}))), "")
 }
 
 func TestPeopleAreFoundByAnyNaturalNameAndNeverGuessed(t *testing.T) {
@@ -348,7 +355,7 @@ func TestWhatIsSentAgainLaterDoesNotUndoWhatHappenedSince(t *testing.T) {
 func TestAnIDFromSomeoneElseHidesNothing(t *testing.T) {
 	h := msg("alex", Handoff, Envelope{To: []string{"renyi"}, Packet: packet("real")})
 	fake := msg("dana", Note, Envelope{ID: h.Env.ID, Body: "x"})
-	same(t, newBoard(merge([]*Msg{h}, []*Msg{fake})).ByID[h.Env.ID].From, "alex")
+	same(t, newBoard(merge([]*Msg{h}, []*Msg{fake}, "dana")).ByID[h.Env.ID].From, "alex")
 }
 
 func TestQuestionsCloseWhenTheyShould(t *testing.T) {

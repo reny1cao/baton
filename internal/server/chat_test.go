@@ -137,6 +137,55 @@ func (p *page) listen(until func(news) bool) (all news) {
 	return
 }
 
+// Whoever did not get a message has not seen it, however far they read after that, and its writer is told.
+func TestNotEverybodyGotIt(t *testing.T) {
+	s, _, hub := harbor(t)
+	renyi, dana := at(t, hub, "renyi", "/"), at(t, hub, "dana", "/")
+	s.mu.Lock()
+	s.full = map[string]bool{"dana": true}
+	s.mu.Unlock()
+	code, text := renyi.ask("/api/send", map[string]any{"id": "n-aaaaaaaa", "c": "@team", "x": "Not before Monday"})
+	if n := into[news](t, text); code != 200 || n.Missed != "Dana" || n.line("n-aaaaaaaa") == nil {
+		t.Fatal(code, text)
+	}
+	s.mu.Lock()
+	s.full = nil
+	s.mu.Unlock()
+	renyi.ask("/api/send", map[string]any{"id": "n-bbbbbbbb", "c": "@team", "x": "See you"})
+	if code, text := dana.ask("/api/seen", map[string]any{"c": "@team", "ids": []string{"n-bbbbbbbb"}}); code != 200 {
+		t.Fatal(code, text)
+	}
+	who := func(id string) (got, seen bool) {
+		_, text := renyi.get("/api/who?id=" + id)
+		for _, w := range into[struct{ Who []reach }](t, text).Who {
+			if w.U == "dana" {
+				return w.Got, w.Seen != nil
+			}
+		}
+		t.Fatal(text)
+		return
+	}
+	if got, seen := who("n-aaaaaaaa"); got || seen {
+		t.Error("it is not with Dana", got, seen)
+	}
+	if got, seen := who("n-bbbbbbbb"); !got || !seen {
+		t.Error("this one is", got, seen)
+	}
+	// `baton resend` brings it after all.
+	s.mu.Lock()
+	for _, p := range s.boxes["renyi"].mail {
+		if strings.Contains(p.data, "n-aaaaaaaa") {
+			s.put("dana", &post{box: "inbox", from: "renyi", data: p.data, arrived: true})
+			break
+		}
+	}
+	s.mu.Unlock()
+	dana.ask("/api/seen", map[string]any{"c": "@team", "ids": []string{"n-aaaaaaaa"}})
+	if got, seen := who("n-aaaaaaaa"); !got || !seen {
+		t.Error("Dana has looked at it now", got, seen)
+	}
+}
+
 func TestTwoPeopleWriteToEachOther(t *testing.T) {
 	_, _, hub := harbor(t)
 	renyi := at(t, hub, "renyi", "/")

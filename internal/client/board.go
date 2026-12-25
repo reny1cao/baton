@@ -57,6 +57,7 @@ func (t *TaskNow) involved() []string {
 }
 
 type Project struct {
+	ID     string // its Slug, or the message that opened it for a few people
 	Name   string
 	Shares []*Msg
 	Tasks  []*TaskNow
@@ -167,23 +168,27 @@ func byTime(at func(*Msg) string) func(a, b *Msg) int {
 	}
 }
 
-// ProjectOf is the project that a message belongs to, by its Slug. One among a few people is
-// named only where they opened it, so that no message carries the name to anybody else.
+// ProjectOf is the project that a message belongs to, by its Slug. One among a few people goes by
+// the message that opened it: only that has its name, so that nobody else hears of it, and it may
+// be called like another one.
 func (b *Board) ProjectOf(m *Msg) string {
-	if o := b.ByID[m.Env.In]; o != nil && o.Env.Opens != nil {
-		return Slug(o.Env.Opens.Name)
+	if o := b.ByID[m.Env.In]; o != nil && o.Env.Opens != nil && m.Env.In != Everyone {
+		return o.Env.ID
 	}
 	return m.Env.Project
 }
 
-func (b *Board) project(name string) *Project {
-	if name == "" {
+func (b *Board) project(id string) *Project {
+	if id == "" {
 		return nil
 	}
-	p := b.Projects[name]
+	p := b.Projects[id]
 	if p == nil {
-		p = &Project{Name: name}
-		b.Projects[name] = p
+		p = &Project{ID: id, Name: id}
+		if o := b.ByID[id]; o != nil && o.Env.Opens != nil {
+			p.Name = oneLine(o.Env.Opens.Name)
+		}
+		b.Projects[id] = p
 		b.projects = append(b.projects, p)
 	}
 	return p
@@ -256,10 +261,11 @@ func (b *Board) apply(m *Msg) {
 			if spec.Reviewer == spec.Owner {
 				spec.Reviewer = ""
 			}
-			t := &TaskNow{Task: spec, Project: b.ProjectOf(m), AssignedBy: from, State: Open, History: []*Msg{m}, owners: []string{spec.Owner}}
+			t := &TaskNow{Task: spec, AssignedBy: from, State: Open, History: []*Msg{m}, owners: []string{spec.Owner}}
 			b.Tasks[spec.ID] = t
 			b.tasks = append(b.tasks, t)
 			if p != nil {
+				t.Project = p.Name
 				p.Tasks = append(p.Tasks, t)
 			}
 		}

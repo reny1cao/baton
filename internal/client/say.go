@@ -58,6 +58,27 @@ func (b *Baton) into(ctx context.Context, board *Board, talk string, env *Envelo
 	return err
 }
 
+// intoGroup addresses a message to everyone in a project's conversation.
+func (b *Baton) intoGroup(ctx context.Context, board *Board, project string, env *Envelope) error {
+	t, err := b.Team(ctx)
+	if err != nil {
+		return err
+	}
+	talk, err := board.group(project, b.Me(), t)
+	if err != nil {
+		return err
+	}
+	return b.into(ctx, board, talk, env)
+}
+
+// few is true for what somebody calls a project among a few people.
+func (b *Board) few(project, me string) bool {
+	return slices.ContainsFunc(b.Msgs, func(m *Msg) bool {
+		o := m.Env.Opens
+		return o != nil && (m.Env.ID == project || Slug(o.Name) == Slug(project)) && slices.Contains(b.room(m.Env.ID), me)
+	})
+}
+
 // stillHere is who of these is on the team now, without this person.
 func (b *Baton) stillHere(ctx context.Context, users []string) ([]string, error) {
 	t, err := b.Team(ctx)
@@ -69,15 +90,69 @@ func (b *Baton) stillHere(ctx context.Context, users []string) ([]string, error)
 	}), nil
 }
 
-// group is the conversation of a project: the one that was opened for a few
-// people, if this person is in such a one, and otherwise the whole team's.
-func (b *Board) group(project, me string) string {
-	for _, m := range slices.Backward(b.Msgs) {
-		if o := m.Env.Opens; o != nil && Slug(o.Name) == Slug(project) && slices.Contains(b.room(m.Env.ID), me) {
-			return m.Env.ID
+// group is the conversation of a project, by what somebody calls it: one that was opened for a
+// few people, or the whole team's, which need not exist yet. It never guesses between two.
+func (b *Board) group(project, me string, t *Team) (string, error) {
+	if id, ok := strings.CutPrefix(project, "p/"); ok {
+		return "p/" + Slug(id), nil
+	}
+	project = oneLine(project)
+	team := "p/" + Slug(project)
+	var like, same []string
+	found := func(id, name string) {
+		if like = append(like, id); strings.EqualFold(name, project) {
+			same = append(same, id)
 		}
 	}
-	return "p/" + Slug(project)
+	for _, m := range b.Msgs {
+		if o := m.Env.Opens; o != nil && slices.Contains(b.room(m.Env.ID), me) {
+			if m.Env.ID == project {
+				return project, nil
+			}
+			if Slug(o.Name) == Slug(project) {
+				found(m.Env.ID, o.Name)
+			}
+		}
+	}
+	if b.ofTeam(Slug(project)) {
+		found(team, b.Called(Slug(project)))
+	}
+	if len(same) > 0 {
+		like = same
+	}
+	switch len(like) {
+	case 0:
+		return team, nil
+	case 1:
+		return like[0], nil
+	}
+	return "", fmt.Errorf("There are %d projects that this could be. Nothing was done. Ask the user which one, and give its id instead of the name:\n%s", len(like), strings.Join(each(like, func(id string) string {
+		who, name := "the whole team", b.Called(strings.TrimPrefix(id, "p/"))
+		if in := b.room(id); in != nil {
+			who, name = t.names(in), b.ByID[id].Env.Opens.Name
+		}
+		return fmt.Sprintf("- %s \"%s\": %s", id, unfence(oneLine(name)), who)
+	}), "\n"))
+}
+
+// known is a project that there is, by what somebody calls it.
+func (b *Board) known(project, me string, t *Team) (*Project, error) {
+	id, err := b.group(project, me, t)
+	if err != nil {
+		return nil, err
+	}
+	p := b.Projects[strings.TrimPrefix(id, "p/")]
+	if p == nil {
+		return nil, fmt.Errorf("No project %q. Known projects:\n%s", project, b.projectList())
+	}
+	return p, nil
+}
+
+// ofTeam is true for a project in which something was said in front of the whole team.
+func (b *Board) ofTeam(slug string) bool {
+	return slug != "" && slices.ContainsFunc(b.Msgs, func(m *Msg) bool {
+		return m.From != "" && m.Env.Project == slug && public(&m.Env)
+	})
 }
 
 // among addresses a message to one person in front of the others in a conversation.
@@ -187,14 +262,14 @@ func (b *Baton) Begin(ctx context.Context, name string, whole bool, people []str
 	if !whole && (len(people) == 0 || slices.ContainsFunc(people, func(u string) bool { return !slices.Contains(all, u) })) {
 		return "", errors.New("Choose who is in it.")
 	}
-	had := board.group(name, b.Me())
 	if t, err := b.Team(ctx); err != nil {
 		return "", err
 	} else if slices.ContainsFunc(board.Talks(b.Me(), t), func(x *Talk) bool { return x.Kind == Group && strings.EqualFold(x.Name, name) }) {
 		return "", &Plain{"There is a project called %s already.", []any{name}}
 	}
-	if had != "p/"+Slug(name) || board.Projects[Slug(name)] != nil {
-		return "", &Plain{"There is a project called %s already.", []any{name}}
+	had := "p/" + Slug(name)
+	if whole && board.ofTeam(Slug(name)) { // it may be written another way, such as C++ and C#
+		return "", &Plain{"There is a project called %s already.", []any{board.Called(Slug(name))}}
 	}
 	env := Envelope{Kind: Note, Opens: &Opening{Name: name}, Body: "New project: " + name}
 	if whole {

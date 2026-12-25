@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"hash/crc32"
+	"html"
 	"html/template"
 	"image"
 	_ "image/gif"
@@ -15,11 +16,14 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/reny1cao/baton/internal/client"
 	"github.com/reny1cao/baton/internal/jmap"
@@ -97,14 +101,29 @@ type quoted struct {
 	F     string `json:"f"`
 	AI    bool   `json:"ai,omitempty"`
 	X     string `json:"x"`
+	N     string `json:"n,omitempty"`
 	Title string `json:"title,omitempty"`
 	Gone  bool   `json:"gone,omitempty"`
+}
+
+var ends, tags = regexp.MustCompile(`</(p|li|h\d|pre|td|blockquote)>|<br>`), regexp.MustCompile(`<[^>]+>`)
+
+// says is whether these words can be read in it. The signs in what an AI wrote cannot, nor who wrote it.
+func (y *line) says(words string) bool {
+	text := y.X
+	if y.H != "" {
+		text = html.UnescapeString(tags.ReplaceAllString(ends.ReplaceAllString(y.H, " "), ""))
+	}
+	text = strings.ToLower(y.Title + " " + text + " " + strings.Join(each(y.Files, func(f attached) string { return f.N }), " "))
+	return !slices.ContainsFunc(strings.Fields(strings.ToLower(words)), func(w string) bool { return !strings.Contains(text, w) })
 }
 
 type news struct {
 	People []person `json:"people,omitempty"`
 	Chats  []chat   `json:"chats,omitempty"`
 	Msgs   []line   `json:"msgs"`
+	// Who did not get what was just sent, though others did.
+	Missed string `json:"missed,omitempty"`
 }
 
 // looking is one person's conversations at one moment.
@@ -206,7 +225,8 @@ func (l *looking) chat(x *client.Talk) chat {
 		c.New = append(c.New, m.Env.ID)
 		if x.Kind == client.Group && (small || l.b.Calls(m, l.me())) {
 			c.Hits = append(c.Hits, m.Env.ID)
-			if slices.Contains(m.Env.Mentions, l.me()) || slices.Contains(m.Env.To, l.me()) && (m.Env.Kind == wire.Question || m.Env.Kind == wire.Handoff) {
+			if slices.Contains(m.Env.Mentions, l.me()) || slices.Contains(m.Env.To, l.me()) && (m.Env.Kind == wire.Question || m.Env.Kind == wire.Handoff) ||
+				slices.ContainsFunc(m.Env.Tasks, func(t wire.Task) bool { return m.Env.Kind == wire.Assign && t.Owner == l.me() }) {
 				c.Named = append(c.Named, m.Env.ID)
 			}
 		}
@@ -269,6 +289,10 @@ func (l *looking) reached(m *wire.Msg, key string) (out []reach) {
 		if u == l.me() || l.v.color(u) == 8 {
 			continue // they left the team, and nobody will look any more
 		}
+		if arrived, missed := l.live.missed(m.Env.ID, u); missed {
+			out = append(out, reach{U: u, Got: arrived})
+			continue
+		}
 		r := reach{U: u, Got: l.live.has(u, m)}
 		if at, yes := l.live.seen(key, u, m.Place()); yes {
 			when := int64(0)
@@ -286,8 +310,11 @@ func (l *looking) reached(m *wire.Msg, key string) (out []reach) {
 func (l *looking) line(m, before *wire.Msg, x *client.Talk) line {
 	e := &m.Env
 	y := line{ID: e.ID, C: x.ID, F: m.From, AI: e.Origin != nil, At: e.Mentions}
-	if m.From == "" {
+	if y.N = l.left(m.From); m.From == "" {
 		y.F, y.N = m.Address, m.Address
+	}
+	if names := l.team.Calls(m, l.v.say); names != nil {
+		y.At = slices.Concat(names, y.At)
 	}
 	y.Fixed = m.Mine && !client.CanUnsay(m)
 	if y.Gone = l.b.TakenBack(e.ID) != nil; y.Gone {
@@ -306,7 +333,7 @@ func (l *looking) line(m, before *wire.Msg, x *client.Talk) line {
 	if l.quotes(m, before, x) {
 		y.Re = e.Re
 		if o := l.b.ByID[e.Re]; o != nil {
-			q := quoted{F: o.From, AI: o.Env.Origin != nil, Gone: l.b.TakenBack(e.Re) != nil}
+			q := quoted{F: o.From, N: l.left(o.From), AI: o.Env.Origin != nil, Gone: l.b.TakenBack(e.Re) != nil}
 			if !q.Gone {
 				q.Title, q.X = l.words(o)
 				if q.X = wire.Cut(q.X, 200); q.X == "" && len(o.Files) > 0 {
@@ -325,6 +352,14 @@ func (l *looking) line(m, before *wire.Msg, x *client.Talk) line {
 	}
 	y.Long = len([]rune(y.X)) > 700 || len(strings.FieldsFunc(y.X, func(r rune) bool { return r == '\n' })) > 18
 	return y
+}
+
+// left is the name of somebody who is not on the team any more, whom the page does not know.
+func (l *looking) left(user string) string {
+	if user == "" || l.v.color(user) != 8 {
+		return ""
+	}
+	return l.team.Named(user)
 }
 
 // quotes is whether to show above a message what it is about. Not when that stands
@@ -357,17 +392,27 @@ func (l *looking) words(m *wire.Msg) (title, text string) {
 		return strings.Join(each(items, func(s string) string { return "- " + strings.ReplaceAll(s, "\n", "\n  ") }), "\n")
 	}
 	and := func(a, b string) string { return wire.Join(say(": "), a, b) }
-	parts := []string{}
+	parts, body := []string{}, e.Body
+	if names := l.team.Calls(m, say); names != nil {
+		call := "@" + strings.Join(names, " @")
+		on := func(s string) string {
+			if first, _ := utf8.DecodeRuneInString(s); unicode.IsLetter(first) {
+				return call + " " + s
+			}
+			return wire.Join("\n\n", call, s) // s may begin with a list or a heading
+		}
+		body, words = on(body), on(words)
+	}
 	switch e.Kind {
 	case wire.Handoff, wire.Share:
 		title = head
 		if e.Packet != nil {
 			parts = append(parts, "# "+strings.Join(strings.Fields(e.Packet.Title), " "))
 		}
-		parts = append(parts, e.Body)
+		parts = append(parts, body)
 	case wire.Assign:
 		title = head
-		parts = append(parts, e.Body, strings.Join(each(e.Tasks, func(t wire.Task) string {
+		parts = append(parts, body, strings.Join(each(e.Tasks, func(t wire.Task) string {
 			who := say("%s does it", l.v.name(t.Owner))
 			if t.Reviewer != "" {
 				who += say(", ") + say("%s reviews it", l.v.name(t.Reviewer))
@@ -382,7 +427,7 @@ func (l *looking) words(m *wire.Msg) (title, text string) {
 	}
 	if p := e.Packet; p != nil {
 		intent, context := p.Intent, p.Context
-		if e.Kind != wire.Handoff && e.Kind != wire.Share && words != e.Body {
+		if e.Kind != wire.Handoff && e.Kind != wire.Share && words != body {
 			intent, context = "", "" // that is what words are
 		}
 		// Where the work stands, only something that goes on has. What was found out is what is shared.
@@ -471,12 +516,15 @@ func (l *looking) note(now bool, only string, before ...*wire.Msg) {
 		if only != "" && x.ID != only {
 			continue
 		}
-		to := ""
+		to, sure := "", true
 		for _, m := range x.Msgs {
-			if l.b.Unread(m, l.me()) && !slices.Contains(before, m) {
-				break // more than this is not certain
+			seen := !l.b.Unread(m, l.me()) || slices.Contains(before, m)
+			if !m.Missed && !m.Mine {
+				l.live.reached(m.Env.ID, l.me(), seen)
 			}
-			to = max(to, m.Place())
+			if sure = sure && seen; sure && !m.Missed { // more than this is not certain
+				to = max(to, m.Place())
+			}
 		}
 		if to != "" {
 			l.live.saw(l.canon(x), l.me(), to, now)
@@ -780,6 +828,11 @@ func (h *Hub) chatAPI(r *http.Request, me *client.Member, readBody func(any) err
 	}
 	// told is a message that was just sent, as everybody sees it.
 	told := func(e *wire.Envelope, err error) (any, error) {
+		var missed []string
+		if some := (*jmap.Error)(nil); errors.As(err, &some) && some.Missed != nil {
+			missed = some.Missed
+			h.live.refused(e.ID, missed)
+		}
 		if err = refused(err); err != nil {
 			return nil, plain(err)
 		}
@@ -789,7 +842,7 @@ func (h *Hub) chatAPI(r *http.Request, me *client.Member, readBody func(any) err
 		}
 		for _, x := range l.talks {
 			if i := slices.IndexFunc(x.Msgs, func(m *wire.Msg) bool { return m.Env.ID == e.ID }); i >= 0 {
-				return news{Msgs: l.lines(x, i, i+1)}, nil
+				return news{Msgs: l.lines(x, i, i+1), Missed: strings.Join(each(missed, l.team.Named), v.say(", "))}, nil
 			}
 		}
 		return news{Msgs: []line{}}, nil
@@ -839,7 +892,7 @@ func (h *Hub) chatAPI(r *http.Request, me *client.Member, readBody func(any) err
 				continue
 			}
 			for _, y := range l.lines(x, 0, len(x.Msgs)) {
-				if found[y.ID] {
+				if found[y.ID] && y.says(q.Get("q")) {
 					n.Msgs = append(n.Msgs, y)
 				}
 			}
@@ -946,7 +999,7 @@ func (h *Hub) chatAPI(r *http.Request, me *client.Member, readBody func(any) err
 	}
 	var s struct {
 		Name string
-		All  bool // the whole team, also who joins later
+		All  bool // the whole team, including anyone who joins later
 		Who  []string
 	}
 	if err := readBody(&s); err != nil {

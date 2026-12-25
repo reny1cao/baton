@@ -415,6 +415,7 @@ func (b *Mailbox) Send(ctx context.Context, env *Envelope, files []attachment, a
 		problem, bad = sent.NotCreated["s"]
 	}
 	missed := map[string][]string{} // by reason
+	var people []string
 	n := 0
 	for _, s := range arrived.List {
 		for to, d := range s.DeliveryStatus {
@@ -422,6 +423,8 @@ func (b *Mailbox) Send(ctx context.Context, env *Envelope, files []attachment, a
 				who, _, _ := strings.Cut(to, "@")
 				if who == recordUser {
 					who = "the team's shared record"
+				} else {
+					people = append(people, who)
 				}
 				missed[whyRefused(d.SMTPReply)] = append(missed[whyRefused(d.SMTPReply)], who)
 				n++
@@ -439,7 +442,7 @@ func (b *Mailbox) Send(ctx context.Context, env *Envelope, files []attachment, a
 		}
 		slices.Sort(say)
 		if n < len(env.To)+len(also) {
-			return &jmap.Error{Type: "partly", Message: "Sent as " + env.ID + ", but these did not get it: " + strings.Join(say, "; ") + ". Tell the user. Do not send it to everyone again: `baton resend` in a terminal gives it to those who missed it."}
+			return &jmap.Error{Type: "partly", Missed: people, Message: "Sent as " + env.ID + ", but these did not get it: " + strings.Join(say, "; ") + ". Tell the user. Do not send it to everyone again: `baton resend` in a terminal gives it to those who missed it."}
 		}
 		problem = refusal{"refused", strings.Join(say, "; ")}
 	}
@@ -578,7 +581,7 @@ func (b *Mailbox) mark(ctx context.Context, msgs []*Msg, keyword string, on bool
 // merge puts a person's own mail and the team's record together. For project
 // messages the record decides the order and the content, so everybody works out
 // the same state. The person's own copy says whether they have read it.
-func merge(own, record []*Msg) []*Msg {
+func merge(own, record []*Msg, me string) []*Msg {
 	mine := make(map[string]*Msg, len(own))
 	for _, m := range own {
 		if old := mine[m.Env.ID]; old == nil || m.ReceivedAt < old.ReceivedAt {
@@ -592,10 +595,12 @@ func merge(own, record []*Msg) []*Msg {
 			continue
 		}
 		m := *r
-		// What was said before this person joined is history, not news.
-		m.Seen = true
 		if o := mine[r.Env.ID]; o != nil && o.From == r.From {
 			m.EID, m.Seen, m.Heard, m.Done, m.Files, m.Shared = o.EID, o.Seen, o.Heard, o.Done, o.Files, false
+		} else if m.Missed = r.From != me && slices.Contains(r.Env.Audience(), me); m.Missed && age(r) < time.Minute {
+			continue // both were asked at the same time, and their own copy arrives any moment
+		} else {
+			m.Seen = true // what was said before this person joined is history, not news
 		}
 		// An id that someone else used before does not hide this person's own message.
 		taken[r.Env.ID] = mine[r.Env.ID] == nil || mine[r.Env.ID].From == r.From

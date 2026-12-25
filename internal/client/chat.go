@@ -150,7 +150,9 @@ func projectTalk(name string) string {
 
 // allOf is true when these are all who were on the team at that time.
 func (t *Team) allOf(who []string, m *Msg) bool {
-	return !slices.ContainsFunc(t.Members, func(p Member) bool { return p.JoinedAt <= m.When() && !slices.Contains(who, p.User) })
+	return !slices.ContainsFunc(slices.Concat(t.Members, t.Left), func(p Member) bool {
+		return p.JoinedAt <= m.When() && (p.LeftAt == "" || p.LeftAt >= m.When()) && !slices.Contains(who, p.User)
+	})
 }
 
 // Unread is true for what this person has not looked at. What they answered by their

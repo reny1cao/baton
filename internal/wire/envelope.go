@@ -207,6 +207,8 @@ type Msg struct {
 	Files  []File `json:"files"`
 	// From the team's shared record, not from this person's own mailbox.
 	Shared bool `json:"shared,omitempty"`
+	// It was for this person too, but their own mailbox does not have it.
+	Missed bool `json:"-"`
 }
 
 const alphabet = "abcdefghjkmnpqrstuvwxyz23456789"

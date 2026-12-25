@@ -473,7 +473,7 @@ func (h *Hub) visit(user, auth, ip string) (*client.Baton, error) {
 func (h *Hub) team() *client.Team {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	t := &client.Team{Name: h.state.Team, Domain: h.o.Domain, Members: slices.Clone(h.state.Members), Version: h.o.Version}
+	t := &client.Team{Name: h.state.Team, Domain: h.o.Domain, Members: slices.Clone(h.state.Members), Left: slices.Clone(h.state.Left), Version: h.o.Version}
 	if h.state.Record != "" {
 		t.Record = "/team"
 	}

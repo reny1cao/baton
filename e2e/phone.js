@@ -56,6 +56,19 @@ const soon = async (f) => { for (let i = 0; i < 60; i++) { const x = await f(); 
   ok('a press opens the conversation in the page that is there', await soon(async () => await at() === '/c/alex'), await at())
   ok('which is seen then, and the notification gone', await soon(async () => !(await shown()).length))
 
+  // In a tunnel an answer is kept, and goes out once when Baton is opened. It may have arrived, only that was lost.
+  for (const [there, x] of [[false, '隧道里写的'], [true, '到了，但没听到回音']]) {
+    await page.goto('about:blank'); await page.request.get(HOST + '/demo/more'); await page.goto(HOST); await page.waitForSelector('.home .row'); await rung(); await soon(async () => (await shown()).length); await page.goto('about:blank')
+    await worker.evaluate((there) => { const real = self.fetch; self.fetch = async (u, o) => { if (u !== '/api/send') return real(u, o); if (there) await real(u, o); self.fetch = real; throw new TypeError('Failed to fetch') } }, there)
+    await press('reply', x)
+    ok('it says that it did not go', (await shown())[0]?.body === '没发出去\n' + x, await shown())
+    await page.goto(HOST + '/c/alex')
+    ok('opened, it goes', await soon(async () => (await api('/api/chat?id=alex')).msgs?.some((m) => m.x === x)))
+    await page.waitForTimeout(800)
+    ok('and only once', await page.locator('.log .m', { hasText: x }).count() === 1 && (await api('/api/chat?id=alex')).msgs.filter((m) => m.x === x).length === 1)
+  }
+  await page.goto(HOST); await page.waitForSelector('.home .row'); await page.locator('.row', { hasText: 'Alex' }).last().click(); await page.waitForTimeout(500)
+
   // On another device it is read, and here it lies among the notifications.
   await page.goBack(); await page.waitForSelector('.home .row')
   await page.request.get(HOST + '/demo/more')

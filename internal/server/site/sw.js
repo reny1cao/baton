@@ -47,7 +47,14 @@ const send = async (n, x) => {
   try {
     const r = await fetch('/api/send', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Baton-Me': d.me }, body: JSON.stringify({ id, c: d.talk, x, seen: d.id }) })
     if (!r.ok) throw r
-  } catch { return self.registration.showNotification(n.title, { body: `${d.failed}\n${x}`, tag: n.tag, icon: n.icon, badge: n.badge, data: d }) }
+  } catch (e) {
+    // It may have arrived all the same. The page sends it again as the same message, when it is opened (site.js: adopt).
+    if (!e.status || e.status >= 500) await new Promise((yes) => {
+      const r = indexedDB.open('baton', 1); r.onerror = yes; r.onupgradeneeded = () => r.result.createObjectStore('out', { keyPath: 'id' })
+      r.onsuccess = () => { const s = r.result.transaction('out', 'readwrite'); s.objectStore('out').put({ id, me: d.me, rung: true, m: { id, c: d.talk, f: d.me, t: Date.now(), x, wait: true } }); s.oncomplete = s.onabort = () => { r.result.close(); yes() } }
+    })
+    return self.registration.showNotification(n.title, { body: `${d.failed}\n${x}`, tag: n.tag, icon: n.icon, badge: n.badge, data: d })
+  }
 }
 self.addEventListener('notificationclick', (e) => {
   const n = e.notification, d = n.data

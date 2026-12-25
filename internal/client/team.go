@@ -7,9 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/reny1cao/baton/internal/jmap"
 )
@@ -25,11 +28,15 @@ type Member struct {
 	JoinedAt string   `json:"joinedAt"`
 	// Who invited them. Empty: whoever runs the server, or from before this was kept.
 	By string `json:"by,omitempty"`
+	// Only of somebody who is not on the team any more.
+	LeftAt string `json:"leftAt,omitempty"`
 }
 type Team struct {
 	Name    string   `json:"team"`
 	Domain  string   `json:"domain"`
 	Members []Member `json:"members"`
+	// Who was here before. What was said among some of the team then stays among them.
+	Left []Member `json:"left,omitempty"`
 	// Where the shared project record can be read, on servers that keep one.
 	Record string `json:"record,omitempty"`
 	// The version of Baton this server hands out.
@@ -49,7 +56,7 @@ func (m Member) String() string {
 
 // Named gives a person's name for a username. An unverified sender has none.
 func (t *Team) Named(user string) string {
-	for _, m := range t.Members {
+	for _, m := range slices.Concat(t.Members, t.Left) {
 		if m.User == user {
 			return m.Name
 		}
@@ -64,7 +71,7 @@ func (t *Team) Named(user string) string {
 func (t *Team) Find(who string) (*Member, error) {
 	q := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(who)), "@")
 	name := func(m *Member) string { return strings.ToLower(m.Name) }
-	for _, test := range []func(*Member) bool{
+	for i, test := range []func(*Member) bool{
 		func(m *Member) bool { return m.User == q || m.User+"@"+t.Domain == q },
 		func(m *Member) bool { return name(m) == q },
 		func(m *Member) bool {
@@ -79,6 +86,10 @@ func (t *Team) Find(who string) (*Member, error) {
 			return len(q) > 2 && (strings.HasPrefix(name(m), q) || strings.HasPrefix(m.User, q))
 		},
 	} {
+		// Somebody who left is not mistaken for the one whose name begins like theirs.
+		if gone := t.gone(who); i == 3 && gone != nil {
+			return nil, fmt.Errorf("%s is not on the team any more. The team:\n%s", gone.Name, t.list())
+		}
 		var hits []*Member
 		for i := range t.Members {
 			if test(&t.Members[i]) {
@@ -97,6 +108,44 @@ func (t *Team) Find(who string) (*Member, error) {
 		}
 	}
 	return nil, fmt.Errorf("Nobody called %q is on the team. The team:\n%s", who, t.list())
+}
+
+// gone is who left the team, by username or full name.
+// calledIn are those of who whose names stand in a text with an @ before them, as a page finds them (app.js).
+func (t *Team) calledIn(text string, who []string) (called []string) {
+	word := func(r rune) bool { return r == '_' || unicode.IsDigit(r) || unicode.Is(unicode.Latin, r) }
+	who = slices.Clone(who)
+	slices.SortStableFunc(who, func(a, b string) int { return len(t.Named(b)) - len(t.Named(a)) })
+	for i := range text {
+		if before, _ := utf8.DecodeLastRuneInString(text[:i]); text[i] != '@' || word(before) {
+			continue
+		}
+		rest := text[i+1:]
+		for _, u := range who {
+			name := t.Named(u)
+			if len(rest) < len(name) || !strings.EqualFold(rest[:len(name)], name) {
+				continue
+			}
+			last, _ := utf8.DecodeLastRuneInString(name)
+			if next, _ := utf8.DecodeRuneInString(rest[len(name):]); word(last) && word(next) {
+				continue
+			}
+			if !slices.Contains(called, u) {
+				called = append(called, u)
+			}
+			break
+		}
+	}
+	return
+}
+
+func (t *Team) gone(who string) *Member {
+	for _, m := range slices.Backward(t.Left) {
+		if strings.EqualFold(who, m.User) || strings.EqualFold(who, m.Name) {
+			return &m
+		}
+	}
+	return nil
 }
 
 func (t *Team) list() string {

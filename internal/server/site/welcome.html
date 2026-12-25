@@ -7,7 +7,7 @@
 <p>{{t "This is a team on Baton. To get in, open the link from your invite."}}</p>{{end}}
 <ul class="box">
 <li class="li"><span class="in"><b>{{t "Already on Baton somewhere else?"}}</b><small>{{if .Phone}}{{t "There, open the menu, choose “Add a phone”, and scan the code with this phone."}}{{else}}{{t "There, open the menu and choose “Add a computer”."}}{{end}}</small></span></li>
-{{if not .Phone}}<li class="li"><span class="in"><b>{{t "Baton is on this computer already?"}}</b><small>{{t "Type this in a terminal, and this browser is signed in:"}} <code>baton open browser</code></small></span></li>{{end}}
+{{if not .Phone}}<li class="li"><span class="in"><b>{{t "Baton is on this computer already?"}}</b><small>{{if eq .OS "mac"}}{{t "Click its icon in the menu bar."}}{{else if eq .OS "win"}}{{t "Click its icon beside the clock."}}{{else}}{{t "Type this in a terminal, and this browser is signed in:"}} <code>baton open browser</code>{{end}}</small></span></li>{{end}}
 <li class="li"><span class="in"><b>{{t "No invite yet?"}}</b><small>{{t "Ask anyone on %s for one." .TheTeam}}</small></span></li>
 </ul>
 {{if .Data.Out}}{{template "tongue" .}}{{else}}<div class="ends">{{template "tongue" .}}<a class="link" href="https://github.com/reny1cao/baton">{{t "What is Baton?"}}</a></div>{{end}}

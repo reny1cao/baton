@@ -41,6 +41,8 @@ type live struct {
 		Got map[string]time.Time `json:"got"`
 		// And up to which message a page of theirs has said that it has all, a Msg.Place.
 		Had map[string]string `json:"had"`
+		// Who was refused a message that others got, by its id, and whether they have it by now.
+		Missed map[string]map[string]bool `json:"missed,omitempty"`
 	}
 	here   map[string]int // open pages and tools, by person
 	stir   chan struct{}  // closes when any of this changes
@@ -94,6 +96,9 @@ func newLive(path string) (*live, error) {
 	}
 	if l.saved.Had == nil {
 		l.saved.Had = map[string]string{}
+	}
+	if l.saved.Missed == nil {
+		l.saved.Missed = map[string]map[string]bool{}
 	}
 	return l, nil
 }
@@ -261,6 +266,43 @@ func (l *live) seen(talk, user, place string) (at string, yes bool) {
 		return "", false
 	}
 	return marks[i].At, true
+}
+
+// refused notes who did not get a message. How far they have read says nothing about it then.
+func (l *live) refused(id string, users []string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	by := map[string]bool{}
+	for _, u := range users {
+		by[u] = false
+	}
+	l.saved.Missed[id] = by
+	l.changed()
+}
+
+// missed is true for somebody who was refused a message, and has not seen it since. arrived is
+// whether it was sent to them again.
+func (l *live) missed(id, user string) (arrived, missed bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	arrived, missed = l.saved.Missed[id][user]
+	return
+}
+
+// reached is somebody who has a message after all.
+func (l *live) reached(id, user string, seen bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	by := l.saved.Missed[id]
+	if had, missed := by[user]; !missed || had && !seen {
+		return
+	}
+	if by[user] = true; seen {
+		if delete(by, user); len(by) == 0 {
+			delete(l.saved.Missed, id)
+		}
+	}
+	l.changed()
 }
 
 // between is a name for a conversation of two that is the same for both.

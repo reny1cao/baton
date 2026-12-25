@@ -149,7 +149,7 @@ func (b *Baton) Board(ctx context.Context) (*Board, error) {
 	if err = errors.Join(err, r.err); err != nil {
 		return nil, firstError(err)
 	}
-	board := newBoard(merge(own, r.msgs))
+	board := newBoard(merge(own, r.msgs, b.Me()))
 	board.At = at
 	return board, nil
 }
@@ -178,6 +178,21 @@ func (b *Baton) Person(ctx context.Context, who string) (*Member, error) {
 		}
 	}
 	return t.Find(who)
+}
+
+// whose finds somebody whose work may go on without them: also one who left the team.
+func (b *Baton) whose(ctx context.Context, who string) (m *Member, left bool, err error) {
+	if m, err = b.Person(ctx, who); err == nil {
+		return m, false, nil
+	}
+	if t, e := b.Team(ctx); e == nil && t.gone(who) != nil {
+		return t.gone(who), true, nil
+	}
+	// A team server from before 0.3 does not say who left.
+	if board, e := b.Board(ctx); e == nil && slices.ContainsFunc(board.Msgs, func(m *Msg) bool { return m.From == who }) {
+		return &Member{User: who, Name: who}, true, nil
+	}
+	return nil, false, err
 }
 
 func (b *Baton) everyoneElse(ctx context.Context) ([]string, error) {
@@ -269,6 +284,19 @@ func (b *Baton) send(ctx context.Context, env Envelope, f From) (*Envelope, erro
 		env.Origin = &Origin{Ref: f.Session.Ref, Client: f.Session.Client, Device: b.Config.Device}
 		if f.Code {
 			env.Repo = readRepo(f.Session.Cwd)
+		}
+	}
+	if others := b.notMe(env.Audience()); f.Session != nil && len(others) > 1 {
+		t, err := b.Team(ctx)
+		if err != nil {
+			return nil, err
+		}
+		own := env
+		own.Passed = nil
+		for _, u := range t.calledIn(own.Render(), others) {
+			if !slices.Contains(env.Mentions, u) {
+				env.Mentions = append(env.Mentions, u)
+			}
 		}
 	}
 	files, err := b.attach(f.Files)
@@ -425,7 +453,7 @@ func (b *Baton) handoff(ctx context.Context, to string, p Packet, project string
 		return nil, nil, errors.New("That is you. To save progress for yourself, use share with type \"checkpoint\".")
 	}
 	f.Code = true
-	env := Envelope{Kind: Handoff, To: []string{m.User}, Packet: &p, Project: Slug(project)}
+	env := Envelope{Kind: Handoff, To: []string{m.User}, Packet: &p, Project: Slug(strings.TrimPrefix(project, "p/"))}
 	if env.Passed, f.Passed, err = b.passOn(ctx, continues, m); err != nil {
 		return nil, nil, err
 	}
@@ -438,7 +466,7 @@ func (b *Baton) handoff(ctx context.Context, to string, p Packet, project string
 		}
 	} else if board, err := b.Board(ctx); err != nil {
 		return nil, nil, err
-	} else if board.room(board.group(project, b.Me())) != nil {
+	} else if board.few(project, b.Me()) {
 		env.Project = "" // whoever is not in it does not hear its name
 	}
 	e, err := b.send(ctx, env, f)
@@ -480,7 +508,7 @@ func (b *Baton) passOn(ctx context.Context, id string, to *Member) ([]Envelope, 
 		if from == nil {
 			return nil, nil, nil
 		}
-		return nil, nil, fmt.Errorf("Nothing was sent yet. Did this work, or a part of it, reach the user in one of these?\n%s\nThen call this again with its id in continues: what it said, its limits and its files go along word for word. If it did not, use continues: \"none\".", strings.Join(each(from, t.line), "\n"))
+		return nil, nil, fmt.Errorf("Nothing was sent yet. Did this work, or a part of it, reach the user in one of these?\n%s\nThen call this again with its id in continues: what it said, its limits and its files go along word for word. If it did not, use continues: \"none\".", strings.Join(each(from, t.line(board)), "\n"))
 	}
 	f, err := b.find(ctx, id)
 	if err != nil {
@@ -589,7 +617,7 @@ func (b *Baton) inGroup(ctx context.Context, project, user string, env *Envelope
 	if err != nil {
 		return err
 	}
-	if err := b.into(ctx, board, board.group(project, b.Me()), env); err != nil {
+	if err := b.intoGroup(ctx, board, project, env); err != nil {
 		return err
 	}
 	if !slices.Contains(env.To, user) {
@@ -730,7 +758,7 @@ func (b *Baton) tell(ctx context.Context, to []string, group, text, id string, f
 			}
 			named = append(named, m)
 		}
-		if err := b.into(ctx, board, board.group(group, b.Me()), &env); err != nil {
+		if err := b.intoGroup(ctx, board, group, &env); err != nil {
 			return nil, err
 		}
 		for _, m := range named {
@@ -846,15 +874,12 @@ func (b *Baton) settle(ctx context.Context, id, holder string, back bool) error 
 }
 
 func (b *Baton) share(ctx context.Context, project string, s ShareInfo, p Packet, f From) (*Envelope, error) {
-	if project = Slug(project); project == "" {
-		return nil, errors.New("Give the project a name.")
-	}
 	board, err := b.Board(ctx)
 	if err != nil {
 		return nil, err
 	}
 	env := Envelope{Kind: Share, Share: &s, Packet: &p}
-	if err := b.into(ctx, board, board.group(project, b.Me()), &env); err != nil {
+	if err := b.intoGroup(ctx, board, project, &env); err != nil {
 		return nil, err
 	}
 	f.Code = s.Type == "checkpoint"
@@ -862,9 +887,6 @@ func (b *Baton) share(ctx context.Context, project string, s ShareInfo, p Packet
 }
 
 func (b *Baton) assign(ctx context.Context, project string, plan []Task, f From) (*Envelope, error) {
-	if project = Slug(project); project == "" {
-		return nil, errors.New("Give the project a name.")
-	}
 	board, err := b.Board(ctx)
 	if err != nil {
 		return nil, err
@@ -881,7 +903,7 @@ func (b *Baton) assign(ctx context.Context, project string, plan []Task, f From)
 			}
 		}
 	}
-	if err := b.into(ctx, board, board.group(project, b.Me()), &env); err != nil {
+	if err := b.intoGroup(ctx, board, project, &env); err != nil {
 		return nil, err
 	}
 	inside := append(slices.Clone(env.To), b.Me())
@@ -991,7 +1013,7 @@ func (b *Baton) updateTask(ctx context.Context, id, status, summary string, f Fr
 		return nil, err
 	}
 	f.Code = status == "ready_for_review" || status == "done"
-	say := Envelope{Kind: TaskUpdate, To: to, Re: id, Thread: about.msg.Env.Thread, Project: t.Project, Status: status, Body: summary}
+	say := Envelope{Kind: TaskUpdate, To: to, Re: id, Thread: about.msg.Env.Thread, Project: about.msg.Env.Project, Status: status, Body: summary}
 	if _, err := b.follow(ctx, about.Board, about.msg, &say); err != nil {
 		return nil, err
 	}
@@ -1081,6 +1103,9 @@ func (b *Baton) claim(ctx context.Context, id, from, plan string, f From) (*Boar
 	say := Envelope{Kind: Claim, To: to, Re: id, Thread: m.Env.Thread, Project: m.Env.Project, Body: plan}
 	if _, err := b.follow(ctx, about.Board, m, &say); err != nil {
 		return nil, nil, err
+	}
+	if len(say.To) == 0 {
+		say.To = []string{b.Me()} // whoever handed it over left, and only the user has to know
 	}
 	env, err := b.send(ctx, say, f)
 	if err != nil {

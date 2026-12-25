@@ -45,6 +45,8 @@ type mailServer struct {
 	count   int
 	blobs   map[string][]byte
 	changed chan struct{}
+	full    map[string]bool // whose mailbox refuses what comes
+	refused obj             // by whom the last message was
 }
 
 const rightPassword = "right"
@@ -284,12 +286,19 @@ func (s *mailServer) do(user, name string, args json.RawMessage) any {
 			return obj{"created": obj{"m": obj{"id": p.id}}}
 		}
 	case "EmailSubmission/set":
+		s.refused = obj{}
 		for _, x := range a.Create {
 			for _, to := range x["envelope"].(obj)["rcptTo"].([]any) {
 				who, _, _ := strings.Cut(to.(obj)["email"].(string), "@")
+				if s.full[who] {
+					s.refused[who+"@t.i"] = obj{"delivered": "no", "smtpReply": "451 4.4.5 Rate limit exceeded, try again later."}
+					continue
+				}
 				s.put(who, &post{box: "inbox", from: user, data: box.mail[len(box.mail)-1].data, files: box.mail[len(box.mail)-1].files, arrived: true})
 			}
 		}
+	case "EmailSubmission/get":
+		return obj{"list": []obj{{"deliveryStatus": s.refused}}}
 	case "x:Account/query":
 		if s.boxes[a.Filter.Name] != nil {
 			ids = append(ids, a.Filter.Name)

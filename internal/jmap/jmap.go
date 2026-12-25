@@ -22,7 +22,11 @@ import (
 var MailUsing = []string{"urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail", "urn:ietf:params:jmap:submission"}
 
 // Error is a refusal, by the server or on the way to it.
-type Error struct{ Type, Message string }
+type Error struct {
+	Type, Message string
+	// Who did not get a message that others got.
+	Missed []string
+}
 
 func (e *Error) Error() string { return e.Message }
 
@@ -77,7 +81,7 @@ func Unreachable(base string, err error) error {
 	case strings.Contains(err.Error(), "certificate"):
 		why = " (its certificate is not accepted)"
 	}
-	return &Error{"unreachable", "Cannot reach the team server at " + base + why + "."}
+	return &Error{Type: "unreachable", Message: "Cannot reach the team server at " + base + why + "."}
 }
 
 func (c *Client) do(ctx context.Context, method, u, contentType string, body []byte, limit time.Duration) ([]byte, error) {
@@ -116,10 +120,10 @@ func (c *Client) once(ctx context.Context, method, u, contentType string, body [
 		return nil, Unreachable(c.Base, err)
 	}
 	if res.StatusCode == 401 || res.StatusCode == 403 {
-		return nil, &Error{"auth", "The team server rejected this device. Its access may have been revoked: ask an admin for a new invite."}
+		return nil, &Error{Type: "auth", Message: "The team server rejected this device. Its access may have been revoked: ask an admin for a new invite."}
 	}
 	if res.StatusCode/100 != 2 {
-		return nil, &Error{fmt.Sprintf("http-%d", res.StatusCode), fmt.Sprintf("The team server answered %d: %.300s", res.StatusCode, data)}
+		return nil, &Error{Type: fmt.Sprintf("http-%d", res.StatusCode), Message: fmt.Sprintf("The team server answered %d: %.300s", res.StatusCode, data)}
 	}
 	return data, nil
 }
@@ -153,7 +157,7 @@ func (c *Client) Session(ctx context.Context) (*Session, error) {
 		PrimaryAccounts map[string]string          `json:"primaryAccounts"`
 	}
 	if err := json.Unmarshal(data, &s); err != nil {
-		return nil, &Error{"session", "The address answers, but it is not a team server."}
+		return nil, &Error{Type: "session", Message: "The address answers, but it is not a team server."}
 	}
 	id := s.PrimaryAccounts[c.Using[1]]
 	for k := range s.Accounts {
@@ -162,7 +166,7 @@ func (c *Client) Session(ctx context.Context) (*Session, error) {
 		}
 	}
 	if id == "" {
-		return nil, &Error{"no-account", "This login has no mailbox."}
+		return nil, &Error{Type: "no-account", Message: "This login has no mailbox."}
 	}
 	c.session = &Session{id, c.local(s.APIURL), c.local(s.UploadURL), c.local(s.DownloadURL), c.local(s.EventSourceURL)}
 	return c.session, nil
@@ -206,7 +210,7 @@ func (c *Client) Do(ctx context.Context, calls ...Call) error {
 			if e.Description == "" {
 				e.Description = e.Type
 			}
-			return &Error{e.Type, e.Description}
+			return &Error{Type: e.Type, Message: e.Description}
 		}
 		for i, call := range calls {
 			if id == fmt.Sprint(i) && call.Out != nil {

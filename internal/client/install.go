@@ -570,7 +570,7 @@ func (b *Baton) show(ctx context.Context, what, arg string) (string, error) {
 		return t.unread(board, b.Me()), nil
 	case what == "search" && arg != "":
 		if hits := board.search(arg, 20); len(hits) > 0 {
-			return strings.Join(each(hits, t.line), "\n"), nil
+			return strings.Join(each(hits, t.line(board)), "\n"), nil
 		}
 		return "No message holds all of those words.", nil
 	case what == "read" && arg != "":
@@ -587,11 +587,12 @@ func (b *Baton) show(ctx context.Context, what, arg string) (string, error) {
 	case what == "project" && arg == "":
 		return board.projectList(), nil
 	case what == "project":
-		if p := board.Projects[Slug(arg)]; p != nil {
-			s, _ := t.project(board, p, b.Me())
-			return s, nil
+		p, err := board.known(arg, b.Me(), t)
+		if err != nil {
+			return "", err
 		}
-		return "", fmt.Errorf("No project %q.\n%s", arg, board.projectList())
+		s, _ := t.project(board, p, b.Me())
+		return s, nil
 	}
 	return "", fmt.Errorf("Usage: baton %s …", what)
 }
