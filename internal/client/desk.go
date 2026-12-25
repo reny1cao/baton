@@ -188,3 +188,8 @@ func (d *deskApp) outside(to string) (yes, home bool) {
 	}
 	return slices.Contains([]string{"https", "http", "mailto", "claude-cli"}, u.Scheme) && (u.Host != at.Host || u.Scheme != at.Scheme), u.Host == at.Host && u.Scheme == at.Scheme
 }
+
+// notePage is what the window shows when the hub's own page cannot be.
+func notePage(title, body string) string {
+	return `<!doctype html><meta name="color-scheme" content="light dark"><body style="font:15px/1.5 -apple-system,Segoe UI Variable Text,Segoe UI,Microsoft YaHei UI,sans-serif;height:92vh;margin:0;padding:0 40px;display:grid;place-content:center;text-align:center;text-wrap:balance;cursor:default"><h1 style="font-size:20px;margin:0 0 6px">` + title + `</h1><p style="margin:0;opacity:.6">` + body + `</p>`
+}

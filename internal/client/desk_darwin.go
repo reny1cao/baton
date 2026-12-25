@@ -285,7 +285,7 @@ func (d *desk) failed(err objc.ID) {
 }
 
 func (d *desk) note(title, body string) {
-	send(d.web, "loadHTMLString:baseURL:", ns(`<!doctype html><meta name="color-scheme" content="light dark"><body style="font:15px/1.5 -apple-system;height:92vh;margin:0;padding:0 40px;display:grid;place-content:center;text-align:center;text-wrap:balance;cursor:default"><h1 style="font-size:20px;margin:0 0 6px">`+title+`</h1><p style="margin:0;opacity:.6">`+body+`</p>`), objc.ID(0))
+	send(d.web, "loadHTMLString:baseURL:", ns(notePage(title, body)), objc.ID(0))
 }
 
 // stays says whether an address belongs in this window.

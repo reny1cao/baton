@@ -521,10 +521,10 @@ func langmail() error {
 }
 
 func main() {
-	words, o, err := parse(os.Args[1:])
-	if len(words) == 0 && client.InApp() {
-		words = []string{"desk"}
+	if client.InApp() && !slices.Contains([]string{"say"}, append(os.Args, "")[1]) {
+		os.Args = []string{os.Args[0], "desk"} // Windows and macOS add words of their own
 	}
+	words, o, err := parse(os.Args[1:])
 	if err == nil {
 		switch {
 		case o.version:

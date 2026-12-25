@@ -1,9 +1,9 @@
-# Baton in the menu bar of a real Mac, with a made-up day in it. The pictures are
-# for eyes: nothing else can tell whether it looks right.
-name: Menu bar
+# Baton in the menu bar of a real Mac and beside the clock of a real Windows, with a
+# made-up day in it. The pictures are for eyes: nothing else can tell whether it looks right.
+name: Desk
 on:
   push:
-    paths: ['internal/client/desk*', 'internal/client/os_*', 'internal/server/**', 'assets/**', '.github/workflows/desk.yml', 'test/desk.sh', 'test/allow.py', 'test/banner.js']
+    paths: ['internal/client/desk*', 'internal/client/os_*', 'internal/server/**', 'assets/**', '.github/workflows/desk.yml', 'test/desk.*', 'internal/client/*_windows.go', 'test/allow.py', 'test/banner.js']
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,7 +11,7 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  desk:
+  mac:
     runs-on: macos-latest
     timeout-minutes: 15
     steps:
@@ -24,5 +24,25 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: desk
+          name: mac
           path: /tmp/desk
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: test/desk.ps1 -Out C:\desk
+        shell: pwsh
+        timeout-minutes: 14
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.os }}
+          path: C:\desk

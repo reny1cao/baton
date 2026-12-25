@@ -158,6 +158,8 @@ func macApp() (string, error) {
 	return binary, nil
 }
 
+const deskPlace = "Menu bar"
+
 // ---- Always there -------------------------------------------------------------------
 
 func agentPath() string { return userHome("Library", "LaunchAgents", BundleID+".plist") }

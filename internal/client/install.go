@@ -255,9 +255,9 @@ func setUp(only []string, say Printer) (restart string, err error) {
 		}
 	}
 	if on, err := startDesk(); err != nil {
-		say("  ✗ Menu bar: %v", err)
+		say("  ✗ %s: %v", deskPlace, err)
 	} else if on {
-		say("  %s Menu bar: what waits for you stays there", paint("32", "✓"))
+		say("  %s %s: your conversations, and how many messages are new", paint("32", "✓"), deskPlace)
 	}
 	restart = first(andList(names), "your AI tool")
 	// The first version was a Node program in this folder. Nothing starts it any more.

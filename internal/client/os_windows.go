@@ -2,7 +2,6 @@ package client
 
 import (
 	"bytes"
-	"errors"
 	"os"
 	"os/exec"
 	"syscall"
@@ -58,8 +57,8 @@ func popup(title, body string) error {
 	return powershell(toast, "BATON_TITLE="+title, "BATON_BODY="+body, "BATON_ICON="+icon)
 }
 
-// forgetPopups undoes what showing notifications left outside Baton's own folder.
-func forgetPopups() { _ = powershell(`Remove-Item '` + registryKey + `' -Recurse`) }
+// forgetPopups undoes what Baton left outside its own folder.
+func forgetPopups() { forgetDesk() }
 
 // terminalColors turns them on: Windows consoles have them, and off until asked.
 func terminalColors() bool {
@@ -67,10 +66,3 @@ func terminalColors() bool {
 	var mode uint32
 	return windows.GetConsoleMode(h, &mode) == nil && windows.SetConsoleMode(h, mode|windows.ENABLE_VIRTUAL_TERMINAL_PROCESSING) == nil
 }
-
-// The menu bar is only on a Mac so far.
-func inApp() bool                  { return false }
-func startDesk() (bool, error)     { return false, nil }
-func showDesk() bool               { return false }
-func RunDesk(version string) error { return errors.New("Only a Mac has Baton in its menu bar.") }
-func SayFromApp() error            { return errors.New("Only a Mac has an app for this.") }
