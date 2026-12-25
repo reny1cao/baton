@@ -21,15 +21,12 @@ type Desk struct {
 	Mark  string     `json:"mark"`  // of all of this, to ask only for something else
 	Count int        `json:"count"` // what the red numbers in the list come to
 	Rings []DeskRing `json:"rings"` // those of them that make a sound
-	// Messages of this person that an AI should start with, see begin.go.
-	Begins []string `json:"begins,omitempty"`
 }
 type DeskRing struct {
-	ID      string   `json:"id"` // of the message
-	Talk    string   `json:"talk"`
-	Title   string   `json:"title"`
-	Body    string   `json:"body"`
-	Options []string `json:"options,omitempty"` // what a stopped AI offers to choose from
+	ID    string `json:"id"` // of the message
+	Talk  string `json:"talk"`
+	Title string `json:"title"`
+	Body  string `json:"body"`
 }
 
 // deskApp is what the app does on every system. What each has of its own is behind on.
@@ -89,8 +86,7 @@ func talkPath(talk string) string {
 
 // follow keeps the number right and rings, until this computer is signed out.
 func (d *deskApp) follow(ctx context.Context) {
-	mark, wait, news := "", 2*time.Second, make(chan bool, 1)
-	go d.startAIs(ctx, news)
+	mark, wait := "", 2*time.Second
 	for ctx.Err() == nil {
 		// It tells the person from here on, and the AI tools stay silent, see lead.
 		if data, _ := os.ReadFile(lockPath()); string(data) != fmt.Sprint(os.Getpid()) {
@@ -125,12 +121,6 @@ func (d *deskApp) follow(ctx context.Context) {
 		d.mu.Unlock()
 		d.on.count(now.Count)
 		d.on.back()
-		if len(now.Begins) > 0 {
-			select {
-			case news <- true:
-			default:
-			}
-		}
 		d.ring(false)
 	}
 }
@@ -165,16 +155,13 @@ func (d *deskApp) ring(sure bool) {
 	}
 }
 
-// answer sends what was written in a notification, or the option that was picked there.
-func (d *deskApp) answer(r DeskRing, text string, picked bool) {
+// answer sends what was written in a notification.
+func (d *deskApp) answer(r DeskRing, text string) {
 	if text = strings.TrimSpace(text); text == "" {
 		return
 	}
 	id := NewID(Note)
 	body := map[string]any{"id": id, "c": r.Talk, "x": text, "seen": r.ID}
-	if picked {
-		body["picks"] = r.ID
-	}
 	for wait := time.Second; ; wait *= 2 {
 		err := d.b.Hub.Call(context.Background(), "POST", "/api/send", body, nil)
 		if err == nil {
@@ -189,14 +176,14 @@ func (d *deskApp) answer(r DeskRing, text string, picked bool) {
 	}
 }
 
-// outside is what belongs in another program: the browser, the mail app or Claude Code.
+// outside is what belongs in another program: the browser or the mail app.
 func (d *deskApp) outside(to string) (yes, home bool) {
 	u, err := url.Parse(to)
 	at, _ := url.Parse(d.b.Config.URL)
 	if err != nil {
 		return false, false
 	}
-	return slices.Contains([]string{"https", "http", "mailto", "claude-cli"}, u.Scheme) && (u.Host != at.Host || u.Scheme != at.Scheme), u.Host == at.Host && u.Scheme == at.Scheme
+	return slices.Contains([]string{"https", "http", "mailto"}, u.Scheme) && (u.Host != at.Host || u.Scheme != at.Scheme), u.Host == at.Host && u.Scheme == at.Scheme
 }
 
 // notePage is what the window shows when the hub's own page cannot be.

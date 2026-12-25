@@ -76,8 +76,7 @@ type desk struct {
 	// Only the first thread touches these.
 	me, item, button, popover, controller, web, window objc.ID
 	loaded, dock, out                                  bool
-	want                                               string  // the page to open once there is a connection
-	kinds                                              objc.ID // of notifications, by the buttons they have
+	want                                               string // the page to open once there is a connection
 
 	todoMu sync.Mutex
 	todo   []func()
@@ -189,9 +188,7 @@ func (d *desk) build(app objc.ID) error {
 			r := DeskRing{ID: text8(send(request, "identifier")), Talk: text8(send(send(request, "content"), "threadIdentifier"))}
 			switch action := text8(send(response, "actionIdentifier")); {
 			case action == "reply":
-				go d.answer(r, text8(send(response, "userText")), false)
-			case strings.HasPrefix(action, "pick:"):
-				go d.answer(r, strings.TrimPrefix(action, "pick:"), true)
+				go d.answer(r, text8(send(response, "userText")))
 			default:
 				d.show(talkPath(r.Talk))
 			}
@@ -512,22 +509,12 @@ func (d *desk) center() objc.ID {
 	return send(class("UNUserNotificationCenter"), "currentNotificationCenter")
 }
 
-// kind is a notification with a place to answer, after the options that there are to pick.
-func (d *desk) kind(center objc.ID, options []string) objc.ID {
-	name := "talk"
-	actions := made("NSMutableArray")
-	for _, x := range options {
-		name += "\x1f" + x
-		send(actions, "addObject:", send(class("UNNotificationAction"), "actionWithIdentifier:title:options:", ns("pick:"+x), ns(x), 0))
-	}
-	send(actions, "addObject:", send(class("UNTextInputNotificationAction"), "actionWithIdentifier:title:options:textInputButtonTitle:textInputPlaceholder:", ns("reply"), ns(d.say("Reply", "回复")), 0, ns(d.say("Send", "发送")), ns(d.say("Message", "发消息"))))
-	none := send(class("NSArray"), "array")
-	if d.kinds == 0 {
-		d.kinds = made("NSMutableSet")
-	}
-	send(d.kinds, "addObject:", send(class("UNNotificationCategory"), "categoryWithIdentifier:actions:intentIdentifiers:options:", ns(name), actions, none, 0))
-	send(center, "setNotificationCategories:", d.kinds)
-	return ns(name)
+// kind makes the notifications known that have a place to answer.
+func (d *desk) kind(center objc.ID) objc.ID {
+	answer := send(class("UNTextInputNotificationAction"), "actionWithIdentifier:title:options:textInputButtonTitle:textInputPlaceholder:", ns("reply"), ns(d.say("Reply", "回复")), 0, ns(d.say("Send", "发送")), ns(d.say("Message", "发消息")))
+	actions, none := send(class("NSArray"), "arrayWithObject:", answer), send(class("NSArray"), "array")
+	send(center, "setNotificationCategories:", send(class("NSSet"), "setWithObject:", send(class("UNNotificationCategory"), "categoryWithIdentifier:actions:intentIdentifiers:options:", ns("talk"), actions, none, 0)))
+	return ns("talk")
 }
 
 func (d *desk) ring(r DeskRing) {
@@ -542,7 +529,7 @@ func (d *desk) ring(r DeskRing) {
 		send(content, "setThreadIdentifier:", ns(r.Talk)) // those of one conversation lie on each other
 		send(content, "setSound:", send(class("UNNotificationSound"), "defaultSound"))
 		if r.Talk != "" && !strings.HasPrefix(r.ID, "not-") {
-			send(content, "setCategoryIdentifier:", d.kind(center, r.Options))
+			send(content, "setCategoryIdentifier:", d.kind(center))
 		}
 		request := send(class("UNNotificationRequest"), "requestWithIdentifier:content:trigger:", ns(r.ID), content, objc.ID(0))
 		send(center, "addNotificationRequest:withCompletionHandler:", request, objc.ID(0))

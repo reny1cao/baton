@@ -63,18 +63,8 @@ type_ "At five."; picture 4-said 2
 ok "what is written there arrives" "hub '/api/chat?id=alex' | grep -q 'At five.'"
 most 10 osascript -e 'tell application "System Events" to key code 53' -e 'delay 0.5' -e 'tell application "System Events" to key code 53'
 picture 5-closed 1
-act ask 6-asks 分成几个文件; picture 7-picked 3
-ok "an option is picked in the notification" "hub '/api/chat?id=@ai' | grep -q '\"x\":\"分成几个文件\"'"
 act more 8-rings 回复; sleep 1; type_ "Not today."; picture 8-replied 3
 ok "an answer is written in the notification" "hub '/api/chat?id=alex' | grep -q 'Not today.'"
-step "an AI starts"
-mkdir -p ~/.local/bin /tmp/work
-printf '#!/bin/sh\n[ "$1" = agents ] && exit\npwd >/tmp/claude.log; printf "%%s\\n" "$@" >>/tmp/claude.log; echo "backgrounded · 7c5dcf5d · work"\n' >~/.local/bin/claude; chmod +x ~/.local/bin/claude
-echo '[{"ref":"x","agent":"claude","client":"claude-code","session":"11111111-2222","cwd":"/tmp/work","at":"2026-01-01T00:00:00Z"}]' >~/.baton/sessions.json
-hand=$(hub '/api/chat?id=alex' | grep -o '"id":"h-[^"]*"' | head -1 | cut -d'"' -f4)
-curl -s -m 10 -u lin@t.i:right -H 'Content-Type: application/json' -d "{\"id\":\"n-pressed234\",\"c\":\"alex\",\"x\":\"OK\",\"takes\":\"$hand\"}" localhost:7999/api/send | head -c 300; echo
-for _ in $(seq 15); do [ -s /tmp/claude.log ] && break; sleep 1; done; cat /tmp/claude.log
-ok "a press starts Claude Code in its folder" "grep -q 'tmp/work' /tmp/claude.log && grep -q 'handoff $hand from alex' /tmp/claude.log && grep -q -- '^--bg' /tmp/claude.log"
 step night
 most 20 osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to true'
 most 30 /tmp/baton open </dev/null; picture 9-night 3

@@ -140,8 +140,8 @@ func (p *page) listen(until func(news) bool) (all news) {
 func TestTwoPeopleWriteToEachOther(t *testing.T) {
 	_, _, hub := harbor(t)
 	renyi := at(t, hub, "renyi", "/")
-	// Everybody is there before anything was said, and so is one's AI.
-	if c := renyi.state.News.chat("alex"); c == nil || c.N != "Alex Kim" || c.K != "person" || renyi.state.News.chat("@ai") == nil || renyi.state.News.chat("renyi") != nil {
+	// Everybody is there before anything was said.
+	if c := renyi.state.News.chat("alex"); c == nil || c.N != "Alex Kim" || c.K != "person" || renyi.state.News.chat("renyi") != nil {
 		t.Fatalf("%+v", renyi.state.News.Chats)
 	}
 	code, text := renyi.ask("/api/send", map[string]any{"id": "n-aaaaaaaa", "c": "alex", "x": "Is it <b>live</b>?"})
@@ -264,34 +264,19 @@ func TestAProjectWithEveryone(t *testing.T) {
 	if c := alex.state.News.chat(made.ID); len(c.Hits) != 0 || len(c.New) != 1 || alex.state.Open.C != made.ID || !c.Asked {
 		t.Errorf("%+v", c)
 	}
-	// Work for Dana, in front of the others. Only Dana can take it.
+	// Work for Dana, in front of the others.
 	mail.deliver(wire.Envelope{ID: "h-aaaaaaaa", Kind: wire.Handoff, In: wire.Everyone, Project: "check-out", From: "renyi", To: []string{"dana"}, Cc: []string{"alex"},
 		Packet: &wire.Packet{Title: "Export", Intent: "One file a month", NextSteps: []string{"Split it", "Test <it>"}, Stops: []wire.Stop{{Stop: "No launch", Until: "Alex agrees"}}}, Repo: &wire.Repo{Remote: "https://github.com/a/b", Changed: 3}})
 	hand := func(p *page) *line {
 		_, text := p.get("/api/chat?id=" + url.QueryEscape(made.ID))
 		return into[news](t, text).line("h-aaaaaaaa")
 	}
-	if m := hand(dana); !m.Hand || m.Title != "[Handoff] Export" || !strings.Contains(m.H, ">Export</h") || !strings.Contains(m.H, "Test &lt;it&gt;") || !strings.Contains(m.H, "No launch (until Alex agrees)") || !strings.Contains(m.H, "3 changed files") {
+	if m := hand(dana); m.Title != "[Handoff] Export" || !strings.Contains(m.H, ">Export</h") || !strings.Contains(m.H, "Test &lt;it&gt;") || !strings.Contains(m.H, "No launch (until Alex agrees)") || !strings.Contains(m.H, "3 changed files") {
 		t.Errorf("%+v", m)
-	}
-	if hand(alex).Hand || hand(renyi).Hand {
-		t.Error("others could take it too")
-	}
-	if code, text := alex.ask("/api/send", map[string]any{"id": "n-cccccccc", "c": made.ID, "x": "Mine", "takes": "h-aaaaaaaa"}); code != 400 {
-		t.Error(code, text)
-	}
-	code, text = dana.ask("/api/send", map[string]any{"id": "n-dddddddd", "c": made.ID, "x": "I’ll take it.", "takes": "h-aaaaaaaa"})
-	if m := into[news](t, text); code != 200 || len(m.Msgs) != 1 || m.Msgs[0].Takes != "h-aaaaaaaa" || hand(dana).Hand {
-		t.Error(code, text)
-	}
-	// Dana's phone had the button as well. What it says is what was said already.
-	code, text = dana.ask("/api/send", map[string]any{"id": "n-eeeeeeee", "c": made.ID, "x": "I’ll take it.", "takes": "h-aaaaaaaa"})
-	if m := into[news](t, text); code != 200 || len(m.Msgs) != 1 || m.Msgs[0].ID != "n-dddddddd" {
-		t.Error(code, text)
 	}
 	// All that is in a page's program is in the reader's language.
 	renyi.cookie += "; lang=zh"
-	if renyi.open("/"); renyi.state.Words["Let my AI continue"] == "" || renyi.state.News.chat("@ai").N != "我的 AI" {
+	if renyi.open("/"); renyi.state.Words["New messages"] != "以下是新消息" {
 		t.Error("not in Chinese")
 	}
 	if _, text := renyi.ask("/api/project", map[string]any{"name": "Check out", "who": []string{"alex"}}); !strings.Contains(text, "已经") {
@@ -445,34 +430,6 @@ func TestTheAppOnAComputerIsTold(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Error("it was not told")
-	}
-}
-
-// A press is what an AI starts with, and only one of a person's computers does it.
-func TestAPressStartsOneAI(t *testing.T) {
-	mail, _, hub := harbor(t)
-	p := at(t, hub, "renyi", "/")
-	mail.deliver(wire.Envelope{ID: "h-aaaaaaaa", Kind: wire.Handoff, From: "alex", To: []string{"renyi"}, Packet: &wire.Packet{Title: "Login", Intent: "Finish it"}})
-	begins := func(user string) []string {
-		_, text := ask(t, "GET", hub.URL+"/api/now?lang=en", user+"@t.i", "")
-		return into[client.Desk](t, text).Begins
-	}
-	if got := begins("renyi"); len(got) > 0 {
-		t.Error("nobody pressed anything", got)
-	}
-	if code, text := p.ask("/api/send", map[string]any{"id": "n-aaaaaaaa", "c": "alex", "x": "My AI goes on with it.", "takes": "h-aaaaaaaa"}); code != 200 {
-		t.Fatal(code, text)
-	}
-	if got := begins("renyi"); !slices.Equal(got, []string{"n-aaaaaaaa"}) {
-		t.Error(got)
-	}
-	if got := begins("alex"); len(got) > 0 {
-		t.Error("Alex's computer would start with it", got)
-	}
-	for _, x := range []struct{ user, yours string }{{"renyi", "true"}, {"renyi", "false"}, {"alex", "true"}} {
-		if _, text := ask(t, "POST", hub.URL+"/api/begin", x.user+"@t.i", `{"id":"n-aaaaaaaa"}`); !strings.Contains(text, `"yours":`+x.yours) {
-			t.Error(x.user, text)
-		}
 	}
 }
 
@@ -711,29 +668,6 @@ func TestAPageGoesOnAfterTheHubStarted(t *testing.T) {
 	renyi.tab, renyi.last = d.Tab, "0"
 	mail.deliver(wire.Envelope{ID: "n-aaaaaaaa", Kind: wire.Note, From: "alex", To: []string{"renyi"}, Body: "One"})
 	renyi.listen(func(n news) bool { return n.line("n-aaaaaaaa") != nil })
-}
-
-// Whoever asks back has not picked anything, and can still.
-func TestAskingBack(t *testing.T) {
-	mail, _, hub := harbor(t)
-	q := wire.Envelope{V: 1, ID: "n-question1", Kind: wire.Note, In: wire.OwnAI, From: "renyi", To: []string{"renyi"}, Origin: &wire.Origin{Client: "claude-code"}, Job: "x/work", Body: "One file or several?", Options: []string{"One", "Several"}, Thread: "n-question1", At: time.Now().UTC().Format(time.RFC3339)}
-	data, _ := wire.Encode(&q)
-	mail.mu.Lock()
-	mail.put("renyi", &post{box: "sent", from: "renyi", data: string(data)})
-	mail.mu.Unlock()
-	renyi := at(t, hub, "renyi", "/")
-	renyi.ask("/api/send", map[string]any{"id": "n-aaaaaaaa", "c": "@ai", "x": "How long does one take?"})
-	_, text := renyi.get("/api/chat?id=@ai")
-	if m := into[news](t, text).line("n-aaaaaaaa"); m == nil || m.Picks != "" {
-		t.Errorf("%+v", m)
-	}
-	renyi.ask("/api/send", map[string]any{"id": "n-bbbbbbbb", "c": "@ai", "x": "Several", "picks": "n-question1"})
-	renyi.ask("/api/send", map[string]any{"id": "n-cccccccc", "c": "@ai", "x": "One", "picks": "n-question1"}) // on another device
-	_, text = renyi.get("/api/chat?id=@ai")
-	n := into[news](t, text)
-	if m := n.line("n-bbbbbbbb"); m == nil || m.Picks != "n-question1" || n.line("n-cccccccc") != nil {
-		t.Error(text)
-	}
 }
 
 func TestTwoProjectsWithOneName(t *testing.T) {

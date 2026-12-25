@@ -32,7 +32,6 @@ func TestWhatWasPrivateStaysPrivate(t *testing.T) {
 		{"in a project", msg("alex", Note, Envelope{In: Everyone, Project: "p", Body: "x"}), "p/p"},
 		{"shared, from an old version", msg("alex", Share, Envelope{Project: "p", Packet: packet("x")}), "p/p"},
 		{"it says that it is in a conversation that nobody opened", msg("alex", Note, Envelope{To: to("dana"), In: "n-aaaaaaaa", Body: "x"}), "alex"},
-		{"it says that it is from dana's own AI", msg("alex", Note, Envelope{To: to("dana"), In: OwnAI, Body: "x"}), "alex"},
 		{"it says that it is for somebody else", msg("alex", Note, Envelope{To: to("renyi"), Body: "x"}), "alex"},
 		{"not from this team", &Msg{Address: "eve@example.com", Env: Envelope{ID: "m-aaaaaaaa", In: Everyone, Project: "p", To: to("dana")}}, "eve@example.com"},
 	} {
@@ -62,18 +61,6 @@ func TestAFewPeopleHaveAConversation(t *testing.T) {
 	few := msg("kim", Note, Envelope{To: []string{"dana", "renyi"}, Body: "x"})
 	same(t, talks(as("dana", few), "dana", four), map[string]int{"g/dana,kim,renyi": 1})
 	same(t, as("dana", few).Talks("dana", four)[0].Title(four, "dana", English), "Kim, Renyi")
-}
-
-func TestAnAIAtWorkIsOneMessage(t *testing.T) {
-	ai := &Origin{Ref: "r", Client: "claude-code"}
-	step := func(job, body string, goes bool) *Msg {
-		return msg("dana", Note, Envelope{To: []string{"dana"}, In: OwnAI, Job: job, Step: goes, Body: body, Origin: ai})
-	}
-	b := as("dana", step("a", "1 of 3", true), step("b", "other work", true), step("a", "2 of 3", true), step("a", "Done", false), step("a", "Something new", true))
-	x := b.Talks("dana", team)[0]
-	same(t, each(x.Msgs, func(m *Msg) string { return m.Env.Body }), []string{"other work", "Done", "Something new"})
-	same(t, []string{x.ID, string(x.Kind)}, []string{AITalk, string(MyAI)})
-	same(t, each(b.Rings("dana", team), func(m *Msg) string { return m.Env.Body }), []string{"Done"}, "steps make no sound")
 }
 
 func TestWhatWasTakenBackIsGone(t *testing.T) {
@@ -107,11 +94,11 @@ func TestSayingSomething(t *testing.T) {
 	}
 	last := func() []string { return f.to[len(f.to)-1] }
 
-	// In a chat of two, what comes after a question answers it, and shows no quote.
-	e := say(Said{Talk: "alex", Text: "7460"})
-	same(t, []any{e.Kind, e.Re, e.Quote, e.To, last()}, []any{Answer, q.Env.ID, false, []string{"alex"}, []string{"alex"}})
-	e = say(Said{Talk: "alex", Text: "And thanks"})
-	same(t, []any{e.Kind, e.Re}, []any{Note, ""}, "the next one is about nothing")
+	// What they quote is what they answer. Without that nothing is guessed.
+	e := say(Said{Talk: "alex", Text: "One moment"})
+	same(t, []any{e.Kind, e.Re, e.Quote, e.To, last()}, []any{Note, "", false, []string{"alex"}, []string{"alex"}})
+	e = say(Said{Talk: "alex", Text: "7460", Re: q.Env.ID})
+	same(t, []any{e.Kind, e.Re, e.Quote}, []any{Answer, q.Env.ID, true})
 
 	// The page tries again when it did not hear whether it arrived.
 	n := len(f.sent)
@@ -132,22 +119,54 @@ func TestSayingSomething(t *testing.T) {
 	e = say(Said{Talk: "p/p", Text: "x", Re: q.Env.ID})
 	same(t, e.Re, "")
 
-	// To one's own AI nothing is sent at all.
-	n = len(f.to)
-	e = say(Said{Talk: AITalk, Text: "Run the tests"})
-	same(t, []any{e.In, e.To, len(f.to)}, []any{OwnAI, []string{"renyi"}, n})
-	board := must[*Board](t)(b.Board(t.Context()))
-	same(t, each(board.told(), func(m *Msg) string { return m.Env.Body }), []string{"Run the tests"})
-
-	// Taking a handoff with the button.
-	e = say(Said{ID: "n-dddddddd", Talk: "dana", Text: "My AI takes this.", Takes: h.Env.ID})
-	same(t, []any{e.Kind, e.Re, e.ID, e.Origin == nil}, []any{Claim, h.Env.ID, "n-dddddddd", true})
-
 	for _, s := range []Said{{ID: "x", Talk: "alex", Text: "x"}, {ID: "n-eeeeeeee", Talk: "alex", Text: " "}, {ID: "n-eeeeeeee", Talk: "nobody", Text: "x"}, {ID: "n-eeeeeeee", Talk: "n-zzzzzzzz", Text: "x"}, {ID: "n-eeeeeeee", Talk: "alex", Text: "key AKIAIOSFODNN7EXAMPLE and ghp_abcdefghijklmnopqrstuvwxyz0123456789"}} {
 		if _, err := b.Say(t.Context(), s); err == nil {
 			t.Error("this went out:", s)
 		}
 	}
+}
+
+// People do not quote in a chat of two. What they wrote after a question of an AI may be the
+// answer, and may be about lunch: whoever asked gets to see it, and nothing counts as a yes.
+func TestWordsAfterAQuestion(t *testing.T) {
+	ai := &Origin{Ref: "r1", Client: "codex"}
+	drop := msg("renyi", Question, Envelope{To: []string{"dana"}, Body: "May I drop the old table?", Origin: ai})
+	color := msg("renyi", Question, Envelope{To: []string{"dana"}, Body: "Blue or red?", Origin: ai})
+	lunch := msg("renyi", Note, Envelope{To: []string{"dana"}, Body: "Noodles?"})
+	said := func(body string) *Msg { return msg("dana", Note, Envelope{To: []string{"renyi"}, Body: body}) }
+	texts := func(m []*Msg) []string { return each(m, func(m *Msg) string { return m.Env.Body }) }
+
+	b := as("renyi", drop, color, lunch, said("One moment"), said("OK"))
+	same(t, len(b.waiting("renyi").Sent), 2, "both still wait")
+	same(t, texts(b.since(drop, "renyi", team)), []string{"One moment", "OK"})
+	same(t, texts(b.since(color, "renyi", team)), []string{"One moment", "OK"}, "each of them is shown all of it")
+	text := team.waiting(b, b.waiting("renyi"), "renyi")
+	same(t, strings.Count(text, `Dana wrote in the same chat since: "OK"`), 2, text)
+	has(t, text, mayAnswer)
+	same(t, strings.Contains(text, "Other news"), false, "and not once more: "+text)
+	has(t, team.thread(b, drop.Env.ID, "renyi"), "One moment")
+
+	// Their own AI knows as well that they said something.
+	d := as("dana", drop, said("OK"))
+	has(t, team.waiting(d, d.waiting("dana"), "dana"), `the user wrote in the same chat since: "OK"`)
+
+	// What answers another one, was said by an AI, by somebody else or somewhere else is not among it.
+	answer := msg("dana", Answer, Envelope{To: []string{"renyi"}, Re: color.Env.ID, Body: "Red", Quote: true})
+	other := msg("dana", Note, Envelope{To: []string{"renyi"}, Body: "Done", Origin: &Origin{Ref: "r2", Client: "cursor"}})
+	group := msg("dana", Note, Envelope{In: Everyone, Project: "p", Body: "Hi all"})
+	b = as("renyi", drop, color, answer, other, group, msg("alex", Note, Envelope{To: []string{"renyi"}, Body: "Yes"}))
+	same(t, len(b.since(drop, "renyi", team)), 0)
+	same(t, texts(b.waiting("renyi").Sent), []string{"May I drop the old table?"})
+
+	// An answer that they saw on their phone is still news to their AI.
+	answer.Seen = true
+	same(t, texts(as("renyi", color, answer).waiting("renyi").Known), []string{"Red"})
+	answer.Heard = true
+	same(t, len(as("renyi", color, answer).waiting("renyi").Known), 0)
+
+	// It is off the list once the AI says that it is dealt with.
+	drop.Done = true
+	same(t, len(as("renyi", drop).waiting("renyi").Sent), 0)
 }
 
 func TestAProjectIsStartedOnce(t *testing.T) {
@@ -179,22 +198,6 @@ func TestTakingBackWhatWasSaid(t *testing.T) {
 		if _, err := b.Unsay(t.Context(), id); err == nil {
 			t.Error("taken back:", id)
 		}
-	}
-}
-
-func TestAnAITellsItsPersonAndWaits(t *testing.T) {
-	f := &fakeServer{}
-	b := renyi(t, f)
-	from := From{Session: &Session{Ref: "r1", Agent: "claude", Client: "claude-code"}}
-	step := must[*Envelope](t)(b.report(t.Context(), report{text: "2 of 5", job: "Page", step: true}, from))
-	same(t, []any{step.In, step.To, step.Job, len(f.to)}, []any{OwnAI, []string{"renyi"}, "r1/page", 0}, "nothing is sent to anyone")
-	stopped := must[*Envelope](t)(b.report(t.Context(), report{text: "Which port?", job: "Page", options: []string{"7460", "80"}}, from))
-	same(t, must[*Msg](t)(b.waitForWord(t.Context(), stopped.ID, 0)) == nil, true)
-	must[*Envelope](t)(b.Say(t.Context(), Said{ID: NewID(Note), Talk: AITalk, Text: "7460", Picks: stopped.ID}))
-	word := must[*Msg](t)(b.waitForWord(t.Context(), stopped.ID, 0))
-	same(t, []any{word.Env.Body, word.Env.Re, word.Env.Quote}, []any{"7460", stopped.ID, false})
-	if _, err := b.report(t.Context(), report{text: "x", options: []string{"a", "b", "c", "d"}}, from); err == nil {
-		t.Error("more than three ways to go on")
 	}
 }
 

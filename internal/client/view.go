@@ -127,28 +127,55 @@ func list(title string, lines []string) string {
 	return title + "\n" + strings.Join(lines, "\n")
 }
 
-func (t *Team) waiting(b *Board, w Waiting) string {
+// words is a message in one line, without what it is.
+func words(m *Msg) string {
+	return Cut(first(oneLine(m.Env.Body), strings.Join(each(m.Files, func(f File) string { return f.Name }), ", ")), 300)
+}
+
+const mayAnswer = "Nobody said that these words answer the question, so see whether they do. If they do, go on with them, and read(id, clear: true) takes the question off the list. If not, it stays."
+
+func (t *Team) waiting(b *Board, w Waiting, me string) string {
 	task := func(x *TaskNow) string { return t.task(b, x) }
-	news, title := w.Updates, "Other news:"
+	loose := map[*Msg]bool{}
+	// said is what was written since a question, without saying that it answers it.
+	said := func(q *Msg) (s string) {
+		for _, m := range b.since(q, me, t) {
+			who := t.Named(m.From)
+			if m.Mine {
+				who = "the user"
+			}
+			loose[m] = true
+			s += fmt.Sprintf("\n  %s wrote in the same chat since: \"%s\" (%s)", who, unfence(words(m)), when(m.ReceivedAt))
+		}
+		return
+	}
+	questions := each(w.Questions, func(m *Msg) string { return t.line(m) + said(m) })
+	sent := each(w.Sent, func(m *Msg) string {
+		who := b.waitsFor(m)
+		if m.Env.Kind == Question {
+			who = m.Env.To
+		}
+		return fmt.Sprintf("- %s to %s, %s: \"%s\"", m.Env.ID, t.names(who), ago(age(m)), unfence(m.Env.Subject())) + said(m)
+	})
+	note := ""
+	if len(loose) > 0 {
+		note = mayAnswer
+	}
+	news, title := slices.DeleteFunc(slices.Clone(w.Updates), func(m *Msg) bool { return loose[m] }), "Other news:"
 	if n := len(news); n > 20 {
 		news, title = news[n-20:], fmt.Sprintf("Other news, the last 20 of %d (inbox with query finds the others):", n)
 	}
 	s := Join("\n\n",
-		list("Written to you by the user, in Baton:", each(b.told(), t.line)),
-		list("Questions for you:", each(w.Questions, t.line)),
+		list("Questions for you:", questions),
 		list("Handed to you, and not picked up yet:", each(w.Handoffs, t.line)),
 		list("Answers to your questions:", each(w.Answers, t.line)),
+		list("Answers to your questions, which the user has seen already:", each(w.Known, t.line)),
 		list("Waiting for your review:", each(w.Reviews, task)),
 		list("Your tasks:", each(w.Tasks, task)),
 		list(title, each(news, t.line)),
 		list("Your tasks that are with a reviewer:", each(w.Given, task)),
-		list("Sent by you, and still waiting for them:", each(w.Sent, func(m *Msg) string {
-			who := b.waitsFor(m)
-			if m.Env.Kind == Question {
-				who = m.Env.To
-			}
-			return fmt.Sprintf("- %s to %s, %s: \"%s\"", m.Env.ID, t.names(who), ago(age(m)), unfence(m.Env.Subject()))
-		})),
+		list("Sent by you, and still waiting for them:", sent),
+		note,
 	)
 	if s == "" {
 		return "Nothing is waiting for you."
@@ -156,15 +183,20 @@ func (t *Team) waiting(b *Board, w Waiting) string {
 	return s
 }
 
-func (t *Team) thread(b *Board, id string) string {
-	about := ""
+func (t *Team) thread(b *Board, id, me string) string {
+	about, since := "", ""
+	if q := b.ByID[id]; q != nil {
+		if words := b.since(q, me, t); len(words) > 0 {
+			since = "Written in the same chat since. " + mayAnswer + "\n\n" + strings.Join(each(words, t.quoted), "\n\n")
+		}
+	}
 	if x := b.Tasks[id]; x != nil {
 		about = t.task(b, x)[2:]
 		if x.Project != "" {
 			about += " | project " + x.Project
 		}
 	}
-	return Join("\n\n", append([]string{about, asData}, each(b.about(id), t.quoted)...)...)
+	return Join("\n\n", append([]string{about, asData}, append(each(b.about(id), t.quoted), since)...)...)
 }
 
 const fullSize = 60_000

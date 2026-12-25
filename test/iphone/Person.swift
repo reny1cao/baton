@@ -78,6 +78,7 @@ final class Person: XCTestCase {
         guard there, baton.wait(for: .runningForeground, timeout: 40) else { return }
         picture("7-app", after: 10); write("app", baton)
 
+        _ = find(baton, ["结账改版"], 60) // a test Mac takes its time for this as well
         tap(baton, "打开通知", "Turn on notifications", wait: 3); picture("8-may-it", after: 2)
         tap(board, "允许", "Allow", wait: 4); picture("9-list", after: 1); write("list", baton); picture("9b-list", after: 8); write("list2", baton)
         tap(baton, "结账改版"); picture("10-conversation", after: 2); write("conversation", baton)
@@ -85,6 +86,8 @@ final class Person: XCTestCase {
             field.tap(); picture("11-keyboard", after: 2)
             baton.typeText("Ship it"); picture("12-written", after: 1)
             tap(baton, "发送", "Send"); picture("13-sent", after: 2)
+            let said = baton.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Ship it")).allElementsBoundByIndex.last
+            ok("it stands over the field, and is not behind it", said.map { $0.frame.maxY <= field.frame.minY } ?? false)
         }
         ok("what is written arrives", get("/api/chat?id=p/jie-zhang").contains("\"x\":\"Ship it\""))
         // Back is a pull from the edge, as everywhere on an iPhone.

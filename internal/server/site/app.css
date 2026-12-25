@@ -97,8 +97,6 @@ font:400 var(--t)/var(--lh) var(--font);color:var(--ink);background:var(--bg);po
 .app .av.two{font-size:calc(var(--av)*.33)}
 .app .av.g{border-radius:calc(var(--av)*.28)}
 .app .h0{--h:linear-gradient(#5b8ce8,#2d62c4)}.app .h1{--h:linear-gradient(#9a7de6,#6d4bc3)}.app .h2{--h:linear-gradient(#45a47c,#1f7a55)}.app .h3{--h:linear-gradient(#3aa1b0,#13717f)}.app .h4{--h:linear-gradient(#cf9336,#99630c)}.app .h5{--h:linear-gradient(#db6c97,#b23b6d)}.app .h6{--h:linear-gradient(#cb7754,#9f4a29)}.app .h7{--h:linear-gradient(#7d8ca3,#55647c)}
-.app .av.ai{--h:linear-gradient(#4a4542,#1f1c1b)}.app .av.ai .i{width:46%;height:46%;fill:#fff;stroke:#fff;stroke-width:1}
-@media (prefers-color-scheme:dark){.app .av.ai{--h:linear-gradient(#6b6561,#403c39)}}
 /* Its AI wears the person's face, with a star */
 .app .av .by{position:absolute;right:-15%;bottom:-13%;width:44%;height:44%;min-width:13px;min-height:13px;border-radius:50%;background:#2b2725;box-shadow:0 0 0 1.5px var(--ring,var(--bg));display:grid;place-items:center}.app .av .by .i{width:70%;height:70%;fill:#fff;stroke:none}
 .app .log{--ring:var(--wall)}
@@ -157,9 +155,6 @@ font:400 var(--t)/var(--lh) var(--font);color:var(--ink);background:var(--bg);po
 .app .fl{display:flex;align-items:center;gap:10px;width:100%;min-height:48px;margin:4px 0 0;padding:7px 10px 7px 8px;border-radius:10px;background:var(--press);text-align:left}.app .fl .ext{flex:none;width:34px;height:34px;border-radius:8px;background:var(--in);box-shadow:0 0 0 .5px var(--line);display:grid;place-items:center;font-size:10px;font-weight:700;letter-spacing:.02em;color:var(--soft)}.app .fl .ext .i{width:19px;height:19px}
 .app .fl .in{flex:1;font-size:var(--s);line-height:1.3}.app .fl .nme{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;text-autospace:no-autospace}.app .x+.fl{margin-top:calc(var(--t)*.55)}.app .fl small{display:block;font-size:var(--xs);color:var(--soft)}.app .me .fl small{color:var(--onout)}
 @media (hover:hover){.app .fl:hover{background:var(--hold)}}
-/* What only an AI at work needs: a button that hands the work on, or the choices it waits for */
-.app .act button{display:block;width:100%;min-height:calc(var(--tap) + 2px);padding:8px 14px;border-top:.5px solid var(--line);color:var(--tint);font-weight:600;text-align:center}.app:is([data-os=mac],[data-os=win]) .act button{min-height:36px}
-.app .act button:last-child{border-radius:0 0 var(--r) var(--r)}@media (hover:hover){.app .act button:hover{background:var(--press)}}.app .act button:active{background:var(--hold)}
 .app .long .x{max-height:calc(var(--t)*var(--lh)*16);overflow:hidden;-webkit-mask:linear-gradient(#000 80%,transparent);mask:linear-gradient(#000 80%,transparent)}.app .more{display:block;color:var(--tint);font-weight:600;min-height:28px;padding-right:calc(var(--xs)*var(--ck,2.75) + 34px)}
 .app .mm{flex:none;align-self:center;opacity:0;width:26px;height:26px;border-radius:50%;display:grid;place-items:center;color:var(--soft)}.app .mm .i{width:16px;height:16px}.app .m.me .mm{order:-1}.app .m:not(.me) .mm{margin-right:-33px}
 @media (hover:hover){.app .m:hover .mm{opacity:1}.app .mm:hover{background:var(--hold)}}.app .mm:focus-visible{opacity:1}@media (hover:none){.app .mm{display:none}}

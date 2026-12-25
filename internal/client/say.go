@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	. "github.com/reny1cao/baton/internal/wire"
 )
@@ -18,8 +17,6 @@ func (b *Baton) into(ctx context.Context, board *Board, talk string, env *Envelo
 	project, isProject := strings.CutPrefix(talk, "p/")
 	few, isFew := strings.CutPrefix(talk, "g/")
 	switch {
-	case talk == AITalk:
-		env.In, env.To = OwnAI, []string{b.Me()}
 	case talk == TeamTalk, isProject:
 		if project = Slug(project); project == "" && isProject {
 			return errors.New("Give the project a name.")
@@ -72,12 +69,6 @@ func (b *Baton) stillHere(ctx context.Context, users []string) ([]string, error)
 	}), nil
 }
 
-// Picks says whether a message chooses one of the ways to go on that a question
-// of this person's AI named. Other words may only ask back.
-func Picks(m, q *Msg) bool {
-	return m.Env.Re == q.Env.ID && m.Env.Origin == nil && !m.Env.Quote && slices.Contains(q.Env.Options, strings.TrimSpace(m.Env.Body))
-}
-
 // group is the conversation of a project: the one that was opened for a few
 // people, if this person is in such a one, and otherwise the whole team's.
 func (b *Board) group(project, me string) string {
@@ -119,7 +110,7 @@ type Plain struct {
 
 func (p *Plain) Error() string { return fmt.Sprintf(p.Sentence, p.Args...) }
 
-// Said is what a person typed, or the button they pressed.
+// Said is what a person typed.
 type Said struct {
 	// Made by the page before it sends, so that trying again never says it twice.
 	ID   string
@@ -129,8 +120,6 @@ type Said struct {
 	Re    string
 	Names []string
 	Files []File
-	// The handoff they take, or the message of their AI whose way to go on this is.
-	Takes, Picks string
 }
 
 // Say sends it.
@@ -154,16 +143,6 @@ func (b *Baton) Say(ctx context.Context, s Said) (*Envelope, error) {
 		}
 		return nil, errors.New("This message has no id.")
 	}
-	if s.Takes != "" {
-		return b.take(ctx, s)
-	}
-	if q := board.ByID[s.Picks]; q != nil {
-		for _, m := range board.Msgs {
-			if m.Mine && board.withdrawn[m.Env.ID] == nil && Picks(m, q) {
-				return &m.Env, nil // their other device was faster, and its choice stands
-			}
-		}
-	}
 	env := Envelope{ID: s.ID, Kind: Note, Body: s.Text}
 	if err := b.into(ctx, board, s.Talk, &env); err != nil {
 		return nil, err
@@ -177,17 +156,9 @@ func (b *Baton) Say(ctx context.Context, s Said) (*Envelope, error) {
 			env.Mentions = append(env.Mentions, u)
 		}
 	}
-	re := board.ByID[first(s.Re, s.Picks)]
-	env.Quote = re != nil && s.Re != ""
-	if re == nil && env.In == "" && len(env.To) == 1 {
-		// In a chat of two, what comes after a question is its answer. Their AI may wait for it.
-		for _, m := range slices.Backward(board.Msgs) {
-			if m.From == env.To[0] && board.open(m) && slices.Contains(m.Env.To, b.Me()) && board.TalkOf(m, b.Me(), t) == s.Talk {
-				re = m
-				break
-			}
-		}
-	}
+	// Only what they quote is what they answer. Without that, "yes" may be about lunch, see since.
+	re := board.ByID[s.Re]
+	env.Quote = re != nil
 	if re != nil && board.TalkOf(re, b.Me(), t) == s.Talk {
 		env.Re, env.Thread, env.Project = re.Env.ID, re.Env.Thread, first(env.Project, re.Env.Project)
 		if re.Env.Kind == Question && !re.Mine && slices.Contains(re.Env.To, b.Me()) {
@@ -195,21 +166,6 @@ func (b *Baton) Say(ctx context.Context, s Said) (*Envelope, error) {
 		}
 	}
 	return b.send(ctx, env, From{Uploads: s.Files})
-}
-
-// take is a handoff that a person took with a button.
-func (b *Baton) take(ctx context.Context, s Said) (*Envelope, error) {
-	f, err := b.find(ctx, s.Takes)
-	if err != nil {
-		return nil, err
-	}
-	if f.msg.Env.Kind != Handoff || !slices.Contains(f.waitsFor(f.msg), b.Me()) && f.taken[s.Takes] == nil {
-		return nil, errors.New("This handoff does not wait for you any more.")
-	}
-	if by := f.taken[s.Takes]; by != nil && by.From == b.Me() {
-		return &by.Env, nil // with their other device
-	}
-	return b.pick(ctx, s.Takes, f.msg.From, s.Text, s.ID, From{})
 }
 
 // Begin starts a project's conversation, with everyone or with a few people.
@@ -291,73 +247,3 @@ func CanUnsay(m *Msg) bool {
 
 // Saw marks what this person has seen with their own eyes.
 func (b *Baton) Saw(ctx context.Context, m []*Msg) error { return b.mailbox.Mark(ctx, m, "$seen") }
-
-// report is what an AI tells the person it works for, wherever they are.
-type report struct {
-	text, about string
-	// The piece of work, and whether it goes on: such a step takes the place of the last one.
-	job  string
-	step bool
-	// Ways to go on, when it needs the person to choose one.
-	options []string
-}
-
-func (b *Baton) report(ctx context.Context, r report, f From) (*Envelope, error) {
-	board, err := b.Board(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if f.Session == nil {
-		return nil, errors.New("Only an AI can report.")
-	}
-	// Two sessions may use the same words for different work.
-	env := Envelope{Kind: Note, In: OwnAI, To: []string{b.Me()}, Body: r.text, Step: r.step, Options: r.options, Job: f.Session.Ref + "/" + first(Slug(r.job), "work")}
-	if r.about != "" {
-		about, err := b.find(ctx, r.about)
-		if err != nil {
-			return nil, err
-		}
-		env.Re, env.Thread, env.Project = r.about, about.msg.Env.Thread, about.msg.Env.Project
-	}
-	for _, m := range board.Msgs {
-		if m.Mine && m.Env.In == OwnAI && m.Env.Step && m.Env.Job == env.Job {
-			f.instead = append(f.instead, m.EID)
-		}
-	}
-	return b.send(ctx, env, f)
-}
-
-// told is what the person wrote to their AI, and no AI has read.
-func (b *Board) told() (out []*Msg) {
-	for _, m := range b.Msgs {
-		if m.Mine && m.Env.In == OwnAI && m.Env.Origin == nil && !m.Heard && !m.Hidden() && b.withdrawn[m.Env.ID] == nil {
-			out = append(out, m)
-		}
-	}
-	return
-}
-
-// waitForWord waits until the person writes to their AI about this message, or
-// just writes something. It is nil when they did not.
-func (b *Baton) waitForWord(ctx context.Context, id string, d time.Duration) (*Msg, error) {
-	for end := time.Now().Add(d); ; {
-		board, err := b.Board(ctx)
-		if err != nil {
-			return nil, err
-		}
-		told := board.told()
-		if i := slices.IndexFunc(told, func(m *Msg) bool { return m.Env.Re == id }); i >= 0 {
-			return told[i], nil
-		}
-		if at := board.ByID[id]; at != nil {
-			if i := slices.IndexFunc(told, func(m *Msg) bool { return m.Env.Re == "" && m.Place() > at.Place() }); i >= 0 {
-				return told[i], nil
-			}
-		}
-		left := time.Until(end)
-		if left <= 0 {
-			return nil, ctx.Err()
-		}
-		b.Wait(ctx, min(left, 5*time.Second))
-	}
-}

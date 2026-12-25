@@ -29,7 +29,7 @@ const soon = async (f) => { for (let i = 0; i < 60; i++) { const x = await f(); 
   // rung is the push that the hub would send, see push.go.
   const rung = async (more) => {
     const { count, rings } = await api('/api/now?lang=zh'), r = rings.at(-1)
-    await cdp.send('ServiceWorker.deliverPushMessage', { origin: HOST, registrationId, data: JSON.stringify({ web_push: 8030, app_badge: String(count), notification: { title: r.title, body: r.body, navigate: HOST + '/c/' + encodeURIComponent(r.talk), tag: r.talk, lang: 'zh', data: { me: 'lin', talk: r.talk, id: r.id, options: r.options, reply: '回复', failed: '没发出去' } } }) })
+    await cdp.send('ServiceWorker.deliverPushMessage', { origin: HOST, registrationId, data: JSON.stringify({ web_push: 8030, app_badge: String(count), notification: { title: r.title, body: r.body, navigate: HOST + '/c/' + encodeURIComponent(r.talk), tag: r.talk, lang: 'zh', data: { me: 'lin', talk: r.talk, id: r.id, reply: '回复', failed: '没发出去' } } }) })
     return r
   }
   const shown = () => worker.evaluate(async () => (await self.registration.getNotifications()).map((n) => ({ title: n.title, body: n.body, tag: n.tag, actions: n.actions.map((a) => [a.action, a.type, a.title]) })))
@@ -49,12 +49,6 @@ const soon = async (f) => { for (let i = 0; i < 60; i++) { const x = await f(); 
   ok('the answer arrived', await soon(async () => (await api('/api/chat?id=alex')).msgs?.some((m) => m.x === '四点可以')))
   ok('what was answered is seen', !(await api('/api/now?lang=zh')).rings.some((x) => x.id === r.id))
   ok('and the notification is gone', !(await shown()).length)
-
-  await page.request.get(HOST + '/demo/ask')
-  r = await rung(); n = await soon(async () => (await shown())[0])
-  ok('an AI that asks has its answers as buttons', n?.actions.map((a) => a[2]).join() === '分成几个文件,一个大文件', n)
-  await press('pick1')
-  ok('the one that was pressed arrived', await soon(async () => (await api('/api/chat?id=@ai')).msgs?.some((m) => m.x === '一个大文件')))
 
   await page.request.get(HOST + '/demo/more')
   await rung(); await soon(async () => (await shown()).length)

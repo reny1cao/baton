@@ -577,7 +577,7 @@ func (b *Baton) show(ctx context.Context, what, arg string) (string, error) {
 		if _, err := b.find(ctx, arg); err != nil {
 			return "", err
 		}
-		s := t.thread(board, arg)
+		s := t.thread(board, arg, b.Me())
 		if old := sessionFor(arg, board); old != nil {
 			s += "\n\nThis is about work you did in another session. Open a copy of it:\n" + old.Reopen()
 		}

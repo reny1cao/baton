@@ -208,8 +208,6 @@ type From struct {
 	Passed []passedFile
 	// Add the state of the code in the session's folder.
 	Code bool
-	// What this takes the place of, in what a person's AI tells them.
-	instead []string
 }
 
 func (b *Baton) attach(paths []string) ([]attachment, error) {
@@ -331,7 +329,7 @@ func (b *Baton) send(ctx context.Context, env Envelope, f From) (*Envelope, erro
 	defer b.mu.Unlock()
 	old, again := b.recent[string(data)]
 	switch {
-	case own || env.In == OwnAI: // nothing here is a second try by mistake
+	case own: // nothing here is a second try by mistake
 	case again && !old.unsure && time.Since(old.at) < time.Minute:
 		return old.env, nil
 	case again && old.unsure && time.Since(old.at) < time.Hour:
@@ -345,9 +343,6 @@ func (b *Baton) send(ctx context.Context, env Envelope, f From) (*Envelope, erro
 		at := env.At
 		env = *old.env // under the same id, so that nobody sees it twice
 		env.At = at
-	}
-	if env.In == OwnAI {
-		return &env, b.mailbox.Keep(ctx, &env, files, f.instead...)
 	}
 	var also []string
 	if record != nil && public(&env) && env.In+env.Project+env.Re != "" {
@@ -591,8 +586,13 @@ func (b *Baton) inGroup(ctx context.Context, project, user string, env *Envelope
 	return nil
 }
 
-// waitForAnswer waits for an answer to one of my questions. It is nil when none came.
-func (b *Baton) waitForAnswer(ctx context.Context, id string, d time.Duration) (*Msg, error) {
+// waitForAnswer waits for an answer to one of my questions, or for words that may be one, see
+// since. It is empty when nothing came.
+func (b *Baton) waitForAnswer(ctx context.Context, id string, d time.Duration) ([]*Msg, error) {
+	t, err := b.Team(ctx)
+	if err != nil {
+		return nil, err
+	}
 	for end := time.Now().Add(d); ; {
 		board, err := b.Board(ctx)
 		if err != nil {
@@ -600,7 +600,12 @@ func (b *Baton) waitForAnswer(ctx context.Context, id string, d time.Duration) (
 		}
 		for _, m := range board.Msgs {
 			if m.Env.Kind == Answer && m.Env.Re == id && m.From != "" && !m.Mine {
-				return m, nil
+				return []*Msg{m}, nil
+			}
+		}
+		if q := board.ByID[id]; q != nil {
+			if words := board.since(q, b.Me(), t); len(words) > 0 {
+				return words, nil
 			}
 		}
 		left := time.Until(end)
@@ -702,7 +707,12 @@ func (b *Baton) tell(ctx context.Context, to []string, group, text, id string, f
 		}
 		// They are looked up first: that also finds someone who joined just now.
 		var named []*Member
+		all := false
 		for _, who := range to {
+			if strings.EqualFold(strings.TrimSpace(who), everyone) {
+				all = true
+				continue
+			}
 			m, err := b.Person(ctx, who)
 			if err != nil {
 				return nil, err
@@ -718,6 +728,9 @@ func (b *Baton) tell(ctx context.Context, to []string, group, text, id string, f
 			}
 			env.Mentions = append(env.Mentions, m.User)
 		}
+		if all {
+			env.Mentions = slices.Clone(env.To)
+		}
 		return b.send(ctx, env, f)
 	}
 	for _, who := range to {
@@ -726,7 +739,8 @@ func (b *Baton) tell(ctx context.Context, to []string, group, text, id string, f
 			if err != nil {
 				return nil, err
 			}
-			env.In = Everyone
+			// The user named them all, so it is meant for each of them.
+			env.In, env.Mentions = Everyone, all
 			env.To = append(env.To, all...)
 			continue
 		}
@@ -1014,60 +1028,55 @@ func (b *Baton) review(ctx context.Context, id, verdict, body string, f From) (*
 
 // claim takes over a task, a checkpoint or a handoff. A task only from whoever the user thinks has it.
 func (b *Baton) claim(ctx context.Context, id, from, plan string, f From) (*Board, []string, error) {
-	env, err := b.pick(ctx, id, from, plan, "", f)
-	if err != nil {
-		return nil, nil, err
-	}
-	board, err := b.after(ctx, env)
-	return board, env.To, err
-}
-
-// pick is claim under an id that a page chose.
-func (b *Baton) pick(ctx context.Context, id, from, plan, as string, f From) (*Envelope, error) {
 	about, err := b.find(ctx, id)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	t, m := about.task, about.msg
 	holder := m.From
 	switch by := about.taken[id]; {
 	case t != nil && !t.IsOpen():
-		return nil, fmt.Errorf("%s is already %s.", t.Title, t.State)
+		return nil, nil, fmt.Errorf("%s is already %s.", t.Title, t.State)
 	case t != nil && t.Owner == b.Me():
-		return nil, fmt.Errorf("%s is already yours.", t.Title)
+		return nil, nil, fmt.Errorf("%s is already yours.", t.Title)
 	case t != nil && t.Owner != from:
 		// Someone may have been a moment faster. Taking it from them would tell both that it is theirs.
-		return nil, fmt.Errorf("%s is with %s now, not with %s. Nothing was claimed. Ask them before you start on it too. If the user wants to take it over from %s, name %s as the person.", t.Title, t.Owner, from, t.Owner, t.Owner)
+		return nil, nil, fmt.Errorf("%s is with %s now, not with %s. Nothing was claimed. Ask them before you start on it too. If the user wants to take it over from %s, name %s as the person.", t.Title, t.Owner, from, t.Owner, t.Owner)
 	case t != nil:
 		holder = t.Owner
 	case by != nil && by.From == b.Me():
-		return nil, errors.New("You already picked this up.")
+		return nil, nil, errors.New("You already picked this up.")
 	case by != nil:
-		return nil, fmt.Errorf("%s already picked this up on %s. Ask them before you start on it too.", by.From, when(by.ReceivedAt))
+		return nil, nil, fmt.Errorf("%s already picked this up on %s. Ask them before you start on it too.", by.From, when(by.ReceivedAt))
 	case m.Mine:
-		return nil, errors.New("That is your own message. Carry on with it, there is nothing to pick up.")
+		return nil, nil, errors.New("That is your own message. Carry on with it, there is nothing to pick up.")
 	case about.withdrawn[id] != nil:
-		return nil, fmt.Errorf("%s took this back on %s, so there is nothing to pick up.", m.From, when(about.withdrawn[id].ReceivedAt))
+		return nil, nil, fmt.Errorf("%s took this back on %s, so there is nothing to pick up.", m.From, when(about.withdrawn[id].ReceivedAt))
 	}
 	if err := NoSecret(plan, "the message", b.allow); err != nil {
-		return nil, err // before the hub tells others that it is taken
+		return nil, nil, err // before the hub tells others that it is taken
 	}
 	// Two people may do this at the same moment.
 	if err := b.settle(ctx, id, holder, false); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	to, err := b.everyoneElse(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if t == nil && private(id, m.Env.Thread) {
 		to = b.between(about.Board, id)
 	}
-	env := Envelope{ID: as, Kind: Claim, Begins: f.Session == nil, To: to, Re: id, Thread: m.Env.Thread, Project: m.Env.Project, Body: plan}
-	if _, err := b.follow(ctx, about.Board, m, &env); err != nil {
-		return nil, err
+	say := Envelope{Kind: Claim, To: to, Re: id, Thread: m.Env.Thread, Project: m.Env.Project, Body: plan}
+	if _, err := b.follow(ctx, about.Board, m, &say); err != nil {
+		return nil, nil, err
 	}
-	return b.send(ctx, env, f)
+	env, err := b.send(ctx, say, f)
+	if err != nil {
+		return nil, nil, err
+	}
+	board, err := b.after(ctx, env)
+	return board, env.To, err
 }
 
 // after is the board once it includes a message just sent.

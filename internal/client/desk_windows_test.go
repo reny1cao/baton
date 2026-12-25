@@ -34,7 +34,7 @@ func TestTheAppHasNoTerminal(t *testing.T) {
 func TestWordsCannotBreakANotification(t *testing.T) {
 	d, _ := trayWith(t)
 	evil := `</text><action content="x"/> "&' ` + "\x01"
-	text := d.toastText(DeskRing{ID: "n-a", Talk: evil, Title: evil, Body: evil, Options: []string{evil, "b", "c", "d", "e"}})
+	text := d.toastText(DeskRing{ID: "n-a", Talk: evil, Title: evil, Body: evil})
 	n := 0
 	for x := xml.NewDecoder(strings.NewReader(text)); ; {
 		token, err := x.Token()
@@ -48,7 +48,7 @@ func TestWordsCannotBreakANotification(t *testing.T) {
 			n++
 		}
 	}
-	same(t, n, 5, "four to pick, and one to send")
+	same(t, n, 1, "the one to send")
 }
 
 func TestTheStartMenuFindsIt(t *testing.T) {

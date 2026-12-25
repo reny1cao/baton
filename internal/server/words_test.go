@@ -10,7 +10,7 @@ import (
 )
 
 // What only a program or a terminal is told, in English.
-var programs = []string{"zh", "%s", "Only an AI can report.", "%q is reserved.", "An invite lasts 1 to 720 hours.", "Give this device a name of at most 60 characters.", "That is not the JSON this expects.", "Say what to claim.", "Bad path.",
+var programs = []string{"zh", "%s", "%q is reserved.", "An invite lasts 1 to 720 hours.", "Give this device a name of at most 60 characters.", "That is not the JSON this expects.", "Say what to claim.", "Bad path.",
 	"%q is taken by %s. Whoever joins with this invite gets that mailbox and reads everything in it. If it is for the same person, add --again. For someone else, pick another username."}
 
 // These are said through a name in the code.

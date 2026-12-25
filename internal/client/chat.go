@@ -17,14 +17,10 @@ type TalkKind string
 const (
 	Group  TalkKind = "group"  // a project, or a few people
 	Person TalkKind = "person" // between this person and one other
-	MyAI   TalkKind = "ai"     // between this person and their own AI
 )
 
-// The ids of the conversations that every person has. No one can be called that.
-const (
-	AITalk   = "@ai"
-	TeamTalk = "@team"
-)
+// TeamTalk is the conversation that everybody is in. No one can be called that.
+const TeamTalk = "@team"
 
 // Talk is one conversation, as this person sees it.
 type Talk struct {
@@ -55,15 +51,12 @@ func (b *Board) Talks(me string, t *Team) (out []*Talk) {
 		}
 		return x
 	}
-	last := map[string]int{} // by work: where its last step is
 	for _, m := range b.Msgs {
 		e := &m.Env
 		var x *Talk
 		switch id := b.TalkOf(m, me, t); {
 		case id == "":
 			continue
-		case id == AITalk:
-			x = at(id, MyAI, "", "", []string{me})
 		case id == TeamTalk:
 			x = at(id, Group, t.Name, "", nil)
 		case strings.HasPrefix(id, "p/"):
@@ -85,20 +78,6 @@ func (b *Board) Talks(me string, t *Team) (out []*Talk) {
 		if e.Closes == Withdrawn {
 			continue // what it takes back says so itself
 		}
-		if e.Job != "" && x.Kind == MyAI {
-			// What an AI says about its work takes the place of its last step.
-			if i, ok := last[e.Job]; ok {
-				x.Msgs = slices.Delete(x.Msgs, i, i+1)
-				for job, j := range last {
-					if j > i {
-						last[job] = j - 1
-					}
-				}
-			}
-			if delete(last, e.Job); e.Step {
-				last[e.Job] = len(x.Msgs)
-			}
-		}
 		x.Msgs = append(x.Msgs, m)
 	}
 	return out
@@ -107,8 +86,6 @@ func (b *Board) Talks(me string, t *Team) (out []*Talk) {
 // Title is what this person calls a conversation.
 func (x *Talk) Title(t *Team, me string, say Say) string {
 	switch {
-	case x.Kind == MyAI:
-		return say("My AI")
 	case x.Kind == Person:
 		return t.Named(x.ID)
 	case x.Name != "":
@@ -132,9 +109,6 @@ func (b *Board) room(id string) []string {
 // TalkOf is the id of the conversation that a message is in.
 func (b *Board) TalkOf(m *Msg, me string, t *Team) string {
 	e := &m.Env
-	if e.In == OwnAI && m.Mine {
-		return AITalk
-	}
 	if m.From == "" {
 		return m.Address // not from this team, or not certainly. It is not mixed with what is.
 	}
@@ -164,7 +138,7 @@ func (b *Board) TalkOf(m *Msg, me string, t *Team) string {
 			return u
 		}
 	}
-	return "" // a note to oneself, from before there was a place for it
+	return "" // a note to oneself: a conversation has two in it
 }
 
 func projectTalk(name string) string {
@@ -179,14 +153,10 @@ func (t *Team) allOf(who []string, m *Msg) bool {
 	return !slices.ContainsFunc(t.Members, func(p Member) bool { return p.JoinedAt <= m.When() && !slices.Contains(who, p.User) })
 }
 
-// Unread is true for what this person has not looked at. How work goes on is never
-// news, and what they answered by their own hand they have seen. When only their AI
-// answered it, they may not know of either.
+// Unread is true for what this person has not looked at. What they answered by their
+// own hand they have seen. When only their AI answered it, they may not know of either.
 func (b *Board) Unread(m *Msg, me string) bool {
-	if m.Mine && m.Env.In != OwnAI {
-		return false
-	}
-	return !m.Seen && !m.Env.Step && !m.Hidden() && b.withdrawn[m.Env.ID] == nil && !slices.Contains(b.typed[m.Env.ID], me)
+	return !m.Mine && !m.Seen && !m.Hidden() && b.withdrawn[m.Env.ID] == nil && !slices.Contains(b.typed[m.Env.ID], me)
 }
 
 // Calls is true when a message among several people is meant for this one.
@@ -205,6 +175,10 @@ func (b *Board) Calls(m *Msg, me string) bool {
 	switch e.Kind {
 	case Question, Handoff:
 		return slices.Contains(e.To, me)
+	case Note, Answer:
+		if e.In == "" { // from a mail app, or a version that wrote only to those who were meant
+			return slices.Contains(e.To, me)
+		}
 	case Assign:
 		return slices.ContainsFunc(e.Tasks, func(t Task) bool { return t.Owner == me })
 	case TaskUpdate:

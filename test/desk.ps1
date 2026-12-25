@@ -68,21 +68,9 @@ Ok 'a click on a notification opens its conversation, and it is seen' ((Hub '/ap
 [System.Windows.Forms.SendKeys]::SendWait('At five.{ENTER}'); Picture '4-said' 2
 Ok 'what is written there arrives' ((Hub '/api/chat?id=alex') -match 'At five\.')
 [System.Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 1; [System.Windows.Forms.SendKeys]::SendWait('{ESC}'); Picture '5-closed' 1
-Hub '/demo/ask' | Out-Null; Picture '6-asks' 3; Press 114 93; Picture '7-picked' 3
-Ok 'an option is picked in the notification' ((Hub '/api/chat?id=@ai') -match '"x":"\u4e00\u4e2a\u5927\u6587\u4ef6"')
 Hub '/demo/more' | Out-Null; Start-Sleep 3
 Press 227 93; Start-Sleep 1; [System.Windows.Forms.SendKeys]::SendWait('Not today.'); Picture '8-writes' 1; Press 57 92; Picture '8-replied' 3
 Ok 'an answer is written in the notification' ((Hub '/api/chat?id=alex') -match 'Not today\.')
-
-Step 'an AI starts'
-$tools = "$env:LOCALAPPDATA\Microsoft\WindowsApps"; New-Item C:\work -ItemType Directory -Force | Out-Null
-[IO.File]::WriteAllText("$tools\claude.cmd", "@echo off`r`nif `"%1`"==`"agents`" exit /b`r`ncd > C:\claude.log`r`necho %* >> C:\claude.log`r`necho backgrounded 7c5dcf5d work`r`n")
-[IO.File]::WriteAllText("$home2\sessions.json", '[{"ref":"x","agent":"claude","client":"claude-code","session":"11111111-2222","cwd":"C:\\work","at":"2026-01-01T00:00:00Z"}]')
-$hand = [regex]::Match((Hub '/api/chat?id=alex'), '"id":"(h-[^"]*)"').Groups[1].Value
-(Invoke-WebRequest 'http://localhost:7999/api/send' -Method Post -ContentType 'application/json' -Body "{`"id`":`"n-pressed234`",`"c`":`"alex`",`"x`":`"OK`",`"takes`":`"$hand`"}" -Headers @{ Authorization = 'Basic ' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('lin@t.i:right')) }).StatusCode
-for ($i = 0; $i -lt 15 -and -not (Test-Path C:\claude.log); $i++) { Start-Sleep 1 }; Start-Sleep 1
-Get-Content C:\claude.log
-Ok 'a press starts Claude Code in its folder' ((Get-Content C:\claude.log -Raw) -match "(?s)C:\\work.*--bg.*handoff $hand from alex")
 
 Step 'night'
 Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' AppsUseLightTheme 0

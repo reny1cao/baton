@@ -24,8 +24,6 @@ const (
 	maxText = 100_000
 	maxLine = 2_000
 	maxList = 100
-	// More ways to go on than this are no help to someone on a phone.
-	MaxOptions = 3
 )
 
 type Kind string
@@ -130,11 +128,8 @@ type Opening struct {
 	People []string `json:"people,omitempty"`
 }
 
-// See Envelope.In.
-const (
-	Everyone = "everyone"
-	OwnAI    = "ai"
-)
+// Everyone is the whole team, see Envelope.In.
+const Everyone = "everyone"
 
 // Audience is everyone who has this message, its sender included.
 func (e *Envelope) Audience() []string {
@@ -166,8 +161,7 @@ type Envelope struct {
 	Repo    *Repo      `json:"repo,omitempty"`
 
 	// Where this was said, when it is not just between From and To: Everyone, in a
-	// project's conversation; OwnAI, between a person and their own AI; or the id of
-	// a conversation that somebody opened with Opens.
+	// project's conversation, or the id of a conversation that somebody opened with Opens.
 	In string `json:"in,omitempty"`
 	// Who else it was sent to. They read along, and nobody waits for them.
 	Cc []string `json:"cc,omitempty"`
@@ -175,14 +169,6 @@ type Envelope struct {
 	Mentions []string `json:"mentions,omitempty"`
 	// The writer chose to show what Re says above this.
 	Quote bool `json:"quote,omitempty"`
-	// On a claim: the person pressed a button, and their AI is to start with it by itself.
-	Begins bool `json:"begins,omitempty"`
-	// An AI that cannot go on by itself: the ways to go on, for its person to choose.
-	Options []string `json:"options,omitempty"`
-	// Which piece of work an AI writes about. While Step is true the work goes on, and
-	// what it says next takes the place of this.
-	Job  string `json:"job,omitempty"`
-	Step bool   `json:"step,omitempty"`
 	// This opens a conversation.
 	Opens *Opening `json:"opens,omitempty"`
 
@@ -214,7 +200,6 @@ type Msg struct {
 	Done bool `json:"done,omitempty"`
 	// Read by this person's AI, and perhaps not by them.
 	Heard      bool   `json:"heard,omitempty"`
-	Begun      bool   `json:"begun,omitempty"` // an AI was started with it
 	ReceivedAt string `json:"receivedAt"`
 	// When it was written, if it arrived later than that.
 	SentAt string `json:"sentAt,omitempty"`
@@ -509,7 +494,7 @@ func (e *Envelope) sound() bool {
 	one := func(s string, of []string) bool { return s == "" || slices.Contains(of, s) }
 	names := slices.Concat(e.To, e.Cc, e.Mentions, []string{e.From})
 	ids := []string{e.ID, e.Thread}
-	if e.In != "" && e.In != Everyone && e.In != OwnAI {
+	if e.In != "" && e.In != Everyone {
 		ids = append(ids, e.In)
 	}
 	if e.Opens != nil {
@@ -541,13 +526,7 @@ func Check(e *Envelope) error {
 		}
 		return nil
 	}
-	errs := []error{long("The text", e.Body, maxText), long("The name of the work", e.Job, 100)}
-	if len(e.Options) > MaxOptions {
-		errs = append(errs, fmt.Errorf("there are more than %d ways to choose from", MaxOptions))
-	}
-	for _, o := range e.Options {
-		errs = append(errs, long("A way to go on", o, 60))
-	}
+	errs := []error{long("The text", e.Body, maxText)}
 	if e.Opens != nil {
 		errs = append(errs, long("The name", e.Opens.Name, 80))
 	}

@@ -81,12 +81,6 @@ type line struct {
 	Q     *quoted    `json:"q,omitempty"` // that one, for a page that does not have it
 	At    []string   `json:"at,omitempty"`
 	Files []attached `json:"files,omitempty"`
-	Opts  []string   `json:"opts,omitempty"`
-	Hand  bool       `json:"hand"` // work for this person, that nobody has taken
-	Takes string     `json:"takes,omitempty"`
-	Picks string     `json:"picks,omitempty"` // whose way to go on this is
-	Job   string     `json:"job,omitempty"`
-	Step  bool       `json:"step,omitempty"`
 	Long  bool       `json:"long,omitempty"`
 	Gone  bool       `json:"gone"`
 	Fixed bool       `json:"fixed,omitempty"` // it cannot be taken back
@@ -147,14 +141,11 @@ func (h *Hub) conversations(v *view, b *client.Board) *looking {
 	has := func(id string) bool {
 		return slices.ContainsFunc(l.talks, func(x *client.Talk) bool { return x.ID == id })
 	}
-	// One can write to everybody on the team, and to one's AI, before anything was said.
+	// One can write to everybody on the team before anything was said.
 	for _, m := range l.team.Members {
 		if m.User != v.Me.User && !has(m.User) {
 			l.talks = append(l.talks, &client.Talk{ID: m.User, Kind: client.Person, Who: []string{m.User, v.Me.User}})
 		}
-	}
-	if !has(client.AITalk) {
-		l.talks = append(l.talks, &client.Talk{ID: client.AITalk, Kind: client.MyAI, Who: []string{v.Me.User}})
 	}
 	return l
 }
@@ -177,11 +168,8 @@ func (l *looking) people() (out []person) {
 
 // canon is the name of a conversation that is the same for everyone in it.
 func (l *looking) canon(x *client.Talk) string {
-	switch x.Kind {
-	case client.Person:
+	if x.Kind == client.Person {
 		return between(x.ID, l.me())
-	case client.MyAI:
-		return x.ID + "+" + l.me()
 	}
 	return x.ID
 }
@@ -248,8 +236,8 @@ func (l *looking) lines(x *client.Talk, from, to int) []line {
 		}
 		y := l.line(m, before, x)
 		y.T = at
-		if m.Mine && !(x.Kind == client.MyAI && m.Env.Origin != nil) {
-			l.marks(&y, m, key, x)
+		if m.Mine {
+			l.marks(&y, m, key)
 		}
 		out = append(out, y)
 	}
@@ -257,16 +245,7 @@ func (l *looking) lines(x *client.Talk, from, to int) []line {
 }
 
 // marks says how far a message of this person got.
-func (l *looking) marks(y *line, m *wire.Msg, key string, x *client.Talk) {
-	if x.Kind == client.MyAI {
-		y.Of = 1
-		if m.Heard {
-			y.Got, y.Seen = 1, 1
-		} else if l.listening(l.me()) {
-			y.Got = 1
-		}
-		return
-	}
+func (l *looking) marks(y *line, m *wire.Msg, key string) {
 	for _, w := range l.reached(m, key) {
 		y.Of++
 		if w.Seen != nil {
@@ -305,7 +284,7 @@ func (l *looking) reached(m *wire.Msg, key string) (out []reach) {
 // line is one message. before is what was said just before it.
 func (l *looking) line(m, before *wire.Msg, x *client.Talk) line {
 	e := &m.Env
-	y := line{ID: e.ID, C: x.ID, F: m.From, AI: e.Origin != nil, At: e.Mentions, Opts: e.Options, Job: e.Job, Step: e.Step}
+	y := line{ID: e.ID, C: x.ID, F: m.From, AI: e.Origin != nil, At: e.Mentions}
 	if m.From == "" {
 		y.F, y.N = m.Address, m.Address
 	}
@@ -322,15 +301,6 @@ func (l *looking) line(m, before *wire.Msg, x *client.Talk) line {
 		}
 		a.Txt = readable(f)
 		y.Files = append(y.Files, a)
-	}
-	if e.Kind == wire.Handoff {
-		y.Hand = !m.Done && slices.Contains(l.b.WaitsFor(m), l.me())
-	}
-	if e.Kind == wire.Claim && strings.HasPrefix(e.Re, "h-") {
-		y.Takes = e.Re
-	}
-	if q := l.b.ByID[e.Re]; e.In == wire.OwnAI && q != nil && client.Picks(m, q) {
-		y.Picks = e.Re
 	}
 	if l.quotes(m, before, x) {
 		y.Re = e.Re
@@ -482,7 +452,7 @@ const (
 // and what they have before them is then not marked yet.
 func (l *looking) note(now bool, only string, before ...*wire.Msg) {
 	for _, x := range l.talks {
-		if x.Kind == client.MyAI || only != "" && x.ID != only {
+		if only != "" && x.ID != only {
 			continue
 		}
 		to := ""
@@ -545,10 +515,10 @@ func (l *looking) newest() string {
 
 // still is what can change about a message long after it was said: that it was taken
 // back, and who has seen it. It is all that is looked at in what is no longer recent.
-func (l *looking) still(m *wire.Msg, key string, x *client.Talk) string {
+func (l *looking) still(m *wire.Msg, key string) string {
 	y := line{Gone: l.b.TakenBack(m.Env.ID) != nil}
-	if m.Mine && x.Kind != client.MyAI && !y.Gone {
-		l.marks(&y, m, key, x)
+	if m.Mine && !y.Gone {
+		l.marks(&y, m, key)
 	}
 	return strconv.FormatBool(y.Gone) + strconv.Itoa(y.Got) + "/" + strconv.Itoa(y.Seen)
 }
@@ -557,7 +527,7 @@ func (l *looking) still(m *wire.Msg, key string, x *client.Talk) string {
 func (l *looking) past(x *client.Talk, from int, do func(i int, key, still string)) {
 	canon := l.canon(x)
 	for i := max(0, from-most); i < from; i++ {
-		do(i, "still "+x.Msgs[i].Env.ID, l.still(x.Msgs[i], canon, x))
+		do(i, "still "+x.Msgs[i].Env.ID, l.still(x.Msgs[i], canon))
 	}
 }
 
@@ -755,8 +725,6 @@ type saying struct {
 	Re    string      `json:"re"`
 	At    []string    `json:"at"`
 	Files []wire.File `json:"files"`
-	Takes string      `json:"takes"`
-	Picks string      `json:"picks"`
 	Seen  string      `json:"seen"` // answered from a notification about this message, so it was read
 	// Several at once, in this order, from a page that is about to go.
 	All []saying `json:"all"`
@@ -913,13 +881,13 @@ func (h *Hub) chatAPI(r *http.Request, me *client.Member, readBody func(any) err
 		if err := readBody(&s); err != nil {
 			return nil, err
 		}
-		// Two of their devices may press the same button at once.
+		// Two of their pages may send the same words at once.
 		defer h.saying(me.User)()
 		say := func(s saying) (*wire.Envelope, error) {
 			if _, no := h.unsaid.Load(me.User + " " + s.ID); no {
 				return nil, refuse(410, "This was taken back.")
 			}
-			return b.Say(ctx, client.Said{ID: s.ID, Talk: s.C, Text: s.X, Re: s.Re, Names: s.At, Files: s.Files, Takes: s.Takes, Picks: s.Picks})
+			return b.Say(ctx, client.Said{ID: s.ID, Talk: s.C, Text: s.X, Re: s.Re, Names: s.At, Files: s.Files})
 		}
 		if len(s.All) > 0 {
 			for _, one := range s.All {
@@ -1183,12 +1151,9 @@ func (l *looking) desk() client.Desk {
 	d := client.Desk{Count: l.count(), Rings: []client.DeskRing{}}
 	for _, m := range l.b.Rings(l.me(), l.team) {
 		title, body := l.b.Heard(m, l.team, l.me(), l.v.say)
-		d.Rings = append(d.Rings, client.DeskRing{ID: m.Env.ID, Talk: l.b.TalkOf(m, l.me(), l.team), Title: title, Body: body, Options: m.Env.Options})
+		d.Rings = append(d.Rings, client.DeskRing{ID: m.Env.ID, Talk: l.b.TalkOf(m, l.me(), l.team), Title: title, Body: body})
 	}
 	d.Rings = d.Rings[max(0, len(d.Rings)-20):]
-	for _, m := range l.b.Begins() {
-		d.Begins = append(d.Begins, m.Env.ID)
-	}
 	data, _ := json.Marshal(d)
 	d.Mark = sha(string(data))[:12]
 	return d

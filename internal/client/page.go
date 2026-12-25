@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"slices"
 
 	"github.com/reny1cao/baton/internal/jmap"
 	. "github.com/reny1cao/baton/internal/wire"
@@ -47,11 +46,8 @@ func Visiting(v Visit) *Baton {
 	return b
 }
 
-func (b *Board) Search(words string) []*Msg    { return b.search(words, 300) }
-func (b *Board) TakenBack(id string) *Msg      { return b.withdrawn[id] }
-func (b *Board) Declined(id, user string) bool { return slices.Contains(b.declined[id], user) }
-func (b *Board) WaitsFor(m *Msg) []string      { return b.waitsFor(m) }
-func (b *Board) PickedUp(id string) *Msg       { return b.taken[id] }
+func (b *Board) Search(words string) []*Msg { return b.search(words, 300) }
+func (b *Board) TakenBack(id string) *Msg   { return b.withdrawn[id] }
 
 // File is the content of a file that came with a message.
 func (b *Baton) File(ctx context.Context, m *Msg, f File) ([]byte, error) {

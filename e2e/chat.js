@@ -56,22 +56,12 @@ run(async () => {
   ok('and what was not finished is still there', (await lin2.locator('.say textarea').inputValue()) === '还没写完')
   await lin2.locator('.say textarea').fill(''); await back(lin2)
 
-  // ---- Work that is handed over, and the AI
+  // ---- Work that is handed over
   await row(lin2, 'alex').click(); await lin2.waitForTimeout(500)
-  await lin2.click('text=让我的 AI 接着做')
-  await lin2.click('text=撤销')
-  ok('pressed by mistake: nothing was said', await lin2.locator('.act button', { hasText: '让我的 AI 接着做' }).count() === 1 && !(await lin2.locator('.msgs').innerText()).includes('我接了'))
   ok('it says what it is', (await lin2.locator('.kind').innerText()) === '交接')
   const alex = await person('alex', 'win', [400, 620])
-  await lin2.click('text=让我的 AI 接着做'); await lin2.goto(HOST + '/start')
-  await until('Alex sees that it was taken, though Lin went away at once', async () => (await row(alex, 'lin').innerText()).includes('我接了'), 3000)
-  await lin2.goto(HOST + '/c/alex'); await until('it is said once', async () => (await lin2.locator('.msgs').innerText()).split('我接了').length === 2)
-  ok('the button is gone', await lin2.locator('.act button').count() === 0)
-  await back(lin2)
-  for (let i = 0; i < 3; i++) await lin2.evaluate(() => fetch('/demo/step'))
-  await row(lin2, '@ai').click()
-  await until('how the work goes is one message', async () => (await lin2.locator('.page.log .m').count()) === 5)
-  await until('it rings nobody', async () => (await lin2.title()) === 'Baton')
+  await last(lin2).locator('.b').click({ delay: 600 }); await lin2.locator('.menu [data-a=reply]').click(); await say(lin2, '我接了')
+  await until('Alex hears what Lin says about it', async () => (await row(alex, 'lin').innerText()).includes('我接了'))
   await back(lin2)
 
   // ---- A project, a picture, and whom one means
@@ -213,12 +203,13 @@ run(async () => {
   await until('and after the line was dead', async () => await lin3.locator('.m', { hasText: '还有一件' }).evaluate((e) => { const r = e.getBoundingClientRect(); return r.top > 40 && r.bottom < innerHeight }), 15000)
   ok('where the rest is still new', +(await lin3.locator('.log .low .n').textContent()) > 10)
 
-  // ---- What an AI asked can still be answered with a button after one asked back
-  await lin3.evaluate(() => fetch('/demo/ask')); await lin3.goto(HOST + '/c/@ai'); await until('it asks', async () => await lin3.locator('.act button').count() === 2)
-  await say(lin3, '一个大文件要多久？'); await lin3.waitForTimeout(800); await lin3.reload(); await lin3.waitForTimeout(600)
-  ok('the ways to go on are still there', await lin3.locator('.act button').count() === 2)
-  await lin3.locator('.act button', { hasText: '一个大文件' }).click(); await until('and one can be picked', () => lin3.evaluate(async () => (await (await fetch('/api/chat?id=@ai')).json()).msgs.at(-1).x === '一个大文件'), 9000)
-  ok('once', await lin3.locator('.act button').count() === 0)
+  // ---- The keyboard of an iPhone
+  const pam = await person('lin', 'ios', [393, 760]); await pam.goto(HOST + '/c/dana'); await (await pam.context().newCDPSession(pam)).send('Emulation.setSafeAreaInsetsOverride', { insets: { bottom: 34 } }) // where the bar to go home is
+  await pam.waitForTimeout(400); const under = () => pam.evaluate(() => { const y = (q) => [...document.querySelectorAll(q)].at(-1).getBoundingClientRect(); return [Math.round(y('.log .tx').top - y('.log .m .b').bottom), Math.round(innerHeight - y('.log .tx').bottom)] })
+  const rest = await under(); await pam.setViewportSize({ width: 393, height: 424 }); await until('the field stands right on the keyboard', async () => (await under())[1] === 10 && rest[1] === 36)
+  await say(pam, '键盘开着的时候写的'); await pam.waitForTimeout(400); ok('what was just written stands over the field', (await under())[0] >= 4, await under())
+  await pam.setViewportSize({ width: 393, height: 760 }); await until('also when the keyboard is gone', async () => (await under()).join() === rest.join())
+  await pam.context().close()
 
   // ---- In English
   const en = await person('mei', 'mac', [400, 620], { locale: 'en-US' }); await en.goto(HOST + '/c/p/jie-zhang'); await en.locator('.log .who').click()

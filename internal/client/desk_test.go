@@ -108,15 +108,13 @@ func TestAnAnswerInANotification(t *testing.T) {
 	defer hub.Close()
 	d.b.Hub = &Hub{url: hub.URL}
 	r := DeskRing{ID: "n-a", Talk: "alex"}
-	d.answer(r, " ", false)
-	d.answer(r, " At five ", false)
+	d.answer(r, " ")
+	d.answer(r, " At five ")
 	same(t, len(got), 2)
 	same(t, got[0], got[1], "the same message, so that it cannot arrive twice")
-	same(t, []string{got[1]["c"], got[1]["x"], got[1]["seen"], got[1]["picks"]}, []string{"alex", "At five", "n-a", ""})
-	d.answer(r, "Yes", true)
-	same(t, got[2]["picks"], "n-a")
+	same(t, []string{got[1]["c"], got[1]["x"], got[1]["seen"]}, []string{"alex", "At five", "n-a"})
 	same(t, len(p.take()), 0)
-	d.answer(r, "never", false)
+	d.answer(r, "never")
 	no := p.take()
 	same(t, len(no), 1)
 	same(t, no[0].Body, "never", "the words are not lost")
@@ -129,13 +127,12 @@ func TestWhatOpensInTheWindow(t *testing.T) {
 		"https://team.example.evil/x": {true, false},
 		"http://team.example/":        {true, false},
 		"mailto:a@b.c":                {true, false},
-		"claude-cli://open?q=x":       {true, false},
 		"file:///etc/passwd":          {false, false},
 		"javascript:alert(1)":         {false, false},
 	} {
 		outside, home := d.outside(to)
 		same(t, [2]bool{outside, home}, want, to)
 	}
-	same(t, []string{talkPath(""), talkPath("p/shop"), talkPath("@ai"), talkPath("g/alex,dana"), talkPath("..?x")}, []string{"/", "/c/p/shop", "/c/@ai", "/c/g/alex%2Cdana", "/c/..%3Fx"})
+	same(t, []string{talkPath(""), talkPath("p/shop"), talkPath("@team"), talkPath("g/alex,dana"), talkPath("..?x")}, []string{"/", "/c/p/shop", "/c/@team", "/c/g/alex%2Cdana", "/c/..%3Fx"})
 	same(t, slices.Contains(unshown("x"), "x"), true)
 }

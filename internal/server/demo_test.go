@@ -20,9 +20,7 @@ import (
 // BATON_DEMO_ENGLISH=1 has it in English.
 //
 // Then http://localhost:7999/demo/as/lin is that day, as Lin sees it, and the same
-// goes for dana, alex and mei. /demo/more brings a new question from Alex,
-// /demo/step lets the AI of Lin go one step further, and /demo/ask lets it stop
-// and ask.
+// goes for dana, alex and mei. /demo/more brings a new question from Alex.
 func TestDemo(t *testing.T) {
 	port := os.Getenv("BATON_DEMO")
 	if port == "" {
@@ -46,11 +44,9 @@ func TestDemo(t *testing.T) {
 	who := map[string][]string{pay: {"dana", "alex", "mei", "lin"}, web: {"dana", "alex", "mei", "lin"}}
 	type said struct {
 		id, c, f, at, x string
-		ai, step, open  bool // open: Lin has not seen it
+		ai, open        bool // open: Lin has not seen it
 		re              string
 		to              []string
-		job             string
-		opts            []string
 		files           []string
 	}
 	clock := func(at string) time.Time { // "1 15:04" is yesterday, "0 9:30" today, with the day ending now
@@ -61,8 +57,8 @@ func TestDemo(t *testing.T) {
 	}
 	shot, _ := os.ReadFile("testdata/" + say("empty.png"))
 	put := func(m said, e wire.Envelope) {
-		m.x, m.opts, m.files = say(m.x), each(m.opts, say), each(m.files, say)
-		e.ID, e.From, e.Body, e.Re, e.Mentions, e.Options, e.Job, e.Step, e.Quote = m.id, m.f, m.x, m.re, m.to, m.opts, m.job, m.step, m.re != ""
+		m.x, m.files = say(m.x), each(m.files, say)
+		e.ID, e.From, e.Body, e.Re, e.Mentions, e.Quote = m.id, m.f, m.x, m.re, m.to, m.re != ""
 		if e.Kind == "" {
 			e.Kind = wire.Note
 		}
@@ -70,8 +66,6 @@ func TestDemo(t *testing.T) {
 			e.Origin = &wire.Origin{Client: "claude-code"}
 		}
 		switch {
-		case m.c == "@ai":
-			e.In, e.To = wire.OwnAI, []string{"lin"}
 		case who[m.c] != nil:
 			e.In, e.Project = wire.Everyone, m.c[2:]
 			for _, u := range who[m.c] {
@@ -88,21 +82,13 @@ func TestDemo(t *testing.T) {
 				e.To = []string{"lin"}
 			}
 		}
-		if e.In == wire.OwnAI {
+		s.deliver(e)
+		if e.In == wire.Everyone { // the hub writes it down for the whole team, also for those who come later
 			e.V, e.At, e.Thread = 1, time.Now().UTC().Format(time.RFC3339), e.ID
 			data, _ := wire.Encode(&e)
 			s.mu.Lock()
-			s.put("lin", &post{box: "sent", from: "lin", data: string(data)})
+			s.put(recordUser, &post{box: "inbox", from: m.f, data: string(data), arrived: true})
 			s.mu.Unlock()
-		} else {
-			s.deliver(e)
-			if e.In == wire.Everyone { // the hub writes it down for the whole team, also for those who come later
-				e.V, e.At, e.Thread = 1, time.Now().UTC().Format(time.RFC3339), e.ID
-				data, _ := wire.Encode(&e)
-				s.mu.Lock()
-				s.put(recordUser, &post{box: "inbox", from: m.f, data: string(data), arrived: true})
-				s.mu.Unlock()
-			}
 		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -143,9 +129,6 @@ func TestDemo(t *testing.T) {
 		{id: "n-day00006", c: pay, f: "dana", at: "0 9:46", x: "品牌红，和官网一致。", re: "n-day00005"},
 		{id: "n-day00007", c: pay, f: "lin", at: "0 9:52", x: "早。优惠码今天我来。"},
 		{id: "n-day00008", c: pay, f: "dana", at: "0 10:10", x: "@林一 周五上线前，要不要先把优惠码入口关掉？关了少一处会出错的地方，但老客户会来问。", to: []string{"lin"}},
-		{id: "n-day00009", c: "@ai", f: "lin", at: "0 10:24", x: "把优惠码校验写了，说明在项目里。"},
-		{id: "n-day00010", c: "@ai", f: "lin", ai: true, at: "0 11:00", job: "coupon", x: "优惠码校验写完大半，卡在一处：**过期的优惠码怎么处理？**说明里没写，两种做法付的钱不一样。\n\n- **提示已过期**：让人自己删掉。多一步，但总价变了人会知道。\n- **自动去掉**：按原价继续。快一步，但有人会以为已经打了折。\n\n我倾向第一种。", opts: []string{"提示已过期", "自动去掉"}},
-		{id: "n-day00011", c: "@ai", f: "lin", at: "0 11:02", x: "提示已过期"},
 		{id: "n-day00012", c: pay, f: "alex", at: "0 11:05", x: "新的测试卡下来了。"},
 		{id: "n-day00013", c: pay, f: "mei", at: "0 11:48", x: "@林一 购物袋空着的时候，那句话你来写？一句就行。", to: []string{"lin"}},
 		{id: "n-day00014", c: pay, f: "alex", at: "0 12:15", x: "@Dana 退款要不要支持只退一部分？", to: []string{"dana"}},
@@ -155,7 +138,6 @@ func TestDemo(t *testing.T) {
 		{id: "n-day00018", c: pay, f: "dana", at: "0 13:50", x: "好，我从头走一遍。"},
 		{id: "n-day00019", c: pay, f: "lin", at: "0 14:03", x: "先关掉。给老客户的说明我来写。", re: "n-day00008"},
 		{id: "n-day00020", c: pay, f: "lin", at: "0 14:08", x: "“还没有选东西”，按钮写“去逛逛”。", re: "n-day00013"},
-		{id: "n-day00021", c: "@ai", f: "lin", ai: true, at: "0 14:30", job: "coupon", x: "优惠码校验写好了，测试都过。", files: []string{"coupon.patch"}},
 		{id: "h-day00022", c: "alex", f: "alex", at: "0 15:00", x: "报表交给你，我做到一半。", files: []string{"导出报表-做到这里.md", "orders-export.patch"}, open: true},
 		{id: "n-day00023", c: pay, f: "mei", at: "0 16:20", x: "@林一 空状态画好了。话是不是你要的意思？按钮用品牌红会不会抢？", to: []string{"lin"}, files: []string{"空状态.png"}},
 		{id: "n-day00024", c: pay, f: "lin", at: "0 16:26", x: "可以。按钮不抢，因为这时没有付款按钮。", re: "n-day00023"},
@@ -180,7 +162,7 @@ func TestDemo(t *testing.T) {
 		}
 		h.live.visited(u)
 	}
-	n, steps := 0, []string{"拿到 Alex 的订单导出报表了，在读他写到的地方。", "在写分批导出。", "分批导出写好了，在跑测试。"}
+	n := 0
 	cookies := map[string]string{}
 	for u := range names {
 		cookies[u] = signedIn(t, hub, u)
@@ -195,10 +177,6 @@ func TestDemo(t *testing.T) {
 		switch n++; r.URL.Path {
 		case "/demo/more":
 			put(said{id: fmt.Sprintf("n-more%04d", n), c: "alex", f: "alex", x: "今天下午能上线吗？"}, wire.Envelope{})
-		case "/demo/step":
-			put(said{id: fmt.Sprintf("n-step%04d", n), c: "@ai", f: "lin", ai: true, job: "export", step: true, x: steps[n%len(steps)]}, wire.Envelope{})
-		case "/demo/ask":
-			put(said{id: fmt.Sprintf("n-asks%04d", n), c: "@ai", f: "lin", ai: true, job: "export", x: "导出超过一万行时，要分成几个文件，还是一个大文件慢慢下？", opts: []string{"分成几个文件", "一个大文件"}}, wire.Envelope{})
 		default:
 			h.ServeHTTP(w, r)
 		}

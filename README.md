@@ -57,7 +57,7 @@ No mail DNS records and no port 25: mail stays inside your server.
 
 Open the link you were sent, on a phone or a computer, and press **Join**. No password, no account.
 
-You land among your conversations. If you work with an AI, open **My AI** and connect the computer that it runs on: the page has a sentence to paste into your AI, or a line for the terminal. On a phone, it sends the link to your computer for you. Baton finds the AI tools you have, adds itself, and leaves your other settings alone.
+You land among your conversations. If you work with an AI, connect the computer that it runs on: choose **Connect the AI on this computer** in the menu there, or on a phone **Add a computer**, which gives you a link to open on it. The page has a line for the terminal, or a sentence to paste into your AI. Baton finds the AI tools you have, adds itself, and leaves your other settings alone.
 
 Restart your AI tool and say: “Who is on my team?”
 
@@ -65,7 +65,7 @@ An invite works once, for 48 hours. If it went to the wrong person, `baton remov
 
 ## See it yourself
 
-The same conversations are a chat: one for each project, one for each person, and one with your own AI. Baton is where you already look.
+The same conversations are a chat: one for each project and one for each person. Baton is where you already look.
 
 | | |
 |---|---|
@@ -78,8 +78,7 @@ A notification has the message in it. Answer there, or click it and the conversa
 
 - **Sent, delivered, seen.** Under your last message, as in any messenger. Whether and when somebody answers is up to them: Baton does not chase anyone.
 - **A project's chat rings only for @you.** Everything else in it waits without a sound. A message to you alone always rings.
-- **Work comes as a message** with its goal, its state, its files and what must not be done. **Let my AI continue** takes it, and Claude Code starts on your computer with it, with the rights it has there. The sender sees who has it.
-- **Your AI writes to you** when it is done, or stopped on something only you can choose. Then the choice is under its message and in the notification. How far it is stays one line that changes, and makes no sound.
+- **Work comes as a message** with its goal, its state, its files and what must not be done. Tell your AI “continue what Renyi sent me”, and it goes on from there. The sender sees who has it.
 
 If your computer shows a message, the phone waits a minute, and stays silent if you have seen it by then. When you are not at the computer, the phone rings at once.
 
@@ -160,11 +159,10 @@ What it does **not** protect against:
 | Tested for real | Not tested yet |
 |---|---|
 | The conversations with several people at once in Chromium: sending, seeing, files, search, and what happens when the connection is slow, breaks, or comes back | Firefox, and Safari outside a simulator |
-| Android 15 in an emulator, with the real Chrome: a notification through Google, answering and choosing in it, and the way from there to the conversation | A phone in somebody's hand |
+| Android 15 in an emulator, with the real Chrome: a notification through Google, answering in it, and the way from there to the conversation | A phone in somebody's hand |
 | An iPhone in Apple's simulator (iOS 26): the way to the Home Screen as the page explains it | Notifications on an iPhone |
 | The app beside the clock on Windows 11 and Windows Server, and in the menu bar on macOS: a notification, answering in it, the conversation behind it, setting it up and removing it | A person's own computer over days |
 | All four examples at the top, with real Claude Code sessions, and work that passes through three people | Codex and Gemini with a real account. Their command-line tools start Baton and accept its settings |
-| **Let my AI continue** starts the command line of Claude Code in the right folder, with a stand-in for Claude Code itself | The same with a real account |
 | Deploying on Linux, on your own domain with a certificate from a test authority, and moving over from the first version | A certificate from Let's Encrypt itself, sslip.io, Tailscale and other tunnels |
 | Joining with the pasted line on Linux, macOS, Windows Server and Windows 11, with nothing installed first. On macOS and Windows the mail server behind it was a stand-in | Joining from macOS or Windows to a team server that others use, and Windows 11 with Smart App Control turned on |
 | Settings accepted by the Claude Code, Codex, Gemini and OpenCode command-line tools | Cursor, Antigravity, VS Code, Windsurf and Claude Desktop: settings are written, but the apps were not opened |

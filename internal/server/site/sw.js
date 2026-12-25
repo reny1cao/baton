@@ -26,7 +26,7 @@ const page = async (e, path) => {
 self.addEventListener('push', (e) => {
   const d = e.data.json(), n = d.notification, x = n.data ?? {}
   // A notification takes the place of the last one about the same conversation, and still makes itself heard.
-  const actions = x.options?.length ? x.options.map((title, i) => ({ action: 'pick' + i, title })) : x.reply ? [{ action: 'reply', type: 'text', title: x.reply, placeholder: x.reply }] : []
+  const actions = x.reply ? [{ action: 'reply', type: 'text', title: x.reply, placeholder: x.reply }] : []
   e.waitUntil(Promise.all([
     self.registration.showNotification(n.title, { body: n.body, tag: n.tag, renotify: !!n.tag, lang: n.lang, icon: '@S@/icon-192.png', badge: '@S@/badge.png', data: { ...x, to: n.navigate }, actions }),
     // How one looks was shown when they were turned on, and is no message
@@ -42,10 +42,10 @@ const open = async (to) => {
   if (/^\/($|[cm]\/)/.test(new URL(c.url).pathname)) c.postMessage({ open: at.pathname }); else await c.navigate(to)
   return c.focus()
 }
-const send = async (n, x, picks) => {
+const send = async (n, x) => {
   const id = 'n-' + Array.from(crypto.getRandomValues(new Uint8Array(10)), (x) => 'abcdefghijklmnopqrstuvwxyz234567'[x & 31]).join(''), d = n.data
   try {
-    const r = await fetch('/api/send', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Baton-Me': d.me }, body: JSON.stringify({ id, c: d.talk, x, picks, seen: d.id }) })
+    const r = await fetch('/api/send', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Baton-Me': d.me }, body: JSON.stringify({ id, c: d.talk, x, seen: d.id }) })
     if (!r.ok) throw r
   } catch { return self.registration.showNotification(n.title, { body: `${d.failed}\n${x}`, tag: n.tag, icon: n.icon, badge: n.badge, data: d }) }
 }
@@ -53,6 +53,5 @@ self.addEventListener('notificationclick', (e) => {
   const n = e.notification, d = n.data
   n.close()
   if (e.action === 'reply' && e.reply) e.waitUntil(send(n, e.reply))
-  else if (e.action.startsWith('pick')) e.waitUntil(send(n, d.options[+e.action.slice(4)], d.id))
   else e.waitUntil(open(d.to))
 })

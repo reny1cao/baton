@@ -247,7 +247,7 @@ func TestTeam(t *testing.T) {
 		wantNot(t, renyi.ok(t, "inbox", nil), h)
 		eventually(t, "a notification", 10*time.Second, func() bool {
 			return slices.ContainsFunc(a.popups(), func(s string) bool {
-				return strings.HasPrefix(s, "Renyi’s AI | Goal: no lost webhooks.")
+				return strings.HasPrefix(s, "Renyi’s AI | I’ll take it./Goal: no lost webhooks.")
 			})
 		})
 		wantNot(t, dana.ok(t, "inbox", nil), h) // it was between those two

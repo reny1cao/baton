@@ -53,6 +53,7 @@ func TestANotificationReadsLikeAChat(t *testing.T) {
 		{msg("alex", Note, Envelope{To: []string{"dana"}, Body: "Lunch?"}), "Alex Kim", "Lunch?"},
 		{handoff, "Alex Kim", "[Handoff] Retry logic\nStop losing webhooks"},
 		{msg("alex", Answer, Envelope{To: []string{"dana"}, Re: question.Env.ID, Body: "After 5 attempts.", Origin: ai}), "Alex Kim’s AI", "After 5 attempts."},
+		{msg("renyi", Claim, Envelope{To: []string{"alex"}, Re: handoff.Env.ID, Body: "First the queue"}), "Renyi", "I’ll take it.\nFirst the queue"},
 		{a, "Renyi · p", "[Task] API"},
 		{msg("alex", TaskUpdate, Envelope{Project: "p", Re: api, Status: "blocked", Body: "No access yet"}), "Alex Kim · p", "Stuck: API\nNo access yet"},
 		{msg("dana", Review, Envelope{Project: "p", Re: api, Verdict: "request_changes", Body: "Add a test"}), "Dana · p", "Asks for changes: API\nAdd a test"},

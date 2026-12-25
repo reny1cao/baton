@@ -78,13 +78,6 @@ const shade = (open) => sh('cmd statusbar ' + (open ? 'expand-notifications' : '
   } else ok('it can be answered there', false)
   shade(false)
 
-  await fetch(HOST + '/demo/ask'); await wait(4000); shade(true)
-  n = await find(/导出超过一万行时/, 60); await picture('9-asks')
-  if (!await find('一个大文件', 2)) { const more = await find(/expand_button|Expand|展开/, 2); if (more) await tap(more) }
-  await tap('一个大文件')
-  ok('an answer of the AI is picked there', await soon(async () => (await hub('/api/chat?id=@ai')).msgs.some((m) => m.x === '一个大文件')))
-  shade(false)
-
   await fetch(HOST + '/demo/more'); await wait(4000); shade(true)
   await tap(/今天下午能上线吗/, 60); await picture('10-opened', 4000)
   ok('a press opens the conversation', await soon(() => page.evaluate(() => decodeURIComponent(location.pathname) === '/c/alex' && document.visibilityState === 'visible').catch(() => false)))

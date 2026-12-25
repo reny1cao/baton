@@ -108,7 +108,7 @@ func (b *Board) Says(m *Msg, me string, say Say) (line, words string) {
 		if b.Tasks[e.Re] != nil {
 			return say("Took over: %s", about), words
 		}
-		return "", first(words, say("I’ll take it."))
+		return say("I’ll take it."), words
 	case Review:
 		switch e.Verdict {
 		case "approve":
@@ -152,9 +152,6 @@ func (b *Board) Heard(m *Msg, t *Team, me string, say Say) (title, body string) 
 	who := t.Named(m.From)
 	if m.Env.Origin != nil {
 		who = say("%s’s AI", who)
-	}
-	if m.Env.In == OwnAI && m.Mine {
-		who = say("My AI")
 	}
 	switch talk := b.TalkOf(m, me, t); {
 	case talk == TeamTalk:

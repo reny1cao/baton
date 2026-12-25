@@ -387,7 +387,10 @@ func TestTellingSomeoneLeavesNothingWaiting(t *testing.T) {
 	b := renyi(t, f)
 	e := must[*Envelope](t)(b.tell(t.Context(), []string{"Dana", "Kim", "dana"}, "", "It is live.", h.Env.ID, From{}))
 	same(t, []any{e.Kind, e.To, e.Re}, []any{Note, []string{"dana", "kim"}, h.Env.ID})
-	same(t, must[*Envelope](t)(b.tell(t.Context(), []string{"Everyone"}, "", "Hello!", "", From{})).To, []string{"alex", "dana", "kim"})
+	e = must[*Envelope](t)(b.tell(t.Context(), []string{"Everyone"}, "", "The server moves tonight.", "", From{}))
+	same(t, []any{e.To, e.Mentions}, []any{[]string{"alex", "dana", "kim"}, []string{"alex", "dana", "kim"}}, "meant for each of them")
+	e = must[*Envelope](t)(b.tell(t.Context(), []string{"everyone"}, "Check out", "It is live.", "", From{}))
+	same(t, []any{e.Project, e.Mentions}, []any{"check-out", []string{"alex", "dana", "kim"}})
 	board := must[*Board](t)(b.Board(t.Context()))
 	same(t, []int{len(board.waiting("renyi").Sent), len(board.waiting("renyi").Handoffs)}, []int{0, 1})
 	for _, who := range [][]string{{"renyi"}, {}, {"nobody"}} {
@@ -400,6 +403,10 @@ func TestTellingSomeoneLeavesNothingWaiting(t *testing.T) {
 	n.ReceivedAt = time.Now().Add(-5 * 24 * time.Hour).UTC().Format(time.RFC3339)
 	w := as("dana", n).waiting("dana")
 	same(t, []int{len(as("dana", n).Rings("dana", team)), len(w.Updates), len(w.Questions)}, []int{1, 1, 0})
+	// Also when it went to everyone, from this version or from one that did not say whom it is meant for.
+	for _, n := range []*Msg{msg("renyi", Note, *e), msg("renyi", Note, Envelope{To: []string{"alex", "dana", "kim"}, Body: "The server moves tonight."})} {
+		same(t, []int{len(as("dana", n).Rings("dana", team)), len(as("dana", n).waiting("dana").Updates)}, []int{1, 1})
+	}
 }
 
 func TestAddingToYourOwnQuestionDoesNotAnswerIt(t *testing.T) {

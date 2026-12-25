@@ -149,7 +149,7 @@ func (b *Board) unsay(m *Msg) {
 		return
 	}
 	c := *old // the mailbox still holds the old one
-	c.Env.Body, c.Env.Packet, c.Env.Passed, c.Env.Mentions, c.Env.Options, c.Files = "", nil, nil, nil, nil, nil
+	c.Env.Body, c.Env.Packet, c.Env.Passed, c.Env.Mentions, c.Files = "", nil, nil, nil, nil
 	b.ByID[c.Env.ID], b.Msgs[slices.Index(b.Msgs, old)] = &c, &c
 	b.withdrawn[c.Env.ID] = m
 }
@@ -439,6 +439,28 @@ func (b *Board) open(q *Msg) bool {
 	return q.Env.Kind == Question && !b.answered[q.Env.ID] && b.withdrawn[q.Env.ID] == nil
 }
 
+// since is what was written by hand in the same conversation after a question that is still
+// open, by whoever was asked. People do not quote in a chat of two, so it may be the answer,
+// or "one moment", or about lunch. Only somebody who knows why it was asked can tell.
+func (b *Board) since(q *Msg, me string, t *Team) (out []*Msg) {
+	if !b.open(q) {
+		return nil
+	}
+	talk := b.TalkOf(q, me, t)
+	for _, m := range b.Msgs[slices.Index(b.Msgs, q)+1:] {
+		if m.Env.Kind == Note && m.Env.Origin == nil && slices.Contains(q.Env.To, m.From) && (m.Env.Re == "" || m.Env.Re == q.Env.ID) && !m.Hidden() && !b.Blank(m) && b.TalkOf(m, me, t) == talk {
+			out = append(out, m)
+		}
+	}
+	return out[max(0, len(out)-10):]
+}
+
+// asked is true for an answer to a question that this person's AI wrote.
+func (b *Board) asked(m *Msg) bool {
+	q := b.ByID[m.Env.Re]
+	return q != nil && q.Mine && q.Env.Origin != nil
+}
+
 // silent is who has not reacted to a question or handoff yet, and what they have not done.
 func (b *Board) silent(m *Msg) (who []string, what string) {
 	if m.Env.Kind == Question {
@@ -449,8 +471,10 @@ func (b *Board) silent(m *Msg) (who []string, what string) {
 
 type Waiting struct {
 	Questions, Handoffs, Answers []*Msg
-	Reviews, Tasks               []*TaskNow
-	Updates                      []*Msg
+	// Answers to what an AI of theirs asked, which they saw and no AI did.
+	Known          []*Msg
+	Reviews, Tasks []*TaskNow
+	Updates        []*Msg
 	// What this person sent that nobody has dealt with yet.
 	Sent []*Msg
 	// Their work that is with a reviewer.
@@ -461,7 +485,7 @@ type Waiting struct {
 func (b *Board) waiting(me string) (w Waiting) {
 	for _, m := range b.Msgs {
 		switch k := m.Env.Kind; {
-		case m.Mine && (b.open(m) || len(b.waitsFor(m)) > 0):
+		case m.Mine && !m.Done && (b.open(m) || len(b.waitsFor(m)) > 0):
 			w.Sent = append(w.Sent, m)
 		case m.Mine:
 		case k == Question:
@@ -472,6 +496,8 @@ func (b *Board) waiting(me string) (w Waiting) {
 			if slices.Contains(b.waitsFor(m), me) && !m.Done {
 				w.Handoffs = append(w.Handoffs, m)
 			}
+		case k == Answer && m.Seen && !m.Heard && !b.Blank(m) && b.asked(m) && age(m) < 3*24*time.Hour:
+			w.Known = append(w.Known, m)
 		case m.Seen || m.Heard || m.Env.Opens != nil || b.Blank(m):
 		case m.Env.Closes == Withdrawn && b.withdrawn[m.Env.Re] == m && b.Blank(b.ByID[m.Env.Re]):
 			// Nothing is left of either.

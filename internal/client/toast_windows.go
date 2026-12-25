@@ -31,16 +31,13 @@ func (d *deskApp) toastText(r DeskRing) string {
 		_ = xml.EscapeText(&b, []byte(s))
 		return b.String()
 	}
-	does := func(what, x string) string {
-		return safe(url.Values{"id": {r.ID}, "talk": {r.Talk}, "do": {what}, "x": {x}}.Encode())
+	does := func(what string) string {
+		return safe(url.Values{"id": {r.ID}, "talk": {r.Talk}, "do": {what}}.Encode())
 	}
-	s := `<toast launch="` + does("open", "") + `"><visual><binding template="ToastGeneric"><text hint-maxLines="1">` + safe(r.Title) + `</text><text>` + safe(Cut(r.Body, 300)) + `</text></binding></visual>`
+	s := `<toast launch="` + does("open") + `"><visual><binding template="ToastGeneric"><text hint-maxLines="1">` + safe(r.Title) + `</text><text>` + safe(Cut(r.Body, 300)) + `</text></binding></visual>`
 	if r.Talk != "" && !strings.HasPrefix(r.ID, "not-") {
 		s += `<actions><input id="x" type="text" placeHolderContent="` + safe(d.say("Message", "发消息")) + `"/>`
-		for _, x := range r.Options[:min(4, len(r.Options))] { // five buttons are the most there can be
-			s += `<action content="` + safe(x) + `" arguments="` + does("pick", x) + `"/>`
-		}
-		s += `<action content="` + safe(d.say("Send", "发送")) + `" arguments="` + does("reply", "") + `" hint-inputId="x"/></actions>`
+		s += `<action content="` + safe(d.say("Send", "发送")) + `" arguments="` + does("reply") + `" hint-inputId="x"/></actions>`
 	}
 	return s + `</toast>`
 }
@@ -77,9 +74,7 @@ func (d *desk) registerToasts() error {
 			r := DeskRing{ID: q.Get("id"), Talk: q.Get("talk")}
 			switch q.Get("do") {
 			case "reply":
-				go d.answer(r, typed, false)
-			case "pick":
-				go d.answer(r, q.Get("x"), true)
+				go d.answer(r, typed)
 			default:
 				d.onMain(func() { d.show(talkPath(r.Talk)) })
 			}

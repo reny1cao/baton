@@ -247,10 +247,9 @@ type notification struct {
 }
 
 type answering struct {
-	Me      string   `json:"me,omitempty"`
-	Talk    string   `json:"talk,omitempty"`
-	ID      string   `json:"id,omitempty"`
-	Options []string `json:"options,omitempty"` // ways to go on, for an AI that waits
+	Me   string `json:"me,omitempty"`
+	Talk string `json:"talk,omitempty"`
+	ID   string `json:"id,omitempty"`
 	// What the button says, and what is said when the answer could not be sent.
 	Reply  string `json:"reply,omitempty"`
 	Failed string `json:"failed,omitempty"`
@@ -275,7 +274,7 @@ func (p *pusher) send(ctx context.Context, user string, board *client.Board, rin
 		last := rings[len(rings)-1]
 		if talk := board.TalkOf(last, user, team); !slices.ContainsFunc(rings, func(m *wire.Msg) bool { return board.TalkOf(m, user, team) != talk }) {
 			to, tag = place(talk), talk // one conversation has one notification
-			data = answering{Me: user, Talk: talk, ID: last.Env.ID, Options: last.Env.Options, Reply: l.v.say("Reply"), Failed: l.v.say("Not sent")}
+			data = answering{Me: user, Talk: talk, ID: last.Env.ID, Reply: l.v.say("Reply"), Failed: l.v.say("Not sent")}
 		}
 		n := p.note(s.Lang, title, body, to, tag, l.count())
 		n.Notification.Data = data
