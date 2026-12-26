@@ -57,8 +57,8 @@ func popup(title, body string) error {
 	return powershell(toast, "BATON_TITLE="+title, "BATON_BODY="+body, "BATON_ICON="+icon)
 }
 
-// forgetPopups undoes what showing notifications left outside Baton's own folder.
-func forgetPopups() { _ = powershell(`Remove-Item '` + registryKey + `' -Recurse`) }
+// forgetPopups undoes what Baton left outside its own folder.
+func forgetPopups() { forgetDesk() }
 
 // terminalColors turns them on: Windows consoles have them, and off until asked.
 func terminalColors() bool {

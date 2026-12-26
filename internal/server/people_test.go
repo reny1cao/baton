@@ -6,7 +6,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -31,98 +30,6 @@ func holdsNot(t *testing.T, page string, any ...string) {
 		if strings.Contains(page, s) {
 			t.Errorf("on the page: %s", s)
 		}
-	}
-}
-
-func TestAPageThatChangesByItselfHasNotBeenRead(t *testing.T) {
-	mail, _, hub := harbor(t)
-	me := signedIn(t, hub, "renyi")
-	mail.deliver(wire.Envelope{ID: "q-aaaaaaaa", Kind: wire.Question, From: "renyi", To: []string{"alex"}, Body: "Which bank?"})
-	page := hub.URL + "/m/q-aaaaaaaa"
-	surf(t, "GET", page, me, "")
-	mail.deliver(wire.Envelope{ID: "a-aaaaaaaa", Kind: wire.Answer, From: "alex", To: []string{"renyi"}, Re: "q-aaaaaaaa", Thread: "q-aaaaaaaa", Body: "The one in Lisbon"})
-	_, text, _ := surf(t, "GET", page, me, "", "Baton-Refresh", "1")
-	holds(t, text, "The one in Lisbon", `data-unread="a-aaaaaaaa"`)
-	if _, read := mail.has("renyi", "a-aaaaaaaa"); read {
-		t.Error("nobody was there, and it counts as read")
-	}
-	_, home, _ := surf(t, "GET", hub.URL+"/", me, "")
-	holds(t, home, "Alex Kim answers you")
-	// Now somebody moves the mouse. One more came at that moment, which the page does not show yet.
-	mail.deliver(wire.Envelope{ID: "n-aaaaaaaa", Kind: wire.Note, From: "alex", To: []string{"renyi"}, Re: "q-aaaaaaaa", Thread: "q-aaaaaaaa", Body: "Or Porto"})
-	if code, text, _ := submit(t, page+"/seen", me, "ids=a-aaaaaaaa"); code != 204 {
-		t.Error(code, text)
-	}
-	_, one := mail.has("renyi", "a-aaaaaaaa")
-	_, two := mail.has("renyi", "n-aaaaaaaa")
-	if !one || two {
-		t.Error("what was seen is read, and nothing else:", one, two)
-	}
-	// Whoever opens the page has seen it all.
-	_, text, _ = surf(t, "GET", page, me, "")
-	holdsNot(t, text, "data-unread")
-	if _, read := mail.has("renyi", "n-aaaaaaaa"); !read {
-		t.Error("opened, and still new")
-	}
-}
-
-func TestSayingNoAndTakingBackOnThePage(t *testing.T) {
-	mail, h, hub := harbor(t)
-	renyi, alex := signedIn(t, hub, "renyi"), signedIn(t, hub, "alex")
-	open := func(cookie, path string) string {
-		t.Helper()
-		_, text, _ := surf(t, "GET", hub.URL+path, cookie, "")
-		return text
-	}
-	mail.deliver(wire.Envelope{ID: "h-aaaaaaaa", Kind: wire.Handoff, From: "alex", To: []string{"renyi"}, Packet: &wire.Packet{Title: "Retry logic"}})
-	// "Later" is not a no.
-	submit(t, hub.URL+"/m/h-aaaaaaaa/reply", renyi, "text="+url.QueryEscape("I will look at it tomorrow."))
-	holds(t, open(renyi, "/"), "Alex Kim hands you work", "Retry logic")
-	holds(t, open(alex, "/"), "Renyi has not picked it up yet")
-	_, _, head := submit(t, hub.URL+"/m/h-aaaaaaaa/reply", renyi, "no=1&text="+url.QueryEscape("I am away."))
-	home := open(renyi, head.Get("Location"))
-	holds(t, home, "is off your list, and Alex was told.")
-	holdsNot(t, home, "Alex Kim hands you work")
-	if e := mail.last("alex"); e.Closes != wire.Declined || e.Body != "I cannot take this. I am away." {
-		t.Errorf("%+v", e)
-	}
-	if !mail.marked("renyi", "h-aaaaaaaa", "baton-done") {
-		t.Error("a computer with an older version still lists it")
-	}
-	home = open(alex, "/")
-	holds(t, home, "Renyi cannot take this")
-	holdsNot(t, home, "has not picked it up yet")
-
-	// Alex asks something and no longer needs it.
-	mail.deliver(wire.Envelope{ID: "q-aaaaaaaa", Kind: wire.Question, From: "alex", To: []string{"renyi"}, Body: "Which bank?"})
-	holds(t, open(renyi, "/"), "Which bank?")
-	holds(t, open(alex, "/m/q-aaaaaaaa"), "Take this back. Renyi is told", "This goes to Renyi.")
-	holdsNot(t, open(renyi, "/m/q-aaaaaaaa"), "Take this back.", "This goes to")
-	if code, _, _ := submit(t, hub.URL+"/m/q-aaaaaaaa/back", renyi, ""); code != 400 {
-		t.Error("someone else took it back:", code)
-	}
-	submit(t, hub.URL+"/m/q-aaaaaaaa/back", alex, "")
-	if e := mail.last("renyi"); e.Closes != wire.Withdrawn || e.Re != "q-aaaaaaaa" {
-		t.Errorf("%+v", e)
-	}
-	text := open(renyi, "/m/q-aaaaaaaa")
-	holds(t, text, "took this back, so there is nothing left to do.")
-	holdsNot(t, text, "Send the answer")
-	holdsNot(t, open(alex, "/m/q-aaaaaaaa"), "is told that it is no longer needed")
-	holds(t, open(renyi, "/"), "All clear.")
-
-	// Taking it and taking it back at the same moment: one of the two.
-	if err := h.claim("alex", "h-bbbbbbbb", "alex", true); err != nil {
-		t.Error(err)
-	}
-	if err := h.claim("renyi", "h-bbbbbbbb", "alex", false); err == nil || !strings.Contains(err.Error(), "took this back a moment ago") {
-		t.Error("picked up after it was taken back:", err)
-	}
-	if err := h.claim("renyi", "h-cccccccc", "alex", false); err != nil {
-		t.Error(err)
-	}
-	if err := h.claim("alex", "h-cccccccc", "alex", true); err == nil || !strings.Contains(err.Error(), "picked this up a moment ago") {
-		t.Error("taken back after it was picked up:", err)
 	}
 }
 
@@ -202,6 +109,11 @@ func TestThePhoneWaitsForAComputerThatIsJustReadingTheMail(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	write("q-bbbbbbbb", false)
+	// The app there says that nobody has touched it for a while.
+	if code, text := ask(t, "GET", hub.URL+"/api/now?idle=300", "renyi@t.i", ""); code != 200 {
+		t.Fatal(code, text)
+	}
+	write("q-cccccccc", true)
 }
 
 func TestInvitesGoWithWhoeverMadeThem(t *testing.T) {
@@ -220,17 +132,6 @@ func TestInvitesGoWithWhoeverMadeThem(t *testing.T) {
 	if code, text := ask(t, "POST", hub.URL+"/api/join", "", `{"token":"`+kim+`","device":"x"}`); code != 200 {
 		t.Error("somebody else's invite is gone too:", code, text)
 	}
-}
-
-func TestThePageSaysWhoATaskGoesTo(t *testing.T) {
-	mail, _, hub := harbor(t)
-	me := signedIn(t, hub, "renyi")
-	// Sam had it, and has left the team since.
-	mail.deliver(wire.Envelope{ID: "g-aaaaaaaa", Kind: wire.Assign, Project: "p", From: "renyi", To: []string{"alex"}, Tasks: []wire.Task{{ID: "t-aaaaaaaa", Title: "API", Owner: "sam"}}})
-	mail.deliver(wire.Envelope{ID: "c-aaaaaaaa", Kind: wire.Claim, Project: "p", From: "alex", To: []string{"renyi"}, Re: "t-aaaaaaaa"})
-	_, text, _ := surf(t, "GET", hub.URL+"/m/t-aaaaaaaa", me, "")
-	holds(t, text, "This goes to ")
-	holdsNot(t, text, "This goes to the whole team.") // Dana hears nothing
 }
 
 // The hub looks at the mail to push it, and a page of the same browser may look right after. What that page saw first is still new to the hub.

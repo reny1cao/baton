@@ -254,11 +254,16 @@ func setUp(only []string, say Printer) (restart string, err error) {
 			names = append(names, r.Tool.Name)
 		}
 	}
-	restart = first(andList(names), "your AI tool")
 	// The first version was a Node program in this folder. Nothing starts it any more.
 	if exists(Home("app", "dist", "baton.mjs")) {
 		os.RemoveAll(Home("app"))
 	}
+	if on, err := startDesk(); err != nil {
+		say("  ✗ %s: %v", deskPlace, err)
+	} else if on {
+		say("  %s %s: your conversations, and how many messages are new", paint("32", "✓"), deskPlace)
+	}
+	restart = first(andList(names), "your AI tool")
 	return restart, nil
 }
 
@@ -472,7 +477,15 @@ func removeHome() error {
 		hideWindow(cmd)
 		_ = cmd.Start()
 	}
-	return os.RemoveAll(Home())
+	err := os.RemoveAll(Home())
+	for range 20 { // the app and its browser may need a moment to be gone
+		if err == nil || runtime.GOOS != "windows" {
+			break
+		}
+		time.Sleep(250 * time.Millisecond)
+		err = os.RemoveAll(Home())
+	}
+	return err
 }
 
 // ---- Small commands ---------------------------------------------------------------
@@ -554,17 +567,17 @@ func (b *Baton) show(ctx context.Context, what, arg string) (string, error) {
 	}
 	switch {
 	case what == "inbox":
-		return t.forPerson(board, board.waiting(b.Me()), b.Me()), nil
+		return t.unread(board, b.Me()), nil
 	case what == "search" && arg != "":
 		if hits := board.search(arg, 20); len(hits) > 0 {
-			return strings.Join(each(hits, t.line), "\n"), nil
+			return strings.Join(each(hits, t.line(board)), "\n"), nil
 		}
 		return "No message holds all of those words.", nil
 	case what == "read" && arg != "":
 		if _, err := b.find(ctx, arg); err != nil {
 			return "", err
 		}
-		s := t.thread(board, arg)
+		s := t.thread(board, arg, b.Me())
 		if old := sessionFor(arg, board); old != nil {
 			s += "\n\nThis is about work you did in another session. Open a copy of it:\n" + old.Reopen()
 		}
@@ -574,11 +587,12 @@ func (b *Baton) show(ctx context.Context, what, arg string) (string, error) {
 	case what == "project" && arg == "":
 		return board.projectList(), nil
 	case what == "project":
-		if p := board.Projects[Slug(arg)]; p != nil {
-			s, _ := t.project(board, p, b.Me())
-			return s, nil
+		p, err := board.known(arg, b.Me(), t)
+		if err != nil {
+			return "", err
 		}
-		return "", fmt.Errorf("No project %q.\n%s", arg, board.projectList())
+		s, _ := t.project(board, p, b.Me())
+		return s, nil
 	}
 	return "", fmt.Errorf("Usage: baton %s …", what)
 }

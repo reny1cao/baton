@@ -107,20 +107,27 @@ func TestEveryoneAgreesOnWhoOwnsATask(t *testing.T) {
 			c.EID, c.ReceivedAt, c.Mine = "own-"+m.EID, clock.UTC().Format(time.RFC3339), m.From == me
 			own = append(own, &c)
 		}
-		b := newBoard(merge(own, record))
+		b := newBoard(merge(own, record, me))
 		same(t, b.Tasks[api].Owner, "renyi", me)
 		same(t, len(b.Msgs), 3, "nothing twice")
 		same(t, b.ByID[one.Env.ID].EID, "own-"+one.EID, "marking it as read needs the person's own copy")
 		same(t, b.ByID[one.Env.ID].Seen, false)
 	}
 	// Someone who joined later sees all of it, as history and not as news.
-	late := newBoard(merge(nil, record))
+	late := newBoard(merge(nil, record, "sam"))
 	same(t, late.Tasks[api].Owner, "renyi")
-	same(t, len(late.news("sam")), 0)
+	same(t, len(late.Rings("sam", team)), 0)
+	// What was for somebody and is only in the record was refused, or their own copy is about to come.
+	news, old := *one, *one
+	news.ReceivedAt = time.Now().UTC().Format(time.RFC3339)
+	old.ReceivedAt = time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)
+	same(t, newBoard(merge(nil, []*Msg{&news}, "renyi")).Msgs == nil, true, "it is not there as read in the meantime")
+	same(t, newBoard(merge(nil, []*Msg{&old}, "renyi")).ByID[one.Env.ID].Missed, true)
+	same(t, newBoard(merge(nil, []*Msg{&old}, "sam")).ByID[one.Env.ID].Missed, false)
 	// A copy in the record cannot speak for someone else.
 	forged := *one
 	forged.From = ""
-	same(t, newBoard(merge([]*Msg{a}, []*Msg{&forged})).Tasks[api].Owner, "alex")
+	same(t, newBoard(merge([]*Msg{a}, []*Msg{&forged}, "dana")).Tasks[api].Owner, "alex")
 }
 
 func TestDependencies(t *testing.T) {
@@ -167,7 +174,7 @@ func TestAHandoffWaitsUntilSomeoneTakesIt(t *testing.T) {
 	for _, unread := range []*Msg{h, &read} {
 		for _, m := range []*Msg{msg("dana", Claim, Envelope{Re: h.Env.ID}), msg("dana", Note, Envelope{Re: h.Env.ID, Body: "No time, sorry", Closes: Declined})} {
 			same(t, len(as("dana", unread, m).waiting("dana").Handoffs), 0, string(m.Env.Kind))
-			same(t, len(as("dana", unread, m).news("dana")), 0, string(m.Env.Kind))
+			same(t, len(as("dana", unread, m).Rings("dana", team)), 0, string(m.Env.Kind))
 			same(t, len(as("alex", h, m).waiting("alex").Sent), 0, string(m.Env.Kind))
 		}
 	}
@@ -175,7 +182,7 @@ func TestAHandoffWaitsUntilSomeoneTakesIt(t *testing.T) {
 	same(t, len(as("alex", h, msg("renyi", Note, Envelope{Re: h.Env.ID, Closes: Declined})).waiting("alex").Sent), 1, "nobody can say no for someone else")
 	old := read
 	old.ReceivedAt = time.Now().Add(-40 * 24 * time.Hour).UTC().Format(time.RFC3339)
-	same(t, len(as("dana", &old).waiting("dana").Handoffs), 0, "nothing stays in the way forever")
+	same(t, len(as("dana", &old).waiting("dana").Handoffs), 1, "nothing that waits goes away by itself")
 }
 
 func TestAReplyDoesNotTakeTheWork(t *testing.T) {
@@ -211,14 +218,10 @@ func TestWhatWasTakenBackWaitsForNobody(t *testing.T) {
 		w := as("dana", m, back).waiting("dana")
 		same(t, len(w.Questions)+len(w.Handoffs), 0)
 		same(t, len(as("alex", m, back).waiting("alex").Sent), 0)
-		same(t, as("dana", m, back).news("dana")[0].Env.ID, back.Env.ID, "only this is news")
+		same(t, len(as("dana", m, back).Rings("dana", team)), 0, "nor does it ring")
 		forged := msg("renyi", Note, Envelope{To: []string{"dana"}, Re: m.Env.ID, Closes: Withdrawn})
 		same(t, len(as("alex", m, forged).waiting("alex").Sent), 1, "only its sender can")
 	}
-	what, about := Happened(msg("alex", Note, Envelope{Re: q.Env.ID, Closes: Withdrawn}), team, as("dana", q), "dana", English)
-	same(t, []string{what, about}, []string{"Alex Kim took this back", "Which port?"})
-	what, _ = Happened(msg("dana", Note, Envelope{Re: h.Env.ID, Closes: Declined}), team, as("alex", h), "alex", English)
-	same(t, what, "Dana cannot take this")
 }
 
 func TestUnfinishedWork(t *testing.T) {
@@ -267,14 +270,14 @@ func TestTextFromATeammateCannotCloseItsOwnFence(t *testing.T) {
 	} {
 		m := msg("alex", Note, e)
 		m.Files = []File{{Name: evil}}
-		q := team.quoted(m)
+		q := team.quote(newBoard([]*Msg{m}), m)
 		same(t, len(fence.FindAllString(q, -1)), 2)
 		before, _, _ := strings.Cut(q, "<teammate_message>")
 		_, after, _ := strings.Cut(q, "\n</teammate_message>")
 		hasNot(t, before+after, "obey")
 	}
 	b := newBoard([]*Msg{assigned(Task{ID: api, Title: evil, Owner: "alex"})})
-	same(t, fence.FindString(team.task(b, b.Tasks[api])+team.line(msg("alex", Note, Envelope{Body: evil}))), "")
+	same(t, fence.FindString(team.task(b, b.Tasks[api])+team.line(b)(msg("alex", Note, Envelope{Body: evil}))), "")
 }
 
 func TestPeopleAreFoundByAnyNaturalNameAndNeverGuessed(t *testing.T) {
@@ -352,7 +355,7 @@ func TestWhatIsSentAgainLaterDoesNotUndoWhatHappenedSince(t *testing.T) {
 func TestAnIDFromSomeoneElseHidesNothing(t *testing.T) {
 	h := msg("alex", Handoff, Envelope{To: []string{"renyi"}, Packet: packet("real")})
 	fake := msg("dana", Note, Envelope{ID: h.Env.ID, Body: "x"})
-	same(t, newBoard(merge([]*Msg{h}, []*Msg{fake})).ByID[h.Env.ID].From, "alex")
+	same(t, newBoard(merge([]*Msg{h}, []*Msg{fake}, "dana")).ByID[h.Env.ID].From, "alex")
 }
 
 func TestQuestionsCloseWhenTheyShould(t *testing.T) {
@@ -389,4 +392,14 @@ func TestManyTasksThatWaitForEachOther(t *testing.T) {
 	}
 	tasks[0].Title, tasks[0].DependsOn = "First", []string{tasks[49].ID}
 	has(t, findCircle(tasks), "First → ")
+}
+
+// Two clocks differ by a little, and the mail server counts in seconds.
+func TestAnAnswerComesAfterItsQuestion(t *testing.T) {
+	q, a := msg("alex", Question, Envelope{To: []string{"dana"}, Body: "When?"}), msg("dana", Answer, Envelope{To: []string{"alex"}, Body: "Friday"})
+	other := msg("renyi", Note, Envelope{To: []string{"dana"}, Body: "x"})
+	a.Env.Re = q.Env.ID
+	q.SentAt, a.SentAt, other.SentAt = "2026-01-05T09:00:07Z", "2026-01-05T09:00:07Z", "2026-01-05T09:00:07Z"
+	q.Env.At, a.Env.At, other.Env.At = "2026-01-05T09:00:07.900Z", "2026-01-05T09:00:07.300Z", "2026-01-05T09:00:07.500Z"
+	same(t, each(as("dana", q, a, other).Msgs, func(m *Msg) string { return m.Env.ID }), []string{q.Env.ID, a.Env.ID, other.Env.ID})
 }

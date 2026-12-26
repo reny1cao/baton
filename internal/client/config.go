@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	account "os/user"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -28,6 +29,22 @@ func Home(parts ...string) string {
 func userHome(parts ...string) string {
 	h, _ := os.UserHomeDir()
 	return filepath.Join(append([]string{h}, parts...)...)
+}
+
+// trial is true where Baton is only tried: with a folder of its own, or as a user who
+// is not the one of this computer. It leaves the app, the clock and the menu bar alone,
+// since a computer has them once.
+func trial() bool {
+	if os.Getenv("BATON_HOME") != "" {
+		return true
+	}
+	u, err := account.Current()
+	if err != nil {
+		return false
+	}
+	a, err1 := os.Stat(userHome())
+	b, err2 := os.Stat(u.HomeDir)
+	return err1 == nil && err2 == nil && !os.SameFile(a, b)
 }
 
 // Config is which team this computer is on, and as whom. The password is kept apart from it.

@@ -11,3 +11,5 @@ cd "$(dirname "$0")"
   cat "$dir"/LICEN[SC]E* "$dir"/NOTICE* 2>/dev/null || true
   echo
 done
+printf '==== Lucide, the icons of the pages\n\n'
+cat internal/server/site/lucide-license.txt

@@ -14,6 +14,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"regexp"
 	"strings"
 	"testing"
@@ -59,13 +60,13 @@ func invitation(t *testing.T, hub, by, body string) (token string) {
 
 func TestEveryPageSaysWhatToDoNext(t *testing.T) {
 	hub, _ := stand(t, false)
-	next := regexp.MustCompile(`<(a|button)[^>]* class="btn|class="ways"`)
+	next := regexp.MustCompile(`<(a|button)[^>]* class="btn|<li class="li"`)
 	for _, c := range []struct {
 		path string
 		code int
 		says string
 	}{
-		{"/", 200, "Say “send this to"}, {"/join", 200, "R&lt;b&gt;&amp;D"}, {"/m/h-abcdefgh", 401, "baton phone"}, {"/nowhere", 404, "private or gone"}, {"/offline", 200, "No connection"},
+		{"/", 200, "open the link from your invite"}, {"/join", 200, "R&lt;b&gt;&amp;D"}, {"/m/h-abcdefgh", 401, "scan the code with this phone"}, {"/nowhere", 404, "private or gone"}, {"/offline", 200, "Nothing is lost"},
 	} {
 		code, page, head := surf(t, "GET", hub.URL+c.path, "", "")
 		if code != c.code || !strings.Contains(page, c.says) || !next.MatchString(page) {
@@ -90,7 +91,7 @@ func TestEveryPageSaysWhatToDoNext(t *testing.T) {
 		t.Error("a program gets JSON:", code, text)
 	}
 	// What the pages load: fast the second time, because its name changes when it does.
-	css := regexp.MustCompile(`/static/\w+/baton\.css`).FindString(page)
+	css := regexp.MustCompile(`/static/\w+/app\.css`).FindString(page)
 	code, text, head := surf(t, "GET", hub.URL+css, "", "")
 	if code != 200 || !strings.Contains(head.Get("Cache-Control"), "immutable") || strings.Contains(text, "@S@") {
 		t.Error(css, code, head)
@@ -108,7 +109,7 @@ func TestAnInviteOpensInABrowser(t *testing.T) {
 		return s
 	}
 	token := invitation(t, hub.URL, "renyi", `{"user":"sam","name":"Sam O'Neil"}`)
-	if s := look(token, ""); s.State != "open" || s.First != "Sam" || s.By != "Renyi" || s.Own || s.Here || len(s.People) != 3 || s.Left != "48 hours" {
+	if s := look(token, ""); s.State != "open" || s.Name != "Sam O'Neil" || s.Ask || s.By != "Renyi" || s.Own || s.Here || len(s.People) != 3 || s.Left != "48 hours" {
 		t.Errorf("%+v", s)
 	}
 	if s := look("nonsense", ""); s.State != "gone" || s.Name != "" || s.People != nil {
@@ -116,7 +117,7 @@ func TestAnInviteOpensInABrowser(t *testing.T) {
 	}
 	code, text, head := surf(t, "POST", hub.URL+"/in", "", `{"token":"`+token+`"}`)
 	set := head.Get("Set-Cookie")
-	if code != 200 || !strings.Contains(text, "/start") {
+	if code != 200 || !strings.Contains(text, `"next":"/"`) {
 		t.Fatal(code, text)
 	}
 	for _, want := range []string{"HttpOnly", "Secure", "SameSite=Lax", "Path=/"} {
@@ -137,6 +138,12 @@ func TestAnInviteOpensInABrowser(t *testing.T) {
 	// The one who came may add a device of their own, and nobody else's.
 	if code, text, _ := surf(t, "POST", hub.URL+"/api/invites", cookie, `{"user":"sam","use":"open"}`, "Sec-Fetch-Site", "same-origin"); code != 200 || !strings.Contains(text, `"qr":"M`) {
 		t.Error(code, text)
+	}
+	// A link for their computer leads to where its AI is connected.
+	_, text, _ = surf(t, "POST", hub.URL+"/api/invites", cookie, `{"user":"sam","use":"computer"}`, "Sec-Fetch-Site", "same-origin")
+	link := into[struct{ Link string }](t, text).Link
+	if code, text, _ := surf(t, "POST", hub.URL+"/in", "", `{"token":"`+link[strings.Index(link, "#")+1:]+`"}`); code != 200 || !strings.Contains(text, `"next":"/start"`) {
+		t.Error(link, code, text)
 	}
 	if code, text, _ := surf(t, "POST", hub.URL+"/api/invites", cookie, `{"user":"mallory"}`); code != 403 {
 		t.Error(code, text)
@@ -161,8 +168,10 @@ func TestOtherSitesCannotActForSomeone(t *testing.T) {
 		path, body string
 		headers    []string
 	}{
-		{"/team/invite", "name=Mallory", append(form, "Origin", "https://evil.example")},
-		{"/team/invite", "name=Mallory", append(form, "Sec-Fetch-Site", "cross-site", "Origin", "https://t.example")},
+		{"/team/me", "name=Mallory", append(form, "Origin", "https://evil.example")},
+		{"/team/me", "name=Mallory", append(form, "Sec-Fetch-Site", "cross-site", "Origin", "https://t.example")},
+		{"/api/send", `{"id":"n-aaaaaaaa","c":"alex","x":"Hi"}`, []string{"Sec-Fetch-Site", "cross-site"}},
+		{"/api/upload?name=x", "x", []string{"Origin", "https://evil.example"}},
 		{"/api/invites", `{"user":"mallory"}`, []string{"Origin", "https://evil.example"}},
 		{"/out", "", append(form, "Origin", "null")},
 	} {
@@ -170,18 +179,94 @@ func TestOtherSitesCannotActForSomeone(t *testing.T) {
 			t.Error(c, code, text)
 		}
 	}
-	code, page, _ := surf(t, "POST", hub.URL+"/team/invite", cookie, "name=Mei+Chen", append(form, "Sec-Fetch-Site", "same-origin")...)
-	if code != 200 || !strings.Contains(page, "Send this to Mei") || !strings.Contains(page, "https://t.example/join#") {
-		t.Error(code, page[strings.Index(page, "<main"):])
+}
+
+// An invite for whoever gets the link: they say who they are, and never get what belongs to somebody else.
+func TestAnInviteWithoutAName(t *testing.T) {
+	_, h, hub := harbor(t)
+	renyi := signedIn(t, hub, "renyi")
+	link := func() string { return invitation(t, hub.URL, "renyi", `{"open":true,"admin":true}`) }
+	enter := func(token, name string) (int, string, http.Header) {
+		return surf(t, "POST", hub.URL+"/in", "", `{"token":"`+token+`","name":"`+name+`"}`)
 	}
-	// A second Dana gets a username of their own.
-	surf(t, "POST", hub.URL+"/team/invite", cookie, "name=Dana+Two", append(form, "Sec-Fetch-Site", "same-origin")...)
-	users := ""
-	for _, i := range hub.Config.Handler.(*Hub).state.Invites {
-		users += i.User + " "
+	if code, text, _ := surf(t, "POST", hub.URL+"/api/invites", signedIn(t, hub, "alex"), `{"open":true}`, "Sec-Fetch-Site", "same-origin"); code != 403 {
+		t.Error("only an admin may:", code, text)
 	}
-	if !strings.Contains(users, "mei ") || !strings.Contains(users, "dana.two ") {
-		t.Error(users)
+	one, two, three := link(), link(), link()
+	var s seen
+	_, text, _ := surf(t, "POST", hub.URL+"/api/look", "", `{"token":"`+one+`"}`)
+	if _ = json.Unmarshal([]byte(text), &s); s.State != "open" || !s.Ask || s.By != "Renyi" || s.Name != "" || s.Here {
+		t.Error(text)
+	}
+	// Whoever is in already only looks at the link they made.
+	if _, text, _ = surf(t, "POST", hub.URL+"/api/look", renyi, `{"token":"`+one+`"}`); !strings.Contains(text, `"here":true`) {
+		t.Error(text)
+	}
+	// A program cannot ask for the name.
+	if code, text := ask(t, "POST", hub.URL+"/api/join", "", `{"token":"`+one+`","device":"x"}`); code != 400 || !strings.Contains(text, "in a browser first") {
+		t.Error(code, text)
+	}
+	if code, text, _ := enter(one, "dana"); code != 409 {
+		t.Error("two with one name:", code, text)
+	}
+	if code, text, _ := enter(one, "Dana Lee"); code != 200 {
+		t.Fatal(code, text)
+	}
+	if m := h.member("dana.lee"); m == nil || m.Name != "Dana Lee" || m.By != "renyi" || m.Admin {
+		t.Errorf("%+v", m)
+	}
+	if code, _, _ := enter(one, "Mallory"); code != 403 {
+		t.Error("it worked twice:", code)
+	}
+	if code, text, _ := enter(two, "林一"); code != 200 || h.member("member2") == nil || h.member("member2").Name != "林一" {
+		t.Error(code, text)
+	}
+	team := func() string {
+		_, page, _ := surf(t, "GET", hub.URL+"/team", renyi, "", "Baton-Part", "1")
+		return page
+	}
+	if !strings.Contains(team(), "Open invite") {
+		t.Error("nobody sees that a link is still open")
+	}
+	user := h.pending()[0].User
+	submit(t, hub.URL+"/team/invites/"+user, renyi, "")
+	if code, _, _ := enter(three, "Mei"); code != 403 {
+		t.Error("it was taken back, and works:", code)
+	}
+	// One that was only looked at is not in the list, and works all the same once it was given to somebody.
+	four := invitation(t, hub.URL, "renyi", `{"open":true,"shown":true}`)
+	if strings.Contains(team(), "Open invite") {
+		t.Error("a link that nobody has is listed")
+	}
+	surf(t, "POST", hub.URL+"/api/invites/given", signedIn(t, hub, "alex"), `{"link":"/join#`+four+`"}`, "Sec-Fetch-Site", "same-origin")
+	if strings.Contains(team(), "Open invite") {
+		t.Error("somebody else gave it away")
+	}
+	surf(t, "POST", hub.URL+"/api/invites/given", renyi, `{"link":"/join#`+four+`"}`, "Sec-Fetch-Site", "same-origin")
+	if !strings.Contains(team(), "Open invite") {
+		t.Error("nobody sees that a link was given to somebody")
+	}
+	if code, text, _ := enter(four, "Mei"); code != 200 {
+		t.Error(code, text)
+	}
+}
+
+// Two people cannot be told apart by what nobody can see.
+func TestNobodyTakesTheNameOfSomebodyElse(t *testing.T) {
+	_, h, hub := harbor(t)
+	alex := signedIn(t, hub, "alex")
+	for name, want := range map[string]int{"Dana": 409, "dana": 409, "Da\u200bna": 409, "\u202eDana": 409, "\u200b": 400, "Alex Kim": 303, "Alex 👩\u200d💻": 303} {
+		if code, text, _ := submit(t, hub.URL+"/team/me", alex, url.Values{"name": {name}, "role": {"x"}}.Encode()); code != want {
+			t.Errorf("%q: %d %s", name, code, text)
+		}
+	}
+	if n := h.member("alex").Name; n != "Alex Kim" && n != "Alex 👩\u200d💻" {
+		t.Errorf("%q", n)
+	}
+	// What went wrong is said in the language of whoever joins, who has no cookie yet.
+	token := invitation(t, hub.URL, "renyi", `{"open":true}`)
+	if _, text, _ := surf(t, "POST", hub.URL+"/in", "", `{"token":"`+token+`","name":"Dana"}`, "Origin", hub.URL, "Accept-Language", "zh-CN", "Accept", "*/*"); !strings.Contains(text, "已经有一位") {
+		t.Error(text)
 	}
 }
 
@@ -190,16 +275,30 @@ func TestWhatOthersWroteIsOnlyText(t *testing.T) {
 		"<script>alert(1)</script>":           "<script",
 		"<img src=x onerror=alert(1)>":        "<img",
 		"![x](https://evil.example/pixel)":    "<img",
+		"<div>\n<img src=x>\n</div>":          "<img",
 		"[go](javascript:alert(1))":           "javascript:",
 		"[go](data:text/html,x)":              "data:",
-		"<a href='https://x' style='a'>b</a>": "style",
+		"<a href='https://x' style='a'>b</a>": "<a",
 	} {
 		if out := string(markdown(in)); strings.Contains(out, not) {
 			t.Errorf("%s became %s", in, out)
 		}
 	}
-	if out := string(markdown("**b** `c` [x](https://ok.example)\n\n- one")); !strings.Contains(out, "<strong>b</strong>") || !strings.Contains(out, "<li>one</li>") || !strings.Contains(out, `<a href="https://ok.example">x</a>`) {
+	if out := string(markdown("**b** `c` [x](https://ok.example)\n\n- one\n- a List<String>")); !strings.Contains(out, "<strong>b</strong>") || !strings.Contains(out, "<li>one</li>") || !strings.Contains(out, "List&lt;String&gt;") || !strings.Contains(out, `<a href="https://ok.example">x</a>`) {
 		t.Error(out)
+	}
+}
+
+func TestBoldInChinese(t *testing.T) {
+	for in, want := range map[string]string{
+		"卡在一处：**怎么处理？**说明里没写":   "<p>卡在一处：<strong>怎么处理？</strong>说明里没写</p>\n",
+		"注意**（先别上线）**，等 Dana":   "<p>注意<strong>（先别上线）</strong>，等 Dana</p>\n",
+		"**重点**（说明）和*“引用”*的话":   "<p><strong>重点</strong>（说明）和<em>“引用”</em>的话</p>\n",
+		"a ** b ** c, `**？**说`": "<p>a ** b ** c, <code>**？**说</code></p>\n",
+	} {
+		if out := string(markdown(in)); out != want {
+			t.Errorf("%s became %q", in, out)
+		}
 	}
 }
 
@@ -279,6 +378,27 @@ func TestPhonesAreTold(t *testing.T) {
 			t.Error(address)
 		}
 	}
+	// An address that is new may not be known yet to the service that gave it.
+	h.push.known, bodies = time.Millisecond, nil
+	after := func(gone int) (int, string) {
+		t.Helper()
+		bodies, answers = nil, 410
+		service.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if bodies = append(bodies, nil); len(bodies) > gone {
+				answers = 201
+			}
+			w.WriteHeader(answers)
+		})
+		data, _ := json.Marshal(sub)
+		code, text, _ := surf(t, "POST", hub.URL+"/push", signedIn(t, hub, "renyi"), string(data), "Sec-Fetch-Site", "same-origin")
+		return code, text
+	}
+	if code, text := after(2); code != 200 || len(bodies) != 3 || len(h.push.of("renyi")) != 1 {
+		t.Error("it did not try again", code, text, len(bodies))
+	}
+	if code, text := after(99); code != 410 || len(bodies) != 4 || len(h.push.of("renyi")) != 0 {
+		t.Error("it should give up", code, text, len(bodies))
+	}
 	// Removing the device ends its notifications.
 	h.push.saved.Subs = []subscriber{s}
 	if _, err := h.signOut(context.Background(), "renyi", "dev1"); err != nil {
@@ -306,21 +426,8 @@ func TestALateInviteSaysWhoCanMakeANewOne(t *testing.T) {
 	}
 	_, _, head := surf(t, "POST", hub.URL+"/in", "", `{"token":"`+invitation(t, hub.URL, "renyi", `{"user":"renyi"}`)+`"}`)
 	cookie, _, _ := strings.Cut(head.Get("Set-Cookie"), ";")
-	if _, page, _ := surf(t, "GET", hub.URL+"/team", cookie, ""); !strings.Contains(page, "invite expired") {
+	if _, page, _ := surf(t, "GET", hub.URL+"/team", cookie, "", "Baton-Part", "1"); !strings.Contains(page, "invite expired") {
 		t.Error("the inviter does not learn that Mei never came")
-	}
-	// The new one is for the same person, with what was said about them.
-	surf(t, "POST", hub.URL+"/team/invite", cookie, "name=Mei+Chen&user=mei", "Content-Type", "application/x-www-form-urlencoded", "Sec-Fetch-Site", "same-origin")
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	var mei []invite
-	for _, i := range h.state.Invites {
-		if i.User == "mei" {
-			mei = append(mei, i)
-		}
-	}
-	if len(mei) != 1 || expired(mei[0]) || mei[0].Role != "Research" || len(mei[0].Knows) != 1 {
-		t.Errorf("%+v", mei)
 	}
 }
 

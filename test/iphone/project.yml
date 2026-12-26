@@ -1,0 +1,29 @@
+# For XcodeGen: https://github.com/yonaskolb/XcodeGen
+name: Phone
+options:
+  bundleIdPrefix: io.github.reny1cao.baton.test
+settings:
+  SWIFT_VERSION: "5.0"
+  GENERATE_INFOPLIST_FILE: YES
+  CODE_SIGNING_ALLOWED: NO
+targets:
+  Host: # a test needs an app of its own, though it does not use it
+    type: application
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources: [Host.swift]
+  Person:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources: [Person.swift]
+    dependencies:
+      - target: Host
+schemes:
+  Phone:
+    build:
+      targets:
+        Host: all
+        Person: [test]
+    test:
+      targets: [Person]

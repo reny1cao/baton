@@ -1,33 +1,27 @@
 {{template "top" .}}
-<div class="narrow" id="start"{{if .Data.Done}} data-done{{end}} data-have="{{len .Data.Computers}}">
+<div class="sheet" id="start"{{if .Data.Done}} data-done{{end}}>
+{{template "logo" .}}
 {{if .Data.Done}}
-<svg class="tick" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="24"/><path d="m14 25 7 7 14-15"/></svg>
 <h1>{{t "%s is connected." .Data.New}}</h1>
-<p class="lead">{{t "One last thing on that computer: restart your AI tool, so that it finds Baton. Then tell your AI, for example:"}}</p>
-<ul class="lines">
-{{range .Data.Try}}<li><q>{{.}}</q></li>{{end}}
-</ul>
-<p class="acts"><a class="btn" href="/">{{t "See what’s waiting for you"}}</a>{{if .Me.Admin}}{{if not .Data.Lane}}<a class="btn two" href="/team#invite">{{t "Invite a teammate"}}</a>{{end}}{{end}}</p>
+<p>{{t "Restart your AI tool on that computer once, so that it finds Baton. Then tell it, for example:"}}</p>
+<ul class="box">{{range .Data.Try}}<li class="li"><span class="in">{{.}}</span></li>{{end}}</ul>
+<a class="btn" href="/">{{t "To my conversations"}}</a>
+{{else if .Phone}}
+<h1>{{t "Connect the computer your AI works on"}}</h1>
+<p>{{t "Send yourself this link and open it there. It works once, for an hour. Whoever opens it is signed in as you."}}</p>
+<button class="btn" data-link="share">{{t "Send the link"}}</button>
+<a class="link" href="/">{{t "Later"}}</a>
 {{else}}
-{{if .Data.First}}<p class="step">{{t "You’re on %s." .Team}}</p>{{end}}
-<h1>{{if .Phone}}{{t "Now your computer, where your AI works."}}{{else}}{{t "Connect the AI tools on this computer."}}{{end}}</h1>
-{{if .Phone}}
-<p class="lead">{{t "Send yourself a link, by AirDrop, mail or a note to yourself, and open it on the computer. The next step is ready there, with nothing to type."}}</p>
-<p class="acts"><button class="btn" data-link="share" data-text="{{t "Open this on my computer to connect it to %s on Baton." .Team}}">{{t "Send the link to my computer"}}</button><button class="btn two" data-link="copy">{{t "Copy the link"}}</button></p>
-<p class="fine">{{t "Send it only to yourself. Whoever opens it can read your messages here and answer as you. It works once, for 48 hours."}}</p>
-{{else}}
-<div class="tabs" role="group" aria-label="{{t "How to connect"}}"><button aria-pressed="true" data-tab="ai">{{t "Paste into your AI"}}</button><button aria-pressed="false" data-tab="term">{{t "Paste into a terminal"}}</button></div>
-<div data-pane="ai"><p>{{t "Copy all of this into an AI tool that can run commands on this computer, such as Claude Code, Codex or Cursor. The command in it downloads a small script from your team’s server and runs it. Your AI may ask you first."}}{{sp}}<a href="/install.sh">{{t "Read the script first"}}</a></p>
-<div class="copy tall"><pre data-link="prompt" data-text="{{t "Set up Baton for me. With it, my team’s AI tools hand each other work. It comes from my team’s own server. Run this in the terminal, then tell me what it says and which AI tools I have to restart:"}}">{{t "Getting your line ready…"}}</pre><button class="btn" data-link="copy-prompt" disabled>{{t "Copy"}}</button></div></div>
-<div data-pane="term" hidden><p>{{t "It finds the AI tools on this computer, sets each one up, and leaves your other settings alone."}}{{sp}}<a href="/install.sh">{{t "Read the script first"}}</a></p>
-<div class="copy tall"><pre data-link="command">{{t "Getting your line ready…"}}</pre><button class="btn" data-link="copy-command" disabled>{{t "Copy"}}</button></div></div>
-<p class="fine"><b>{{t "The long code is your own key. Paste it only into your own AI or terminal, and send it to nobody."}}</b>{{sp}}{{t "It works once, for 48 hours. For a new one, open this page again."}}</p>
-<p class="fine">{{t "It installs one small program, baton, from your team’s server, and adds it to the settings of your AI tools. It sends only what you tell it to, and your AI does nothing with what arrives until you say so. To undo everything, type baton leave in a terminal."}}</p>
-<p class="fine">{{t "This computer runs"}} <select data-link="system" aria-label="{{t "This computer runs"}}"><option value="unix">macOS / Linux</option><option value="windows">Windows</option></select></p>
+<h1>{{t "Connect the AI on this computer"}}</h1>
+<p>{{t "Baton then runs here beside Claude Code, Codex or Cursor, and shows what is written to you."}}</p>
+<div class="tabs" role="group" aria-label="{{t "How to connect"}}"><button aria-pressed="true" data-tab="term">{{t "In a terminal"}}</button><button aria-pressed="false" data-tab="ai">{{t "Let my AI do it"}}</button></div>
+<div data-pane="term"><p class="fine"><span data-for="unix">{{t "Open Terminal on this computer, paste this and press Enter."}}</span><span data-for="windows" hidden>{{t "Open PowerShell on this computer, paste this and press Enter."}}</span></p><div class="code"><pre data-link="command">…</pre></div><button class="btn" data-link="copy-command" disabled>{{t "Copy"}}</button></div>
+<div data-pane="ai" hidden><p class="fine">{{t "Send this to Claude Code, Codex or Cursor on this computer."}}</p><div class="code"><pre data-link="prompt" data-text="{{t "Set up Baton for me. It is where my team writes to each other and hands work over, and it comes from my team’s own server. Run this in the terminal, then tell me what it says and which AI tools I have to restart:"}}">…</pre></div><button class="btn" data-link="copy-prompt" disabled>{{t "Copy"}}</button></div>
+<p class="fine">{{t "The long code is your own key: send it to nobody. It works once, for an hour."}} <a href="/install.sh" target="_blank">{{t "What the script does"}}</a></p>
+<p class="fine"><label>{{t "This computer runs"}} <select data-link="system"><option value="unix">macOS / Linux</option><option value="windows">Windows</option></select></label></p>
+<p class="fine" role="status">{{t "This page changes by itself when it is connected."}}</p>
+<a class="link" href="/">{{t "Later"}}</a>
 {{end}}
 <p class="wrong" role="alert" hidden></p>
-<p class="waiting" role="status"><span class="wait" aria-hidden="true"></span>{{t "This page changes by itself when your computer connects."}}</p>
-<p class="aside"><a href="/">{{t "Later. Show me what waits for me."}}</a></p>
-{{end}}
 </div>
 {{template "end" .}}

@@ -17,10 +17,14 @@ import (
 // A Mailbox reads mail into messages and sends new ones. There are two: this
 // person's own, and the team's shared record, which can only be read.
 
-const cacheVersion = 3
+const cacheVersion = 4
 
 // doneKeyword marks a handoff the person has dealt with, on all their computers.
 const doneKeyword = "baton-done"
+
+// heardKeyword marks what the person's AI has read. That does not mean that they
+// have seen it themselves, and nobody is told so.
+const heardKeyword = "baton-heard"
 
 var emailProperties = []string{"id", "receivedAt", "sentAt", "keywords", "mailboxIds", "from", "subject", "messageId", "inReplyTo", "references", "headers", "textBody", "attachments", "bodyValues"}
 
@@ -77,7 +81,7 @@ func toMsg(e *email, sent, me string) *Msg {
 	if d == domain {
 		from, _, _ = strings.Cut(local, "+")
 	}
-	m := &Msg{EID: e.ID, From: from, Address: address, Mine: address == strings.ToLower(me), ReceivedAt: e.ReceivedAt, Done: e.Keywords[doneKeyword]}
+	m := &Msg{EID: e.ID, From: from, Address: address, Mine: address == strings.ToLower(me), ReceivedAt: e.ReceivedAt, Done: e.Keywords[doneKeyword], Heard: e.Keywords[heardKeyword]}
 	m.Seen = m.Mine || e.Keywords["$seen"]
 	// The mail server puts its own time on a message when it is written, and that is the same on every copy.
 	if at, err := time.Parse(time.RFC3339, e.SentAt); err == nil {
@@ -377,7 +381,11 @@ func (b *Mailbox) Send(ctx context.Context, env *Envelope, files []attachment, a
 	if len(refs) > 0 {
 		mail["references"], mail["inReplyTo"] = refs, refs[len(refs)-1:]
 	}
+	if len(env.Cc) > 0 {
+		mail["cc"] = address(env.Cc)
+	}
 	type refusal struct{ Type, Description string }
+	also = slices.Concat(env.Cc, also)
 	var made struct {
 		Created    map[string]struct{ ID string }
 		NotCreated map[string]refusal
@@ -407,6 +415,7 @@ func (b *Mailbox) Send(ctx context.Context, env *Envelope, files []attachment, a
 		problem, bad = sent.NotCreated["s"]
 	}
 	missed := map[string][]string{} // by reason
+	var people []string
 	n := 0
 	for _, s := range arrived.List {
 		for to, d := range s.DeliveryStatus {
@@ -414,6 +423,8 @@ func (b *Mailbox) Send(ctx context.Context, env *Envelope, files []attachment, a
 				who, _, _ := strings.Cut(to, "@")
 				if who == recordUser {
 					who = "the team's shared record"
+				} else {
+					people = append(people, who)
 				}
 				missed[whyRefused(d.SMTPReply)] = append(missed[whyRefused(d.SMTPReply)], who)
 				n++
@@ -431,7 +442,7 @@ func (b *Mailbox) Send(ctx context.Context, env *Envelope, files []attachment, a
 		}
 		slices.Sort(say)
 		if n < len(env.To)+len(also) {
-			return &jmap.Error{Type: "partly", Message: "Sent as " + env.ID + ", but these did not get it: " + strings.Join(say, "; ") + ". Tell the user. Do not send it to everyone again: `baton resend` in a terminal gives it to those who missed it."}
+			return &jmap.Error{Type: "partly", Missed: people, Message: "Sent as " + env.ID + ", but these did not get it: " + strings.Join(say, "; ") + ". Tell the user. Do not send it to everyone again: `baton resend` in a terminal gives it to those who missed it."}
 		}
 		problem = refusal{"refused", strings.Join(say, "; ")}
 	}
@@ -539,9 +550,12 @@ func (b *Mailbox) Mark(ctx context.Context, msgs []*Msg, keyword string) error {
 }
 
 func (b *Mailbox) mark(ctx context.Context, msgs []*Msg, keyword string, on bool) error {
+	flag := func(m *Msg) *bool {
+		return map[string]*bool{"$seen": &m.Seen, doneKeyword: &m.Done, heardKeyword: &m.Heard}[keyword]
+	}
 	update := map[string]any{}
 	for _, m := range msgs {
-		if had := keyword == "$seen" && m.Seen || keyword == doneKeyword && m.Done; !m.Shared && had != on {
+		if !m.Shared && *flag(m) != on {
 			update[m.EID] = map[string]any{"keywords/" + keyword: map[bool]any{true: true}[on]}
 		}
 	}
@@ -556,12 +570,7 @@ func (b *Mailbox) mark(ctx context.Context, msgs []*Msg, keyword string, on bool
 	for id := range update {
 		if m := b.msgs[id]; m != nil {
 			changed := *m // others may be reading the old one
-			switch keyword {
-			case "$seen":
-				changed.Seen = on
-			case doneKeyword:
-				changed.Done = on
-			}
+			*flag(&changed) = on
 			b.msgs[id] = &changed
 		}
 	}
@@ -572,7 +581,7 @@ func (b *Mailbox) mark(ctx context.Context, msgs []*Msg, keyword string, on bool
 // merge puts a person's own mail and the team's record together. For project
 // messages the record decides the order and the content, so everybody works out
 // the same state. The person's own copy says whether they have read it.
-func merge(own, record []*Msg) []*Msg {
+func merge(own, record []*Msg, me string) []*Msg {
 	mine := make(map[string]*Msg, len(own))
 	for _, m := range own {
 		if old := mine[m.Env.ID]; old == nil || m.ReceivedAt < old.ReceivedAt {
@@ -586,10 +595,12 @@ func merge(own, record []*Msg) []*Msg {
 			continue
 		}
 		m := *r
-		// What was said before this person joined is history, not news.
-		m.Seen = true
 		if o := mine[r.Env.ID]; o != nil && o.From == r.From {
-			m.EID, m.Seen, m.Done, m.Files, m.Shared = o.EID, o.Seen, o.Done, o.Files, false
+			m.EID, m.Seen, m.Heard, m.Done, m.Files, m.Shared = o.EID, o.Seen, o.Heard, o.Done, o.Files, false
+		} else if m.Missed = r.From != me && slices.Contains(r.Env.Audience(), me); m.Missed && age(r) < time.Minute {
+			continue // both were asked at the same time, and their own copy arrives any moment
+		} else {
+			m.Seen = true // what was said before this person joined is history, not news
 		}
 		// An id that someone else used before does not hide this person's own message.
 		taken[r.Env.ID] = mine[r.Env.ID] == nil || mine[r.Env.ID].From == r.From

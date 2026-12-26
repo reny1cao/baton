@@ -6,9 +6,11 @@ import (
 	"context"
 	"embed"
 	"encoding/base64"
+	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"html/template"
 	"io/fs"
 	"log"
@@ -26,7 +28,9 @@ import (
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
+	"github.com/yuin/goldmark/parser"
 	gmtext "github.com/yuin/goldmark/text"
+	"github.com/yuin/goldmark/util"
 	"rsc.io/qr"
 
 	"github.com/reny1cao/baton/internal/client"
@@ -50,7 +54,8 @@ type site struct {
 	pages  *template.Template
 	static map[string][]byte // by address
 	zipped map[string][]byte
-	mark   string // a fingerprint of all of it, so that browsers may keep each file for good
+	says   []string // what the program in the browser can say
+	mark   string   // a fingerprint of all of it, so that browsers may keep each file for good
 }
 
 func newSite() (*site, error) {
@@ -72,7 +77,7 @@ func newSite() (*site, error) {
 	s.mark = sha(all.String())[:12]
 	s.pages = template.New("").Funcs(template.FuncMap{
 		// These need a page, so each page brings its own.
-		"t": fmt.Sprintf, "names": func([]face) string { return "" }, "sp": func() string { return " " }, "ago": fmt.Sprint, "left": fmt.Sprint, "face": func(string) face { return face{} }, "size": sizeOf, "md": markdown, "asset": s.asset, "lower": strings.ToLower,
+		"t": fmt.Sprintf, "ago": fmt.Sprint, "left": fmt.Sprint, "asset": s.asset,
 	})
 	for name, data := range files {
 		if strings.HasSuffix(name, ".html") {
@@ -92,6 +97,11 @@ func newSite() (*site, error) {
 			_, _ = z.Write(data)
 			_ = z.Close()
 			s.zipped[at] = b.Bytes()
+		}
+	}
+	for said := range chinese {
+		if quoted := "'" + strings.ReplaceAll(said, "'", `\'`) + "'"; bytes.Contains(files["app.js"], []byte(quoted)) || bytes.Contains(files["site.js"], []byte(quoted)) {
+			s.says = append(s.says, said)
 		}
 	}
 	return s, nil
@@ -132,9 +142,10 @@ type view struct {
 	Lang, Name, Team, Home string // Home is the team's address
 	Path                   string // of this page, to come back to it
 	Me                     *client.Member
-	Here                   string // which part of the site, for the menu
 	Title                  string
 	Phone                  bool
+	OS                     string // whose look the page has
+	Desk                   bool   // in the app on a computer
 	WeChat                 bool   // its own browser shares no sign-in with the phone's
 	Push                   string // the key a browser needs to ask for notifications
 	Data                   any
@@ -152,9 +163,9 @@ func (v *view) color(user string) int {
 }
 
 type face struct {
-	User, Name, First, Initials string
-	Color                       int
-	Me                          bool
+	Name, Initials string
+	Hue            int
+	Two, Me        bool // whether two letters have to fit
 }
 
 func (v *view) face(user string) face {
@@ -165,7 +176,9 @@ func (v *view) face(user string) face {
 	if user == "" {
 		name = v.say("Someone outside the team")
 	}
-	return face{user, name, firstName(name), initials(name), v.color(user), v.Me != nil && v.Me.User == user}
+	f := face{Name: name, Initials: initials(name), Hue: v.color(user) % 7, Me: v.Me != nil && v.Me.User == user}
+	f.Two = len([]rune(f.Initials)) > 1
+	return f
 }
 
 // mate is a teammate to name in an example: whoever invited this person, or else whoever came last.
@@ -180,18 +193,6 @@ func (v *view) mate() *client.Member {
 		}
 	}
 	return last
-}
-
-// names is "Alex Kim, Dana Lee and Mei Chen".
-func (v *view) names(f []face) string {
-	s := each(f, func(x face) string { return x.Name })
-	if more := len(s) - 3; more > 1 {
-		return v.say("%s and %d others", strings.Join(s[:3], v.say(", ")), more)
-	}
-	if len(s) < 2 {
-		return strings.Join(s, "")
-	}
-	return v.say("%s and %s", strings.Join(s[:len(s)-1], v.say(", ")), s[len(s)-1])
 }
 
 // tries are things to say to one's AI, with a real teammate in them.
@@ -223,8 +224,11 @@ func initials(name string) string {
 		return "?"
 	}
 	first := []rune(f[0])
-	if first[0] > 0x2e80 { // Chinese, Japanese, Korean: the last character is the given name
-		return string(first[len(first)-1:])
+	if first[0] > 0x2e80 { // Chinese, Japanese, Korean: the given name is at the end
+		if len(first) > 3 {
+			return string(first[:1])
+		}
+		return string(first[max(0, len(first)-2):])
 	}
 	s := string(first[:1])
 	if len(f) > 1 {
@@ -260,7 +264,7 @@ func (v *view) ago(at any) string {
 	if v.Lang == "zh" {
 		return t.Format("1月2日")
 	}
-	return t.Format("2 Jan")
+	return t.Format("Jan 2")
 }
 
 // left is how long something still works.
@@ -278,13 +282,6 @@ func (v *view) left(until string) string {
 	return v.say("%d days", int((d+time.Hour).Hours()/24))
 }
 
-func sizeOf(n int) string {
-	if n >= 1<<20 {
-		return fmt.Sprintf("%.1f MB", float64(n)/(1<<20))
-	}
-	return fmt.Sprintf("%d KB", (n+1023)/1024)
-}
-
 func language(r *http.Request) string {
 	if c, err := r.Cookie("lang"); err == nil && (c.Value == "zh" || c.Value == "en") {
 		return c.Value
@@ -294,6 +291,16 @@ func language(r *http.Request) string {
 		return "zh"
 	}
 	return "en"
+}
+
+// system is what the page should feel like. The conversations find out by themselves (site.js).
+func system(agent string) string {
+	for _, x := range [][2]string{{"iPhone", "ios"}, {"iPad", "ios"}, {"Android", "android"}, {"Mac OS X", "mac"}} {
+		if strings.Contains(agent, x[0]) {
+			return x[1]
+		}
+	}
+	return "win"
 }
 
 var phoneAgent = regexp.MustCompile(`iPhone|iPad|Android|Mobile`)
@@ -306,7 +313,7 @@ func (h *Hub) view(r *http.Request, me *client.Member) *view {
 		path = r.URL.RequestURI()
 	}
 	return &view{
-		Lang: language(r), Name: "Baton", Team: h.state.Team, Home: h.o.PublicURL, Me: me, Path: path, Phone: phoneAgent.MatchString(r.UserAgent()), WeChat: strings.Contains(r.UserAgent(), "MicroMessenger"),
+		OS: system(r.UserAgent()), Lang: language(r), Name: "Baton", Team: h.state.Team, Home: h.o.PublicURL, Me: me, Path: path, Phone: phoneAgent.MatchString(r.UserAgent()), WeChat: strings.Contains(r.UserAgent(), "MicroMessenger"), Desk: strings.Contains(r.UserAgent(), "BatonDesk"),
 		Push: h.push.key(), people: slices.Clone(h.state.Members),
 	}
 }
@@ -316,10 +323,14 @@ func (h *Hub) render(w http.ResponseWriter, status int, name string, v *view) er
 	if err != nil {
 		return err
 	}
-	page.Funcs(template.FuncMap{"t": v.say, "ago": v.ago, "face": v.face, "left": v.left, "names": v.names, "sp": v.space})
+	page.Funcs(template.FuncMap{"t": v.say, "ago": v.ago, "left": v.left})
 	var b bytes.Buffer
 	if err := page.ExecuteTemplate(&b, name, v); err != nil {
 		return err
+	}
+	out := b.Bytes()
+	if v.Lang == "zh" && name != "app" { // which has messages in it, and they stay as written
+		out = spaced.ReplaceAll(out, []byte("$1"))
 	}
 	head := w.Header()
 	head.Set("Content-Type", "text/html; charset=utf-8")
@@ -329,11 +340,14 @@ func (h *Hub) render(w http.ResponseWriter, status int, name string, v *view) er
 	head.Set("X-Content-Type-Options", "nosniff")
 	head.Set("X-Frame-Options", "DENY")
 	head.Set("X-Robots-Tag", "noindex")
-	head.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; script-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+	head.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; script-src 'self'; font-src 'self'; img-src 'self' blob: data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
 	w.WriteHeader(status)
-	_, _ = w.Write(b.Bytes())
+	_, _ = w.Write(out)
 	return nil
 }
+
+// spaced is the space between two sentences, which Chinese does not have.
+var spaced = regexp.MustCompile(`([，。？！：；]) +`)
 
 // wantsPage is true for a person with a browser, not for a program.
 func wantsPage(r *http.Request) bool {
@@ -344,17 +358,16 @@ type trouble struct {
 	Status          int
 	Title, Text     string
 	Again, SignedIn bool
-	Ask             bool
 }
 
 // sorry is a refusal as a page. It always says what to do next.
-func (h *Hub) sorry(w http.ResponseWriter, r *http.Request, status int, message string) {
+func (h *Hub) sorry(w http.ResponseWriter, r *http.Request, no *refusal) {
+	status := no.status
 	me, _, _ := h.browser(r)
 	v := h.view(r, me)
-	d := trouble{Status: status, Title: v.say("That did not work"), Text: v.say(message), SignedIn: me != nil}
+	d := trouble{Status: status, Title: v.say("That did not work"), Text: v.say(no.format, no.args...), SignedIn: me != nil}
 	switch {
 	case status == 404:
-		d.Ask = true
 		d.Title, d.Text = v.say("This page is private or gone."), v.say("Only the people it was sent to can open it. Ask whoever gave you the address to send it to you with Baton.")
 	case status == 401:
 		_ = h.render(w, 401, "welcome", h.stranger(v, r))
@@ -460,7 +473,7 @@ func (h *Hub) visit(user, auth, ip string) (*client.Baton, error) {
 func (h *Hub) team() *client.Team {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	t := &client.Team{Name: h.state.Team, Domain: h.o.Domain, Members: slices.Clone(h.state.Members), Version: h.o.Version}
+	t := &client.Team{Name: h.state.Team, Domain: h.o.Domain, Members: slices.Clone(h.state.Members), Left: slices.Clone(h.state.Left), Version: h.o.Version}
 	if h.state.Record != "" {
 		t.Record = "/team"
 	}
@@ -471,10 +484,10 @@ func (h *Hub) team() *client.Team {
 
 func isPage(p string) bool {
 	switch p {
-	case "/", "/join", "/in", "/out", "/lang", "/start", "/projects", "/team", "/team/invite", "/team/me", "/search", "/events", "/push", "/sw.js", "/app.webmanifest", "/favicon.ico", "/offline":
+	case "/", "/join", "/in", "/out", "/lang", "/start", "/projects", "/arrivals", "/team", "/team/me", "/search", "/events", "/push", "/sw.js", "/app.webmanifest", "/favicon.ico", "/offline":
 		return true
 	}
-	return strings.HasPrefix(p, "/p/") || strings.HasPrefix(p, "/m/") || strings.HasPrefix(p, "/static/") || strings.HasPrefix(p, "/team/devices/")
+	return strings.HasPrefix(p, "/p/") || strings.HasPrefix(p, "/c/") || strings.HasPrefix(p, "/m/") || strings.HasPrefix(p, "/static/") || strings.HasPrefix(p, "/team/devices/") || strings.HasPrefix(p, "/team/invites/")
 }
 
 func field(r *http.Request, name string) string { return strings.TrimSpace(r.PostFormValue(name)) }
@@ -542,7 +555,7 @@ func (h *Hub) page(w http.ResponseWriter, r *http.Request) error {
 		}
 		return refuse(401, "Not signed in.")
 	}
-	if route == "GET /" {
+	if route == "GET /" && !v.Desk { // the app on a computer has its own, and writes none down
 		// Browsers forget a cookie after 400 days without a visit at most.
 		http.SetCookie(w, h.cookie(strings.TrimPrefix(auth, "Basic ")+"."+thisDevice(r), 400*24*time.Hour))
 	}
@@ -566,7 +579,7 @@ func (h *Hub) stranger(v *view, r *http.Request) *view {
 	out := had == nil
 	v.Title = v.say("%s on Baton", v.Team)
 	v.Me = nil
-	v.Data = map[string]any{"Out": out, "Private": !out && r.URL.Path != "/"}
+	v.Data = map[string]any{"Out": out}
 	return v
 }
 
@@ -608,30 +621,36 @@ func (h *Hub) computers(ctx context.Context, user string) ([]client.Device, erro
 
 // signIn trades an invite for a cookie. The token comes in the body, sent by the page, so that it is in no log.
 func (h *Hub) signIn(w http.ResponseWriter, r *http.Request, v *view) error {
-	var b struct{ Token string }
+	var b struct{ Token, Name string }
 	if json.NewDecoder(r.Body).Decode(&b) != nil || b.Token == "" {
 		return refuse(400, "That is not the JSON this expects.")
 	}
-	next := func(user string) (string, error) {
+	// One comes to the conversations. Connecting an AI is what the one with it offers, for whoever
+	// has one. Only a link that was sent to a computer for that leads there.
+	next := func(user string, i *invite) (string, error) {
+		if i == nil || i.Use != "computer" {
+			return "/", nil
+		}
 		have, err := h.computers(r.Context(), user)
 		if err != nil || len(have) > 0 {
 			return "/", err
 		}
 		return "/start", nil
 	}
+	i, _ := h.look(b.Token)
 	// Someone who is here already keeps the invite for the device that needs it.
-	if i, _ := h.look(b.Token); i != nil && !expired(*i) && v.Me != nil && i.User == v.Me.User {
-		to, err := next(i.User)
+	if i != nil && !expired(*i) && v.Me != nil && i.User == v.Me.User {
+		to, err := next(i.User, i)
 		if err == nil {
 			answer(w, 200, map[string]string{"next": to})
 		}
 		return err
 	}
-	j, err := h.join(r.Context(), b.Token, browserName(r.UserAgent()))
+	j, err := h.join(r.Context(), b.Token, browserName(r.UserAgent()), b.Name)
 	if err != nil {
 		return err
 	}
-	to, err := next(j["user"])
+	to, err := next(j["user"], i)
 	if err != nil {
 		return err
 	}
@@ -644,11 +663,11 @@ func (h *Hub) signIn(w http.ResponseWriter, r *http.Request, v *view) error {
 type seen struct {
 	State string `json:"state"` // open, used or gone
 	Name  string `json:"name,omitempty"`
-	First string `json:"first,omitempty"`
-	User  string `json:"user,omitempty"`
 	By    string `json:"by,omitempty"`
 	// The person is on the team already: this adds a device.
-	Own    bool   `json:"own,omitempty"`
+	Own bool `json:"own,omitempty"`
+	// It is for whoever has it, and they say who they are.
+	Ask    bool   `json:"ask,omitempty"`
 	Here   bool   `json:"here,omitempty"` // and signed in, in this browser
 	Left   string `json:"left,omitempty"`
 	People []face `json:"people,omitempty"`
@@ -668,7 +687,10 @@ func (h *Hub) peek(r *http.Request, token string) seen {
 	if expired(*i) {
 		return seen{State: "gone", By: v.name(i.By), Here: me != nil}
 	}
-	s := seen{State: "open", Name: i.Name, First: firstName(i.Name), User: i.User, By: v.name(i.By), Left: v.left(i.ExpiresAt), Own: v.color(i.User) < 8, Here: me != nil && me.User == i.User}
+	s := seen{State: "open", Name: i.Name, By: v.name(i.By), Left: v.left(i.ExpiresAt), Own: v.color(i.User) < 8, Here: me != nil && me.User == i.User}
+	if i.open() {
+		s.Ask, s.Own, s.Here = true, false, me != nil
+	}
 	for _, m := range v.people {
 		if m.User != i.User && len(s.People) < 6 {
 			s.People = append(s.People, v.face(m.User))
@@ -701,7 +723,7 @@ func (h *Hub) manifest(w http.ResponseWriter, r *http.Request, v *view) error {
 	w.Header().Set("Content-Type", "application/manifest+json")
 	w.Header().Set("Cache-Control", "no-store")
 	return json.NewEncoder(w).Encode(map[string]any{
-		"name": "Baton", "short_name": "Baton", "description": v.say("What waits for you on %s", v.Team), "id": "/", "start_url": start, "scope": "/", "display": "standalone",
+		"name": "Baton", "short_name": "Baton", "description": v.say("The conversations of %s", v.Team), "id": "/", "start_url": start, "scope": "/", "display": "standalone",
 		"background_color": "#ffffff", "theme_color": "#cc3a22", "lang": v.Lang,
 		"icons": []any{icon("icon-192.png", "192x192", "any"), icon("icon-512.png", "512x512", "any"), icon("icon-mask.png", "512x512", "maskable")},
 	})
@@ -726,78 +748,12 @@ func square(text string) (string, int, error) {
 
 // ---- What a member sees ----------------------------------------------------------------
 
-type lane struct {
-	From, To face
-	At       int // 0 to 4: start, blocked, on the way, with the reviewer, done
-	State    string
-	Late     bool
-}
-
-type row struct {
-	ID, What, Title, More, At, Tag string
-	Who                            face
-	Unread                         bool
-	Lane                           *lane
-}
-
-var laneAt = map[client.State]int{client.Open: 0, client.Blocked: 1, client.InProgress: 2, client.ChangesRequested: 2, client.InReview: 3, client.Done: 4, client.Cancelled: 0}
-
-func (v *view) lane(t *client.TaskNow) *lane {
-	l := &lane{From: v.face(t.Owner), At: laneAt[t.State]}
-	if t.Reviewer != "" {
-		l.To = v.face(t.Reviewer)
-	}
-	switch {
-	case len(t.Waits()) > 0:
-		l.State = v.say("Waits for %s", v.name(t.Waits()[0].Owner))
-	case t.State == client.Open && len(t.After) > 0:
-		l.State = v.say("Ready to start")
-	case t.State == client.InReview:
-		l.State = v.say("With %s for review", v.name(t.Reviewer))
-		if v.Me != nil && t.Reviewer == v.Me.User {
-			l.State = v.say("With you for review")
-		}
-	default:
-		l.State = v.say(map[client.State]string{client.Open: "Not started", client.InProgress: "Under way", client.Blocked: "Stuck", client.ChangesRequested: "Changes asked for", client.Done: "Done", client.Cancelled: "Cancelled"}[t.State])
-	}
-	return l
-}
-
-// task is a row for a list. Pages about the work itself draw its lane; elsewhere the words are enough.
-func (v *view) task(t *client.TaskNow) row {
-	return row{ID: t.ID, Title: t.Title, Lane: v.lane(t), Who: v.face(t.Owner), At: t.History[len(t.History)-1].ReceivedAt, Tag: t.Project}
-}
-
-func (v *view) row(m *wire.Msg, b *client.Board, team *client.Team) row {
-	what, about := client.Happened(m, team, b, v.Me.User, v.say)
-	x := row{ID: m.Env.ID, What: what, Title: about, At: m.ReceivedAt, Who: v.face(m.From), Unread: !m.Seen, Tag: m.Env.Project}
-	if m.Env.Kind == wire.Answer || m.Env.Kind == wire.Note {
-		x.Title, x.More = m.Env.Body, about
-	}
-	if x.Title == "" {
-		x.Title = m.Env.Body
-	}
-	if p := m.Env.Packet; p != nil && p.NeededBy != "" {
-		x.More = v.say("Needed by %s", p.NeededBy)
-	}
-	x.Title = wire.Cut(strings.Join(strings.Fields(x.Title), " "), 220)
-	return x
-}
-
 // TheTeam is the team's name in a sentence, for readers who have never heard of it: "the Harbor team", but "My team".
 func (v *view) TheTeam() string {
 	if name := strings.ToLower(v.Team); strings.Contains(name, "team") || strings.HasPrefix(name, "the ") || strings.ContainsAny(name, "队组部") {
 		return v.Team
 	}
 	return v.say("the %s team", v.Team)
-}
-
-// space goes after a sentence or a colon. Chinese full stops and colons bring their own.
-func (v *view) space() string {
-	if v.Lang == "zh" {
-		return ""
-	}
-	return " "
 }
 
 func each[T, R any](items []T, f func(T) R) []R {
@@ -820,30 +776,36 @@ func (h *Hub) members(w http.ResponseWriter, r *http.Request, route string, v *v
 		if err != nil {
 			return err
 		}
-		d := map[string]any{"Computers": have, "First": len(have) == 0, "Try": v.tries(), "Lane": nil}
-		// To add one more, the page waits for more than there are.
-		if q := r.URL.Query(); len(have) > 0 && !q.Has("more") {
+		d := map[string]any{"Computers": have, "First": len(have) == 0, "Try": v.tries()}
+		// To add one more, the page waits for more than there were.
+		if had, _ := strconv.Atoi(r.URL.Query().Get("more")); len(have) > had {
 			newest := slices.MaxFunc(have, func(a, b client.Device) int { return strings.Compare(a.CreatedAt, b.CreatedAt) })
 			d["Done"], d["New"] = true, newest.Name
-			if m := v.mate(); m != nil {
-				d["Lane"] = &lane{From: v.face(m.User), To: v.face(v.Me.User), At: 4}
-			}
 		}
-		v.Here, v.Title, v.Data = "start", v.say("Connect your computer"), d
+		v.Title, v.Data = v.say("Connect your computer"), d
 		return h.render(w, 200, "start", v)
-	case "GET /team/invite", "GET /team/me", "GET /out":
+	case "GET /projects", "GET /search": // where things were before
+		return back("/")
+	case "GET /team/me", "GET /out":
 		return back("/team")
+	case "GET /team":
+		if r.Header.Get("Baton-Part") != "" { // the conversations show it as one of their pages
+			return h.teamPage(w, r, v)
+		}
 	case "POST /out":
 		// Ends this browser's access, not only its cookie.
 		http.SetCookie(w, h.cookie("", -time.Second))
+		w.Header().Set("Clear-Site-Data", `"storage"`) // what was written and not sent
 		if id := thisDevice(r); id != "" {
 			if _, err := h.signOut(ctx, me.User, id); err != nil {
 				return err
 			}
 		}
 		return back("/")
+	case "GET /arrivals":
+		return h.arrivalsOf(w, r)
 	case "GET /events":
-		return h.events(w, r, b, me.User)
+		return h.events(w, r, v, b)
 	case "POST /push", "DELETE /push":
 		return h.subscribe(w, r, v, auth)
 	case "POST /team/me":
@@ -853,8 +815,6 @@ func (h *Hub) members(w http.ResponseWriter, r *http.Request, route string, v *v
 			return err
 		}
 		return back("/team")
-	case "POST /team/invite":
-		return h.inviteForm(w, r, v)
 	}
 	if id, ok := strings.CutPrefix(route, "POST /team/devices/"); ok {
 		if _, err := h.signOut(ctx, me.User, id); err != nil {
@@ -862,7 +822,6 @@ func (h *Hub) members(w http.ResponseWriter, r *http.Request, route string, v *v
 		}
 		return back("/team")
 	}
-
 	if user, ok := strings.CutPrefix(route, "POST /team/invites/"); ok {
 		if !me.Admin {
 			return refuse(403, "Only a team admin can manage other people.")
@@ -872,483 +831,20 @@ func (h *Hub) members(w http.ResponseWriter, r *http.Request, route string, v *v
 		}
 		return back("/team")
 	}
-
-	board, err := b.Board(ctx)
-	if err != nil {
-		if jmap.Is(err, "auth") {
-			return refuse(401, "Not signed in.")
-		}
-		if jmap.Is(err, "unreachable") {
-			return refuse(502, "The mail server is not running.")
-		}
-		return err
-	}
-	team := h.team()
-	path := strings.SplitN(strings.TrimPrefix(r.URL.Path, "/"), "/", 3)
-	switch {
-	case route == "GET /":
-		return h.home(w, r, v, board, team)
-	case route == "GET /projects":
-		return h.render(w, 200, "projects", v.projects(board, team))
-	case route == "GET /team":
-		return h.teamPage(w, r, v, board, nil)
-	case route == "GET /search":
-		q := strings.TrimSpace(r.URL.Query().Get("q"))
-		var found []row
-		if q != "" {
-			found = each(board.Search(q), func(m *wire.Msg) row { return v.row(m, board, team) })
-		}
-		v.Here, v.Title, v.Data = "search", v.say("Search"), map[string]any{"Q": q, "Rows": found}
-		return h.render(w, 200, "search", v)
-	case path[0] == "p" && len(path) == 2 && r.Method != "POST":
-		p := board.Projects[wire.Slug(path[1])]
-		if p == nil {
-			return refuse(404, "Not found.")
-		}
-		return h.render(w, 200, "project", v.project(p, board, team))
-	case path[0] == "m" && len(path) == 2 && r.Method != "POST":
-		return h.message(w, r, v, b, board, team, path[1])
-	case path[0] == "m" && len(path) == 3 && r.Method != "POST":
-		return h.file(w, r, b, board, path[1], path[2])
-	case path[0] == "m" && len(path) == 3:
-		id, m := path[1], board.ByID[path[1]]
-		if m == nil && board.Tasks[id] == nil {
-			return refuse(404, "Not found.")
-		}
-		text := field(r, "text")
-		switch path[2] {
-		case "reply":
-			if field(r, "no") == "" {
-				err = b.Write(ctx, id, text)
-			} else if m == nil {
-				return refuse(404, "Not found.")
-			} else if err = b.Decline(ctx, m, strings.TrimSpace(v.say("I cannot take this.")+" "+text)); err == nil {
-				return back("/?no=" + id)
-			}
-		case "back":
-			err = b.TakeBack(ctx, id, v.say("This is no longer needed."))
-		case "seen":
-			// The page changed by itself, and only now is somebody there to see it.
-			ids := strings.Fields(field(r, "ids"))
-			if err = b.Read(ctx, slices.DeleteFunc(board.About(id), func(m *wire.Msg) bool { return !slices.Contains(ids, m.Env.ID) })); err == nil {
-				w.WriteHeader(http.StatusNoContent)
-				return nil
-			}
-		case "review":
-			if text == "" && field(r, "verdict") == "approve" {
-				text = v.say("Approved.") // and not a word that they did not say
-			}
-			err = b.Judge(ctx, id, field(r, "verdict"), text)
-		case "done":
-			if m == nil {
-				return refuse(404, "Not found.")
-			}
-			if r.URL.Query().Has("back") {
-				err = b.NotHandled(ctx, m)
-			} else {
-				err = b.Handled(ctx, m)
-			}
-		default:
-			return refuse(404, "Not found.")
-		}
-		if err != nil && !jmap.Is(err, "partly") {
-			return refuse(400, "%s", err.Error())
-		}
-		if path[2] == "done" && r.URL.Query().Has("back") {
-			return back("/m/" + id)
-		}
-		if path[2] == "done" {
-			return back("/?off=" + id)
-		}
-		return back("/m/" + id + "?sent#last")
-	}
-	return refuse(404, "Not found.")
-}
-
-type home struct {
-	Rows, Mine, Sent, News []row
-	Older                  int // news that is not shown
-	Count                  int
-	Computer, Alone        bool
-	Fresh, Projects        bool     // nobody has sent them anything yet; there is something to look at
-	Try                    []string // things to say to one's AI
-	On                     string   // the computer that this AI is on, when there is one
-	Joined                 []face
-	Off, No                *row         // what was just taken off the list, or declined
-	Devices                []deviceView // that can read this person\'s mail since yesterday
-}
-
-func (h *Hub) home(w http.ResponseWriter, r *http.Request, v *view, b *client.Board, team *client.Team) error {
-	have, err := h.mail.devices(r.Context(), v.Me.User, h.o.Domain)
-	if err != nil {
-		return err
-	}
-	x := b.For(v.Me.User)
-	d := home{Computer: slices.ContainsFunc(have, func(d client.Device) bool { return !strings.HasSuffix(d.Name, browserMark) }), Alone: len(v.people) < 2}
-	add := func(ms []*wire.Msg) {
-		for _, m := range ms {
-			n := v.row(m, b, team)
-			n.Unread = false // everything on this list needs them, read or not
-			d.Rows = append(d.Rows, n)
-		}
-	}
-	add(x.Questions)
-	add(x.Handoffs)
-	for _, t := range x.Reviews {
-		n := v.task(t)
-		n.What, n.Lane = v.say("%s wants your review", v.name(t.Owner)), nil
-		d.Rows = append(d.Rows, n)
-	}
-	add(x.Answers)
-	d.Count = len(x.Questions) + len(x.Handoffs) + len(x.Reviews)
-	for _, t := range x.Tasks {
-		n := v.task(t)
-		d.Mine = append(d.Mine, n)
-	}
-	for _, t := range x.Given {
-		n := v.task(t)
-		n.What, n.Who, n.Lane = v.say("%s has your work to review", v.name(t.Reviewer)), v.face(t.Reviewer), nil
-		d.Sent = append(d.Sent, n)
-	}
-	slices.Reverse(x.Updates)
-	d.News = each(x.Updates[:min(20, len(x.Updates))], func(m *wire.Msg) row { return v.row(m, b, team) })
-	d.Older = len(x.Updates) - len(d.News)
-	for _, m := range x.Sent {
-		to := m.Env.To
-		if m.Env.Kind == wire.Handoff {
-			to = b.WaitsFor(m)
-		}
-		n := v.row(m, b, team)
-		n.Who = v.face(to[0])
-		n.What = v.say(map[bool]string{true: "%s has not answered yet", false: "%s has not picked it up yet"}[m.Env.Kind == wire.Question], n.Who.Name)
-		n.Unread = false
-		d.Sent = append(d.Sent, n)
-	}
-	for _, m := range slices.Backward(v.people) { // whoever came last, first
-		if at, err := time.Parse(time.RFC3339, m.JoinedAt); err == nil && m.User != v.Me.User && time.Since(at) < 24*time.Hour && m.JoinedAt > v.Me.JoinedAt {
-			d.Joined = append(d.Joined, v.face(m.User))
-		}
-	}
-	if m := b.ByID[r.URL.Query().Get("off")]; m != nil && m.Done {
-		off := v.row(m, b, team)
-		d.Off = &off
-	}
-	if m := b.ByID[r.URL.Query().Get("no")]; m != nil && b.Declined(m.Env.ID, v.Me.User) {
-		no := v.row(m, b, team)
-		d.No = &no
-	}
-	this := thisDevice(r)
-	if v.Me != nil && settled(v.Me) {
-		for _, x := range have {
-			if at, err := time.Parse(time.RFC3339, x.CreatedAt); err == nil && time.Since(at) < 24*time.Hour && x.ID != this {
-				label, web := strings.CutSuffix(x.Name, browserMark)
-				d.Devices = append(d.Devices, deviceView{x, label, web, false})
-			}
-		}
-	}
-	if i := slices.IndexFunc(have, func(x client.Device) bool { return !strings.HasSuffix(x.Name, browserMark) }); i >= 0 && len(have) > 0 {
-		d.On = have[i].Name
-		if slices.ContainsFunc(have[i+1:], func(x client.Device) bool { return !strings.HasSuffix(x.Name, browserMark) }) {
-			d.On = ""
-		}
-	}
-	d.Projects = len(b.Projects) > 0
-	d.Fresh = !slices.ContainsFunc(b.Msgs, func(m *wire.Msg) bool {
-		return (m.Env.Kind == wire.Handoff || m.Env.Kind == wire.Question || m.Env.Kind == wire.Review) && slices.Contains(m.Env.To, v.Me.User)
-	})
-	d.Try = v.tries()
-	v.Here, v.Title, v.Data = "home", v.say("Waiting for you"), d
-	return h.render(w, 200, "home", v)
-}
-
-type projectView struct {
-	*client.Project
-	Lanes, Closed, Shared, Questions []row
-	Handed                           []row // and nobody has gone on with it yet
-	Plan                             *row
-	Final                            bool
-	PlanText                         string
-	Decisions                        []decision
-	Missing                          []face
-	Open                             int
-	Last                             string
-}
-type decision struct {
-	wire.Decision
-	Who face
-	ID  string
-}
-
-func (v *view) projectView(p *client.Project, b *client.Board, team *client.Team) projectView {
-	d := projectView{Project: p}
-	for _, t := range p.Tasks {
-		if t.IsOpen() {
-			d.Lanes = append(d.Lanes, v.task(t))
-			d.Open++
-		} else {
-			d.Closed = append(d.Closed, v.task(t))
-		}
-	}
-	gave := map[string]bool{}
-	for _, m := range b.Msgs {
-		if m.Env.Project != p.Name || m.From == "" {
-			continue
-		}
-		d.Last = max(d.Last, m.ReceivedAt)
-		if x := m.Env.Packet; x != nil && (m.Env.Kind == wire.Share || m.Env.Kind == wire.Handoff) {
-			for _, y := range x.Decisions {
-				// A design that was replaced no longer counts.
-				if m.Env.Kind == wire.Share && m.Env.Share.Type == "design" && m != p.Design {
-					continue
-				}
-				if !slices.ContainsFunc(d.Decisions, func(z decision) bool { return z.Decision.Decision == y.Decision }) {
-					d.Decisions = append(d.Decisions, decision{y, v.face(m.From), m.Env.ID})
-				}
-			}
-		}
-		if b.Open(m) {
-			d.Questions = append(d.Questions, v.row(m, b, team))
-		}
-		if to := b.WaitsFor(m); len(to) > 0 {
-			x := v.row(m, b, team)
-			if !slices.Contains(to, v.Me.User) {
-				x.What = v.say("%s handed this to %s", v.name(m.From), strings.Join(each(to, v.name), ", "))
-			}
-			d.Handed = append(d.Handed, x)
-		}
-	}
-	for _, m := range slices.Backward(p.Shares) {
-		if m.Env.Share.Type == "research" {
-			gave[m.From] = true
-		}
-		if m != p.Design {
-			d.Shared = append(d.Shared, v.row(m, b, team))
-		}
-	}
-	if p.Design != nil {
-		x := v.row(p.Design, b, team)
-		d.Plan, d.Final = &x, p.Design.Env.Share.Final
-		if y := p.Design.Env.Packet; y != nil {
-			d.PlanText = firstOf(y.Context, y.Intent)
-		}
-	}
-	for _, m := range v.people {
-		if !gave[m.User] && len(gave) > 0 {
-			d.Missing = append(d.Missing, v.face(m.User))
-		}
-	}
-	return d
-}
-
-func (v *view) projects(b *client.Board, team *client.Team) *view {
-	all := each(b.AllProjects(), func(p *client.Project) projectView { return v.projectView(p, b, team) })
-	slices.SortFunc(all, func(a, b projectView) int { return strings.Compare(b.Last, a.Last) })
-	v.Here, v.Title, v.Data = "projects", v.say("Projects"), all
-	return v
-}
-func (v *view) project(p *client.Project, b *client.Board, team *client.Team) *view {
-	v.Here, v.Title, v.Data = "projects", p.Name, v.projectView(p, b, team)
-	return v
-}
-
-// said is one message of a conversation, in full.
-type said struct {
-	*wire.Msg
-	Who    face
-	To     []face
-	What   string
-	P      *wire.Packet
-	Body   string
-	Repo   string
-	Tasks  []row
-	Passed []said
-	Read   []face // who has picked it up
-	Shown  []shownFile
-}
-
-type talk struct {
-	ID, Title, Project string
-	Task               *client.TaskNow
-	Lane               *lane
-	First              *said
-	Work               *said // what the owner says is ready, for the reviewer
-	Rest               []said
-	After              []row
-	CanAnswer          bool // it asks this person
-	CanTake            bool // it is handed to this person
-	CanReview          bool
-	IsOff              bool // this person took it off their list
-	CanReply           bool
-	Tell               string // what to say to one's AI
-	Waiting            []face
-	Sent               bool
-	Goes               string // who gets what is added
-	Undo               string // who is told when this person takes it back
-	Gone               string // that it was taken back
-	Unread             string // what nobody has seen yet, because the page changed by itself
-}
-
-func (v *view) said(m *wire.Msg, b *client.Board, team *client.Team) said {
-	what, _ := client.Happened(m, team, b, v.Me.User, v.say)
-	if m.Mine {
-		what = v.say("You wrote")
-	}
-	s := said{Msg: m, Who: v.face(m.From), To: each(m.Env.To, v.face), What: what, P: m.Env.Packet, Body: m.Env.Body}
-	if m.Env.Repo != nil {
-		_, s.Repo, _ = strings.Cut(m.Env.Repo.Render(), "\n")
-	}
-	for _, t := range m.Env.Tasks {
-		if now := b.Tasks[t.ID]; now != nil {
-			s.Tasks = append(s.Tasks, v.task(now))
-		}
-	}
-	for _, e := range m.Env.Passed {
-		s.Passed = append(s.Passed, said{Msg: &wire.Msg{Env: e, From: e.From, ReceivedAt: e.At}, Who: v.face(e.From), What: v.say("%s wrote", v.name(e.From)), P: e.Packet, Body: e.Body})
-	}
-	return s
-}
-
-func (h *Hub) message(w http.ResponseWriter, r *http.Request, v *view, b *client.Baton, board *client.Board, team *client.Team, id string) error {
-	m, t := board.ByID[id], board.Tasks[id]
-	if m == nil && t == nil {
+	if !strings.HasPrefix(route, "GET ") {
 		return refuse(404, "Not found.")
 	}
-	if m == nil {
-		m = t.History[0]
+	if name, ok := strings.CutPrefix(route, "GET /p/"); ok { // from before projects were conversations
+		return back(place("p/" + wire.Slug(name)))
 	}
-	all := board.About(id)
-	shown := slices.Clone(all) // what follows takes things out of all
-	d := talk{ID: id, Task: t, Project: m.Env.Project, CanReply: m.From != "", Sent: r.URL.Query().Has("sent")}
-	if t != nil {
-		d.Title, d.Lane = t.Title, v.lane(t)
-		d.After = each(t.After, v.task)
-		d.CanReview = t.Reviewer == v.Me.User && t.State == client.InReview
-		if t.Owner == v.Me.User && t.IsOpen() && t.State != client.InReview && len(t.Waits()) == 0 {
-			d.Tell = v.say("Start on my task ‘%s’ in Baton.", t.Title)
-		}
-		if d.CanReview {
-			d.Tell = v.say("Look at %s’s work on ‘%s’ in Baton and tell me what you find. Do not send a review yet.", v.name(t.Owner), t.Title)
-		}
-		all = slices.DeleteFunc(all, func(x *wire.Msg) bool { return x.Env.Kind == wire.Assign })
-	} else {
-		x := v.row(m, board, team)
-		d.Title = x.Title
-		if (m.Env.Kind == wire.Answer || m.Env.Kind == wire.Note) && x.More != "" {
-			d.Title = x.More
-		}
-		first := v.said(m, board, team)
-		if m.Env.Kind == wire.Question && d.Title == first.Body {
-			first.Body = "" // it is the title
-		}
-		d.First = &first
-		all = slices.DeleteFunc(all, func(x *wire.Msg) bool { return x == m })
-		mine := slices.Contains(m.Env.To, v.Me.User)
-		d.CanAnswer = mine && board.Open(m)
-		if m.Env.Kind == wire.Handoff {
-			mine = slices.Contains(board.WaitsFor(m), v.Me.User)
-			d.CanTake = mine && !m.Done
-			if d.CanTake {
-				d.Tell = v.say("Continue %s’s work on ‘%s’ from Baton.", v.name(m.From), d.Title)
-			}
-			if m.Mine {
-				d.Waiting = each(board.WaitsFor(m), v.face)
-			}
-		}
-		d.IsOff = m.Done && mine && (m.Env.Kind != wire.Question || board.Open(m))
-		if m.Mine && (board.Open(m) || len(d.Waiting) > 0) {
-			d.Undo = strings.Join(each(m.Env.To, v.name), v.say(", "))
-		}
-		if board.TakenBack(id) != nil {
-			d.Gone = v.say("%s took this back, so there is nothing left to do.", v.name(m.From))
-			if m.Mine {
-				d.Gone = v.say("You took this back. Nobody has to do anything about it.")
-			}
-		}
-	}
-	if t != nil || m.Mine {
-		// To add something to a message of one's own, one has to know who reads it.
-		to, err := b.Hears(r.Context(), board, id)
+	if path := strings.Split(route, "/"); len(path) == 4 && path[1] == "m" {
+		board, err := h.board(ctx, b)
 		if err != nil {
 			return err
 		}
-		to = slices.DeleteFunc(to, func(u string) bool { return u == v.Me.User }) // alone on the team
-		d.CanReply = len(to) > 0
-		d.Goes = v.say("This goes to %s.", strings.Join(each(to, v.name), v.say(", ")))
-		if len(to) > 1 && !slices.ContainsFunc(v.people, func(p client.Member) bool { return p.User != v.Me.User && !slices.Contains(to, p.User) }) {
-			d.Goes = v.say("This goes to the whole team.")
-		}
+		return h.file(w, r, b, board, path[2], path[3])
 	}
-	if d.CanReview {
-		// The work comes first, then the question whether it is good.
-		for i, x := range slices.Backward(all) {
-			if x.From == t.Owner {
-				work := v.said(x, board, team)
-				d.Work, all = &work, slices.Delete(slices.Clone(all), i, i+1)
-				break
-			}
-		}
-	}
-	d.Rest = each(all, func(x *wire.Msg) said { return v.said(x, board, team) })
-	open := 6 // files to show on the page
-	for _, x := range append([]*said{d.Work, d.First}, pointers(d.Rest)...) {
-		if x != nil {
-			x.Shown = h.shown(r.Context(), b, x.Msg, &open)
-		}
-	}
-	// A browser that only guesses this page may be next has not read it. Neither has
-	// a page that changed by itself, perhaps in a tab that nobody looks at: it says
-	// what is new on it, and the browser tells when somebody is there.
-	switch {
-	case strings.Contains(r.Header.Get("Sec-Purpose"), "prefetch"):
-	case r.Header.Get("Baton-Refresh") != "":
-		for _, x := range shown {
-			if !x.Seen && !x.Mine {
-				d.Unread = strings.TrimSpace(d.Unread + " " + x.Env.ID)
-			}
-		}
-	default:
-		if err := b.Read(r.Context(), shown); err != nil {
-			return err
-		}
-	}
-	v.Here, v.Title, v.Data = "home", d.Title, d
-	return h.render(w, 200, "message", v)
-}
-
-// shownFile is a file that came with a message, as the page shows it.
-type shownFile struct {
-	Name, Text string
-	N, Size    int
-	Picture    bool
-	Markdown   bool
-}
-
-// shown reads the files that a person can look at right here: text, as nothing but text, and pictures.
-func (h *Hub) shown(ctx context.Context, b *client.Baton, m *wire.Msg, open *int) (out []shownFile) {
-	for n, f := range m.Files {
-		x := shownFile{Name: f.Name, N: n, Size: f.Size}
-		ext := strings.ToLower(path.Ext(f.Name))
-		switch {
-		case *open <= 0:
-		case slices.Contains([]string{".png", ".jpg", ".jpeg", ".gif", ".webp"}, ext):
-			x.Picture = f.Size <= 10<<20
-			*open--
-		case f.Size <= 100<<10 && !slices.Contains([]string{".zip", ".gz", ".pdf", ".woff2"}, ext):
-			if data, err := b.File(ctx, m, f); err == nil && utf8.Valid(data) && !bytes.ContainsRune(data, 0) {
-				x.Text, x.Markdown = string(data), ext == ".md"
-			}
-			*open--
-		}
-		out = append(out, x)
-	}
-	return
-}
-
-func pointers[T any](items []T) (out []*T) {
-	for i := range items {
-		out = append(out, &items[i])
-	}
-	return
+	return h.app(w, r, v, b)
 }
 
 // picture is the type of a picture that is safe to show. It goes by what the file holds, not by its name.
@@ -1359,17 +855,27 @@ func picture(data []byte) string {
 	return ""
 }
 
+// written are the files that hold nothing but text, as an AI hands them on. A page is not
+// among them: what counts is how it looks, and a browser shows that.
+var written = strings.Fields(".md .markdown .txt .log .csv .tsv .patch .diff .json .yaml .yml .toml .ini .conf .xml .css .js .mjs .ts .tsx .jsx .go .py .rb .rs .java .kt .swift .c .h .cpp .cs .php .sh .ps1 .sql")
+
+// readable is true for a file that a page can show as it is. Longer ones are for a program that is made for them.
+func readable(f wire.File) bool {
+	return f.Size <= 300<<10 && slices.Contains(written, strings.ToLower(path.Ext(f.Name)))
+}
+
 // file sends what came with a message. It is a download, for it may be a page with scripts in it. Only pictures can be shown.
 func (h *Hub) file(w http.ResponseWriter, r *http.Request, b *client.Baton, board *client.Board, id, which string) error {
 	m := board.ByID[id]
 	n, err := strconv.Atoi(which)
-	if m == nil || err != nil || n < 0 || n >= len(m.Files) {
+	if m == nil || err != nil || n < 0 || n >= len(m.Files) || board.TakenBack(m.Env.ID) != nil {
 		return refuse(404, "Not found.")
 	}
 	data, err := b.File(r.Context(), m, m.Files[n])
 	if err != nil {
 		return err
 	}
+	h.measure(m.Files[n].BlobID, data)
 	head := w.Header()
 	if kind := picture(data); kind != "" && r.URL.Query().Has("look") {
 		head.Set("Content-Type", kind)
@@ -1377,6 +883,19 @@ func (h *Hub) file(w http.ResponseWriter, r *http.Request, b *client.Baton, boar
 		head.Set("X-Content-Type-Options", "nosniff")
 		head.Set("Cache-Control", "private, max-age=3600")
 		_, _ = w.Write(data)
+		return nil
+	}
+	if r.URL.Query().Has("text") {
+		if !readable(m.Files[n]) || !utf8.Valid(data) {
+			return refuse(415, "This file cannot be shown here.")
+		}
+		out := map[string]string{"x": string(data)}
+		if e := strings.ToLower(path.Ext(m.Files[n].Name)); e == ".md" || e == ".markdown" {
+			out["h"] = string(markdown(string(data)))
+		} else if e == ".csv" || e == ".tsv" {
+			out["h"] = table(data, map[bool]rune{true: ',', false: '\t'}[e == ".csv"])
+		}
+		answer(w, 200, out)
 		return nil
 	}
 	head.Set("Content-Type", "application/octet-stream")
@@ -1388,21 +907,38 @@ func (h *Hub) file(w http.ResponseWriter, r *http.Request, b *client.Baton, boar
 	return nil
 }
 
+// table is a file with values in rows as people read it, or "" when it is none.
+func table(data []byte, comma rune) string {
+	r := csv.NewReader(bytes.NewReader(bytes.TrimPrefix(data, []byte("\ufeff"))))
+	r.Comma, r.FieldsPerRecord, r.LazyQuotes = comma, -1, true
+	rows, err := r.ReadAll()
+	if err != nil || len(rows) == 0 || len(rows) > 2000 {
+		return ""
+	}
+	var b strings.Builder
+	for n, row := range rows {
+		tag := map[bool]string{true: "th", false: "td"}[n == 0]
+		b.WriteString("<tr>")
+		for _, x := range row {
+			b.WriteString("<" + tag + ">" + html.EscapeString(x) + "</" + tag + ">")
+		}
+		b.WriteString("</tr>")
+	}
+	return "<table>" + b.String() + "</table>"
+}
+
 type teamView struct {
 	People  []personView
 	Devices []deviceView
 	Invites []openInvite
-	New     *newInvite
-	Problem string
-	Taken   bool
 	Local   string // why others cannot come yet
-	First   bool   // the invite is what this page is about now
-	Name    string
+	Admins  string // who can invite them
+	Leaving string // what signing out here means
 }
 type personView struct {
 	client.Member
-	Face face
-	On   []row
+	Face  face
+	About string
 }
 type deviceView struct {
 	client.Device
@@ -1414,24 +950,16 @@ type openInvite struct {
 	invite
 	Late bool
 }
-type newInvite struct{ Name, Link, Text, Left string }
 
-func (h *Hub) teamPage(w http.ResponseWriter, r *http.Request, v *view, b *client.Board, d *teamView) error {
-	if d == nil {
-		d = &teamView{}
-	}
+func (h *Hub) teamPage(w http.ResponseWriter, r *http.Request, v *view) error {
+	d := &teamView{}
 	if client.IsLoopback(h.o.PublicURL) {
 		d.Local = onlyHere
 	}
-	for _, m := range v.people {
-		p := personView{Member: m, Face: v.face(m.User)}
-		for _, t := range b.AllTasks() {
-			if t.Owner == m.User && t.IsOpen() && t.State != client.Open {
-				p.On = append(p.On, v.task(t))
-			}
-		}
-		d.People = append(d.People, p)
-	}
+	d.People = each(v.people, func(m client.Member) personView {
+		return personView{m, v.face(m.User), wire.Join(" · ", m.Role, strings.Join(m.Knows, v.say(", ")))}
+	})
+	d.Admins = strings.Join(each(slices.DeleteFunc(slices.Clone(v.people), func(m client.Member) bool { return !m.Admin }), func(m client.Member) string { return m.Name }), v.say(", "))
 	all, err := h.mail.devices(r.Context(), v.Me.User, h.o.Domain)
 	if err != nil {
 		return err
@@ -1439,60 +967,23 @@ func (h *Hub) teamPage(w http.ResponseWriter, r *http.Request, v *view, b *clien
 	this := thisDevice(r)
 	for _, x := range all {
 		label, web := strings.CutSuffix(x.Name, browserMark)
+		if program, system, ok := strings.Cut(label, " on "); web && ok {
+			label = v.say("%s on %s", program, system)
+		}
 		d.Devices = append(d.Devices, deviceView{x, label, web, x.ID == this})
 	}
 	if v.Me.Admin {
 		d.Invites = h.pending()
 	}
-	v.Here, v.Title, v.Data = "team", v.Team, d
+	d.Leaving = v.say("Sign out here?")
+	if len(d.Devices) == 1 && d.Devices[0].This {
+		d.Leaving = v.say("You are signed in nowhere else. To come back you need the computer that runs the team server. Sign out?")
+		if who := each(slices.DeleteFunc(slices.Clone(v.people), func(m client.Member) bool { return !m.Admin || m.User == v.Me.User }), func(m client.Member) string { return m.Name }); len(who) > 0 {
+			d.Leaving = v.say("You are signed in nowhere else. To come back you need a new link from %s. Sign out?", strings.Join(who, v.say(" or ")))
+		}
+	}
+	v.Data = d
 	return h.render(w, 200, "team", v)
-}
-
-// inviteForm invites someone from the page, so that nobody needs a terminal for it.
-func (h *Hub) inviteForm(w http.ResponseWriter, r *http.Request, v *view) error {
-	name, user := field(r, "name"), field(r, "user")
-	try := []string{user}
-	if user == "" {
-		try = usernamesFor(name)
-	}
-	d := &teamView{Name: name, First: true}
-	link, err := "", error(refuse(400, "Choose a username in letters a to z, such as lei."))
-	for _, user = range try {
-		q := inviteRequest{User: user, Again: field(r, "again") != "", by: v.Me.User}
-		if name != "" {
-			q.Name = &name
-		}
-		link, err = h.Invite(r.Context(), q)
-		// A second Alex on the team gets the last name in their username. Someone who left may be coming back: ask.
-		if no := (*refusal)(nil); !errors.As(err, &no) || no.status != 409 || v.color(user) == 8 {
-			break
-		}
-	}
-	var no *refusal
-	if errors.As(err, &no) {
-		d.Problem = v.say(no.message)
-		if no.status == 409 {
-			d.Problem, d.Taken = v.say("“%s” is taken. Is this someone else? Then choose another username.", user), v.color(user) == 8
-		}
-	} else if err != nil {
-		return err
-	} else {
-		d.Name = ""
-		d.New = &newInvite{Name: firstName(firstOf(name, user)), Link: link, Text: h.inviteText(v.say, v.Me.Name, link), Left: v.say("%d hours", 48)}
-	}
-	_, auth, err := h.browser(r)
-	if err != nil {
-		return err
-	}
-	b, err := h.visit(v.Me.User, auth, h.clientIP(r))
-	if err != nil {
-		return err
-	}
-	board, err := b.Board(r.Context())
-	if err != nil {
-		return err
-	}
-	return h.teamPage(w, r, v, board, d)
 }
 
 // usernamesFor is the first name, and then the whole name, as people would write an address.
@@ -1511,52 +1002,17 @@ func (h *Hub) inviteText(say client.Say, by, link string) string {
 	return say("%s invites you to %s on Baton, where our AI tools hand each other work.", by, h.state.Team) + "\n" + link
 }
 
-// events tells a page that something changed. It says nothing about what: the page asks again.
-func (h *Hub) events(w http.ResponseWriter, r *http.Request, b *client.Baton, user string) error {
-	ctx, cancel := context.WithCancel(r.Context())
-	defer cancel()
+// arrivalsOf tells the page that waits for a computer that one came.
+func (h *Hub) arrivalsOf(w http.ResponseWriter, r *http.Request) error {
 	h.mu.Lock()
-	h.open[&cancel] = user
+	arrived := h.arrived
 	h.mu.Unlock()
-	defer func() {
-		h.mu.Lock()
-		delete(h.open, &cancel)
-		h.mu.Unlock()
-	}()
-	head := w.Header()
-	head.Set("Content-Type", "text/event-stream")
-	head.Set("Cache-Control", "no-store")
-	head.Set("X-Accel-Buffering", "no")
-	c := http.NewResponseController(w)
-	last := ""
-	for ctx.Err() == nil {
-		board, err := b.Board(ctx)
-		if err != nil {
-			return nil // the browser comes back by itself
-		}
-		h.mu.Lock()
-		arrivals, arrived := h.arrivals, h.arrived
-		h.mu.Unlock()
-		say, now := ": still here\n\n", fmt.Sprint(len(board.Msgs), " ", arrivals)
-		if last != "" && now != last {
-			say = "data: new\n\n"
-		}
-		last = now
-		if _, err := w.Write([]byte(say)); err != nil || c.Flush() != nil {
-			return nil
-		}
-		// Until there is mail, or a device joins.
-		wait, stop := context.WithCancel(ctx)
-		go func() {
-			select {
-			case <-arrived:
-				stop()
-			case <-wait.Done():
-			}
-		}()
-		b.Wait(wait, 25*time.Second)
-		stop()
+	select {
+	case <-arrived:
+	case <-r.Context().Done():
+	case <-time.After(25 * time.Second):
 	}
+	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
 
@@ -1566,22 +1022,34 @@ func (h *Hub) problem(w http.ResponseWriter, r *http.Request, err error) {
 		if r.Context().Err() == nil {
 			log.Printf("%s %s: %v", r.Method, r.URL.Path, err)
 		}
-		no = &refusal{500, "Something went wrong on the team server."}
+		no = refuse(500, "Something went wrong on the team server.").(*refusal)
 	}
 	if wantsPage(r) {
-		h.sorry(w, r, no.status, no.message)
+		h.sorry(w, r, no)
 		return
 	}
-	answer(w, no.status, map[string]string{"error": no.message})
+	message := no.message
+	if _, err := r.Cookie(cookieName); err == nil || r.Header.Get("Origin") != "" { // a page asks, and shows it to a person
+		message = translate(language(r), no.format, no.args...)
+	}
+	answer(w, no.status, map[string]string{"error": message})
 }
 
 // ---- Text that people and their AI wrote ------------------------------------------------
 
-var marked = goldmark.New(goldmark.WithExtensions(extension.GFM))
+// A tag is no more than text here: whoever writes about List<String> means that.
+var marked = goldmark.New(goldmark.WithExtensions(extension.GFM), goldmark.WithParser(parser.NewParser(
+	parser.WithBlockParsers(slices.DeleteFunc(parser.DefaultBlockParsers(), func(p util.PrioritizedValue) bool { return p.Priority == 900 })...),
+	parser.WithInlineParsers(slices.DeleteFunc(parser.DefaultInlineParsers(), func(p util.PrioritizedValue) bool { return p.Priority == 400 })...),
+	parser.WithParagraphTransformers(parser.DefaultParagraphTransformers()...),
+)))
 
-// markdown shows it as a page would. HTML in it is left out, and a picture
+// markdown shows it as a page would. HTML in it is text, and a picture
 // becomes a link: loading one would tell its server who reads this.
 func markdown(text string) template.HTML {
+	// Markdown asks for a space beside **bold** that ends or begins with a mark such as "？",
+	// and Chinese has none there. An invisible letter in between does as well.
+	text = tightEnd.ReplaceAllString(tightStart.ReplaceAllString(text, "$1$2\u200b$3"), "$1\u200b$2$3")
 	source := []byte(text)
 	doc := marked.Parser().Parse(gmtext.NewReader(source))
 	var pictures []*ast.Image
@@ -1606,5 +1074,10 @@ func markdown(text string) template.HTML {
 	if marked.Renderer().Render(&b, source, doc) != nil {
 		return template.HTML("<p>" + template.HTMLEscapeString(text) + "</p>")
 	}
-	return template.HTML(b.String())
+	return template.HTML(strings.ReplaceAll(b.String(), "\u200b", ""))
 }
+
+var (
+	tightStart = regexp.MustCompile(`([\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}])(\*{1,3}|~~)([^\P{P}*]|[^\P{S}~])`)
+	tightEnd   = regexp.MustCompile(`([^\P{P}*]|[^\P{S}~])(\*{1,3}|~~)([\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}])`)
+)

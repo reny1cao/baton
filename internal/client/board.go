@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	. "github.com/reny1cao/baton/internal/wire"
@@ -57,6 +58,7 @@ func (t *TaskNow) involved() []string {
 }
 
 type Project struct {
+	ID     string // its Slug, or the message that opened it for a few people
 	Name   string
 	Shares []*Msg
 	Tasks  []*TaskNow
@@ -78,16 +80,19 @@ type Board struct {
 	taken map[string]*Msg
 	// Who said that they will not take a handoff.
 	declined map[string][]string
-	// The questions and handoffs that their sender took back, and with which message.
+	// What its sender took back, and with which message.
 	withdrawn map[string]*Msg
-	// Who said something about a message, so they have seen it.
-	replied map[string][]string
+	// Who said something about a message, and who did it by their own hand, so that they have seen it.
+	replied, typed map[string][]string
 	// Who dealt with a handoff by saying something about it, as versions before 0.2.2 have it.
 	settled map[string][]string
 	// Tasks that a message made ready to start.
 	unblocked map[string][]*TaskNow
 	// News about tasks whose assignment has not arrived yet.
 	early map[string][]*Msg
+	// When others are first and last heard of, by who is in a conversation, see strangers.
+	mu    sync.Mutex
+	there map[string]map[string][2]string
 }
 
 // pickReviewer picks a reviewer who is not the owner: whoever has the fewest
@@ -106,7 +111,7 @@ func pickReviewer(owner string, people []string, load map[string]int) string {
 }
 
 func newBoard(input []*Msg) *Board {
-	b := &Board{ByID: map[string]*Msg{}, Tasks: map[string]*TaskNow{}, Projects: map[string]*Project{}, answered: map[string]bool{}, taken: map[string]*Msg{}, declined: map[string][]string{}, withdrawn: map[string]*Msg{}, replied: map[string][]string{}, settled: map[string][]string{}, unblocked: map[string][]*TaskNow{}, early: map[string][]*Msg{}}
+	b := &Board{ByID: map[string]*Msg{}, Tasks: map[string]*TaskNow{}, Projects: map[string]*Project{}, answered: map[string]bool{}, taken: map[string]*Msg{}, declined: map[string][]string{}, withdrawn: map[string]*Msg{}, replied: map[string][]string{}, typed: map[string][]string{}, settled: map[string][]string{}, unblocked: map[string][]*TaskNow{}, early: map[string][]*Msg{}, there: map[string]map[string][2]string{}}
 	// The first message to use an id keeps it, so nobody can replace or replay another's.
 	for _, m := range slices.SortedFunc(slices.Values(input), byTime(func(m *Msg) string { return m.ReceivedAt })) {
 		if b.ByID[m.Env.ID] == nil {
@@ -117,13 +122,46 @@ func newBoard(input []*Msg) *Board {
 	// What was refused at first and sent again belongs where it was written, or
 	// old news would undo what happened since.
 	slices.SortFunc(b.Msgs, byTime(func(m *Msg) string { return first(m.SentAt, m.ReceivedAt) }))
+	// Within a second only senders' clocks tell what came first, and they differ. An answer never came
+	// before what it answers.
+	for i := range b.Msgs {
+		for j := i + 1; j < len(b.Msgs) && b.Msgs[j].When() == b.Msgs[i].When(); j++ {
+			if b.Msgs[i].Env.Re == b.Msgs[j].Env.ID {
+				q := b.Msgs[j]
+				b.Msgs = slices.Insert(slices.Delete(b.Msgs, j, j+1), i, q)
+				break
+			}
+		}
+	}
 	for _, m := range b.Msgs {
-		// Only verified teammates change shared state.
-		if m.From != "" {
+		b.unsay(m)
+	}
+	for _, m := range b.Msgs {
+		// Only verified teammates change shared state, and what was taken back changes nothing.
+		if m.From != "" && !b.Blank(m) {
 			b.apply(m)
 		}
 	}
 	return b
+}
+
+// unsay takes the words out of what m takes back, if it takes something back.
+// Questions and handoffs keep theirs: somebody's AI may be at work on one, and
+// has to know what is off.
+func (b *Board) unsay(m *Msg) {
+	old := b.ByID[m.Env.Re]
+	if m.From == "" || m.Env.Closes != Withdrawn || old == nil || old.From != m.From || old.Hidden() || !slices.Contains([]Kind{Note, Answer, Share}, old.Env.Kind) {
+		return
+	}
+	c := *old // the mailbox still holds the old one
+	c.Env.Body, c.Env.Packet, c.Env.Passed, c.Env.Mentions, c.Files = "", nil, nil, nil, nil
+	b.ByID[c.Env.ID], b.Msgs[slices.Index(b.Msgs, old)] = &c, &c
+	b.withdrawn[c.Env.ID] = m
+}
+
+// Blank is true for a message that has no words any more, because they were taken back.
+func (b *Board) Blank(m *Msg) bool {
+	return b.withdrawn[m.Env.ID] != nil && m.Env.Kind != Question && m.Env.Kind != Handoff
 }
 
 // byTime orders messages by the mail server's clock, because senders' clocks
@@ -134,14 +172,27 @@ func byTime(at func(*Msg) string) func(a, b *Msg) int {
 	}
 }
 
-func (b *Board) project(name string) *Project {
-	if name == "" {
+// ProjectOf is the project that a message belongs to, by its Slug. One among a few people goes by
+// the message that opened it: only that has its name, so that nobody else hears of it, and it may
+// be called like another one.
+func (b *Board) ProjectOf(m *Msg) string {
+	if o := b.ByID[m.Env.In]; o != nil && o.Env.Opens != nil && m.Env.In != Everyone {
+		return o.Env.ID
+	}
+	return m.Env.Project
+}
+
+func (b *Board) project(id string) *Project {
+	if id == "" {
 		return nil
 	}
-	p := b.Projects[name]
+	p := b.Projects[id]
 	if p == nil {
-		p = &Project{Name: name}
-		b.Projects[name] = p
+		p = &Project{ID: id, Name: id}
+		if o := b.ByID[id]; o != nil && o.Env.Opens != nil {
+			p.Name = oneLine(o.Env.Opens.Name)
+		}
+		b.Projects[id] = p
 		b.projects = append(b.projects, p)
 	}
 	return p
@@ -149,7 +200,7 @@ func (b *Board) project(name string) *Project {
 
 func (b *Board) apply(m *Msg) {
 	env, from := &m.Env, m.From
-	p, task := b.project(env.Project), b.Tasks[env.Re]
+	p, task := b.project(b.ProjectOf(m)), b.Tasks[env.Re]
 	if task != nil {
 		task.History = append(task.History, m)
 	} else if strings.HasPrefix(env.Re, "t-") {
@@ -158,6 +209,9 @@ func (b *Board) apply(m *Msg) {
 	}
 	if env.Re != "" {
 		b.replied[env.Re] = append(b.replied[env.Re], from)
+		if env.Origin == nil {
+			b.typed[env.Re] = append(b.typed[env.Re], from)
+		}
 		// Those versions told people that any answer of their agent takes a handoff off
 		// the list. This one says so when it does not. Without that, work which was
 		// done and answered long ago would come back as not picked up.
@@ -167,8 +221,8 @@ func (b *Board) apply(m *Msg) {
 	}
 	switch env.Kind {
 	case Answer:
-		// Adding to one's own question does not answer it.
-		if q := b.ByID[env.Re]; q == nil || q.From != from {
+		// Adding to one's own question does not answer it, and nobody answers for somebody else.
+		if q := b.ByID[env.Re]; q == nil || q.From != from && (q.Env.Kind != Question || slices.Contains(q.Env.To, from)) {
 			b.answered[env.Re] = true
 		}
 	case Note:
@@ -183,7 +237,8 @@ func (b *Board) apply(m *Msg) {
 		// Somebody may have asked for this. While it is not clear which request it answers, all of them stay.
 		var asked []string
 		for _, q := range b.Msgs[:slices.Index(b.Msgs, m)] {
-			if e := &q.Env; e.Wants == "handoff" && b.open(q) && slices.Contains(e.To, from) && slices.Contains(env.To, q.From) && (e.Project == env.Project || e.Project == "" || env.Project == "") {
+			x, y := b.ProjectOf(q), b.ProjectOf(m)
+			if e := &q.Env; e.Wants == "handoff" && b.open(q) && slices.Contains(e.To, from) && slices.Contains(env.To, q.From) && (x == y || x == "" || y == "") {
 				asked = append(asked, e.ID)
 			}
 		}
@@ -210,10 +265,11 @@ func (b *Board) apply(m *Msg) {
 			if spec.Reviewer == spec.Owner {
 				spec.Reviewer = ""
 			}
-			t := &TaskNow{Task: spec, Project: env.Project, AssignedBy: from, State: Open, History: []*Msg{m}, owners: []string{spec.Owner}}
+			t := &TaskNow{Task: spec, AssignedBy: from, State: Open, History: []*Msg{m}, owners: []string{spec.Owner}}
 			b.Tasks[spec.ID] = t
 			b.tasks = append(b.tasks, t)
 			if p != nil {
+				t.Project = p.Name
 				p.Tasks = append(p.Tasks, t)
 			}
 		}
@@ -355,6 +411,9 @@ func (b *Board) concerns(m *Msg, me string) bool {
 	if slices.ContainsFunc(b.unblocked[env.ID], func(t *TaskNow) bool { return t.Owner == me }) {
 		return true
 	}
+	if env.In != "" && (env.Kind == Note || env.Kind == Answer) && env.Closes == "" {
+		return b.Calls(m, me) // the rest of what is said in a group is there to be looked at
+	}
 	switch env.Kind {
 	case Assign:
 		return slices.ContainsFunc(env.Tasks, func(t Task) bool { return t.Owner == me || t.Reviewer == me })
@@ -368,7 +427,7 @@ func (b *Board) concerns(m *Msg, me string) bool {
 	return true
 }
 
-// recent keeps what nobody picked up from staying in the way forever.
+// recent is how far back an agent looks for the work that a new handoff may continue.
 const recent = 30 * 24 * time.Hour
 
 func age(m *Msg) time.Duration {
@@ -400,6 +459,71 @@ func (b *Board) open(q *Msg) bool {
 	return q.Env.Kind == Question && !b.answered[q.Env.ID] && b.withdrawn[q.Env.ID] == nil
 }
 
+// Since is what was said in the same conversation after a question. People do not quote in a
+// chat of two, so the answer may be among it, and so may "one moment" or a word about lunch.
+// Only somebody who knows why it was asked can tell, and only with all of it in view.
+type Since struct {
+	Words []*Msg
+	// How many came before these.
+	Left int
+	// What else the same person was asked there and has not answered. "Yes" may belong to that.
+	Also []*Msg
+}
+
+// since has at most so many words, and none when nobody but the one who asked said something.
+func (b *Board) since(q *Msg, me string, t *Team, most int) (s Since) {
+	q = b.ByID[q.Env.ID]
+	talk, theirs, after := b.TalkOf(q, me, t), false, false
+	for _, m := range b.Msgs {
+		e, re := &m.Env, b.ByID[m.Env.Re]
+		after = after || m == q
+		if m == q || b.TalkOf(m, me, t) != talk || m.Hidden() || b.Blank(m) {
+			continue
+		}
+		asks := m.From == q.From && e.Kind == Question && b.open(m)
+		if asks && slices.ContainsFunc(e.To, func(u string) bool { return slices.Contains(q.Env.To, u) }) {
+			s.Also = append(s.Also, m)
+		}
+		if !after {
+			continue
+		}
+		switch about := re == q; {
+		case m.From == q.From:
+			if e.Kind != Note && !asks {
+				continue
+			}
+		case about && (e.Kind == Note || e.Kind == Answer):
+			theirs = true
+		case e.Kind != Note || !slices.Contains(q.Env.To, m.From):
+			continue
+		case re != nil && re.From != q.From && re.From != m.From, len(e.Mentions) > 0 && !slices.Contains(e.Mentions, q.From):
+			continue // said to somebody else
+		default:
+			theirs = true
+		}
+		s.Words = append(s.Words, m)
+	}
+	if !theirs {
+		return Since{}
+	}
+	s.Left = max(0, len(s.Words)-most)
+	s.Words = s.Words[s.Left:]
+	return s
+}
+
+// asked is true for an answer to a question that this person's AI wrote.
+func (b *Board) asked(m *Msg) bool {
+	q := b.ByID[m.Env.Re]
+	return q != nil && q.Mine && q.Env.Origin != nil
+}
+
+// byHand is true when a person answered a question themselves, and not their AI.
+func (b *Board) byHand(q *Msg) bool {
+	return slices.ContainsFunc(b.Msgs, func(m *Msg) bool {
+		return m.Env.Kind == Answer && m.Env.Re == q.Env.ID && m.Env.Origin == nil && !b.Blank(m)
+	})
+}
+
 // silent is who has not reacted to a question or handoff yet, and what they have not done.
 func (b *Board) silent(m *Msg) (who []string, what string) {
 	if m.Env.Kind == Question {
@@ -410,8 +534,10 @@ func (b *Board) silent(m *Msg) (who []string, what string) {
 
 type Waiting struct {
 	Questions, Handoffs, Answers []*Msg
-	Reviews, Tasks               []*TaskNow
-	Updates                      []*Msg
+	// Answers to what an AI of theirs asked, which they saw and no AI did.
+	Known          []*Msg
+	Reviews, Tasks []*TaskNow
+	Updates        []*Msg
 	// What this person sent that nobody has dealt with yet.
 	Sent []*Msg
 	// Their work that is with a reviewer.
@@ -422,7 +548,7 @@ type Waiting struct {
 func (b *Board) waiting(me string) (w Waiting) {
 	for _, m := range b.Msgs {
 		switch k := m.Env.Kind; {
-		case m.Mine && b.open(m) && age(m) < recent, m.Mine && len(b.waitsFor(m)) > 0 && age(m) < recent:
+		case m.Mine && !m.Done && (b.open(m) || len(b.waitsFor(m)) > 0):
 			w.Sent = append(w.Sent, m)
 		case m.Mine:
 		case k == Question:
@@ -430,10 +556,14 @@ func (b *Board) waiting(me string) (w Waiting) {
 				w.Questions = append(w.Questions, m)
 			}
 		case k == Handoff:
-			if slices.Contains(b.waitsFor(m), me) && !m.Done && (!m.Seen || age(m) < recent) {
+			if slices.Contains(b.waitsFor(m), me) && !m.Done {
 				w.Handoffs = append(w.Handoffs, m)
 			}
-		case m.Seen:
+		case k == Answer && m.Seen && !m.Heard && !b.Blank(m) && b.asked(m) && age(m) < recent:
+			w.Known = append(w.Known, m)
+		case m.Seen || m.Heard || m.Env.Opens != nil || b.Blank(m):
+		case m.Env.Closes == Withdrawn && b.withdrawn[m.Env.Re] == m && b.Blank(b.ByID[m.Env.Re]) && !b.ByID[m.Env.Re].Heard:
+			// Nothing is left of either. An AI that has read it has to know that it is off.
 		case k == Answer:
 			w.Answers = append(w.Answers, m)
 		case b.concerns(m, me):
@@ -470,7 +600,8 @@ func text(m *Msg) string {
 	packet, _ := json.Marshal(m.Env.Packet)
 	tasks, _ := json.Marshal(m.Env.Tasks)
 	passed, _ := json.Marshal(m.Env.Passed)
-	return strings.ToLower(strings.Join([]string{m.Env.ID, m.From, m.Env.Project, m.Env.Body, string(packet), string(tasks), string(passed)}, " "))
+	files := strings.Join(each(m.Files, func(f File) string { return f.Name }), " ")
+	return strings.ToLower(strings.Join([]string{m.Env.ID, m.From, m.Env.Project, m.Env.Body, files, string(packet), string(tasks), string(passed)}, " "))
 }
 
 // search finds messages that hold every word, newest first.
@@ -478,6 +609,8 @@ func (b *Board) search(query string, most int) (out []*Msg) {
 	words := strings.Fields(strings.ToLower(query))
 	for _, m := range slices.Backward(b.Msgs) {
 		s := text(m)
+		// Whoever looks for words that are bold in part does not see the signs for that
+		s += "\n" + strings.NewReplacer("*", "", "`", "", "~", "").Replace(s)
 		if len(out) < most && !slices.ContainsFunc(words, func(w string) bool { return !strings.Contains(s, w) }) {
 			out = append(out, m)
 		}

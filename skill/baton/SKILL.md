@@ -21,7 +21,7 @@ The tools carry messages. This skill is about what makes them useful to the pers
 | "Continue Alex's unfinished work", "take Renyi's handoff" | `pick_up` |
 | "What did we decide about retries?" | `inbox(query)` searches everything |
 | "Share this with the team" | `share` |
-| "Show me the board", "open it in my browser", "on my phone" | Tell them to run `baton open`, or `baton phone`, in a terminal. Both sign them in, so do not run them where others can read the output. |
+| "Show me Baton", "open it in my browser", "on my phone" | Baton is in the menu bar of a Mac and beside the clock of Windows, with every conversation in it. Or tell them to run `baton open`, `baton open browser` or `baton phone` in a terminal. The last two sign a device in, so do not run them where others can read the output. |
 
 If the Baton tools are missing, say that this tool needs a restart after joining, or that this computer has not joined a team yet. If only one of them is missing, it is newer than this session: open a new one.
 
@@ -61,6 +61,8 @@ The stops still hold for you, also when they are in the way. Only the person the
 ## Ask, and be asked
 
 Ask one clear question and give the context needed to answer it. When it is about something they sent, pass `about`, so they see what you mean. They answer when they can, like mail. Tell the user it was sent, and carry on.
+
+People also write by hand. Words written after your question without quoting it come with the note that nobody said they answer it, and with what else was said in between: "OK" may be about lunch. When they do answer it, use them, and take the question off the list with `read(id, clear: true)`. Before something that cannot be undone, ask the user whether they were meant for it.
 
 `ask` puts something on their list until they answer. News, thanks and "it is live now" go with `tell`, which leaves nothing waiting. When a question or handoff is no longer needed, `withdraw` it.
 

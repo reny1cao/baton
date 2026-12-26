@@ -22,7 +22,7 @@ import (
 )
 
 // version is set when a release is built.
-var version = "0.2.2"
+var version = "0.3.0"
 
 const help = `Baton %s. Your team's AI tools hand each other work.
 
@@ -32,8 +32,8 @@ Usage: baton COMMAND        More about one: baton help COMMAND
 Not on a team yet? Open the link from your invite. To start a team: baton deploy
 
 See it yourself
-  baton open                 Open the team in your browser: what waits, who does what
-  baton phone                Open it on your phone, with notifications
+  baton open                 Open the conversations. "open browser" for the browser
+  baton phone                Open them on your phone, with notifications
   baton inbox                Show what waits for you, here in the terminal
   baton read ID              Show one message and everything said about it
   baton search WORDS         Find a message
@@ -276,6 +276,10 @@ func run(ctx context.Context, cmd string, args []string, o options) error {
 		// Versions before 0.2.1 had AI tools run this each time the user sent a
 		// message. A tool that still does must not see an error.
 		return nil
+	case "desk": // what Baton.app runs on a Mac
+		return client.RunDesk(version)
+	case "say":
+		return client.SayFromApp()
 	case "popup": // for seeing what one looks like
 		if !client.Popup(arg(0), arg(1)) {
 			return errors.New("this computer cannot show desktop notifications here")
@@ -352,7 +356,10 @@ func run(ctx context.Context, cmd string, args []string, o options) error {
 	}
 	switch cmd {
 	case "open":
-		return b.Open(ctx, say)
+		if arg(0) == "browser" {
+			return b.Open(ctx, say)
+		}
+		return b.Look(ctx, say)
 	case "phone":
 		return b.Phone(ctx, say)
 	case "invite", "device":
@@ -514,6 +521,9 @@ func langmail() error {
 }
 
 func main() {
+	if client.InApp() && !slices.Contains([]string{"say"}, append(os.Args, "")[1]) {
+		os.Args = []string{os.Args[0], "desk"} // Windows and macOS add words of their own
+	}
 	words, o, err := parse(os.Args[1:])
 	if err == nil {
 		switch {

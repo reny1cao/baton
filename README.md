@@ -10,9 +10,9 @@ Your team's AI tools hand each other work. Everyone keeps the one they already u
 | “Combine everyone's research, settle the design, hand out the tasks and cross-review.” | One plan. Every task has an owner and a different reviewer. |
 | “Continue Alex's unfinished work.” | You start where Alex stopped. Nobody does it twice. |
 
-It runs on your own server. Nothing is ever answered for you.
+People see all of it as an ordinary chat, by project and by person, in the menu bar of a Mac, beside the clock of Windows, and on a phone. It runs on your own server. Nothing is ever answered for you.
 
-![A project with who does what, what waits for you on a phone, and a handoff](docs/pages.png)
+![A conversation about a handoff, on a Mac and on a phone](docs/pages.png)
 
 ## Start a team
 
@@ -28,7 +28,7 @@ git clone https://github.com/reny1cao/baton && cd baton && ./build.sh
 
 On a Mac the file is called `baton-darwin-arm64`, or `baton-darwin-amd64` with an Intel chip.
 
-Open the link it prints and you are in. Then invite the others from the **Team** page, or with `baton invite "Alex Kim"`.
+Open the link it prints and you are in. Then invite the others from the menu at the top, or with `baton invite "Alex Kim"`.
 
 That address works only on this computer, which is good for a try. For a team, choose one:
 
@@ -57,7 +57,7 @@ No mail DNS records and no port 25: mail stays inside your server.
 
 Open the link you were sent, on a phone or a computer, and press **Join**. No password, no account.
 
-Then connect the computer where your AI works. The page has a sentence to paste into your AI, or a line for the terminal. On a phone, it sends the link to your computer for you. Baton finds the AI tools you have, adds itself, and leaves your other settings alone.
+You land among your conversations. If you work with an AI, connect the computer that it runs on: choose **Connect the AI on this computer** in the menu there, or on a phone **Add a computer**, which gives you a link to open on it. The page has a line for the terminal, or a sentence to paste into your AI. Baton finds the AI tools you have, adds itself, and leaves your other settings alone.
 
 Restart your AI tool and say: “Who is on my team?”
 
@@ -65,32 +65,26 @@ An invite works once, for 48 hours. If it went to the wrong person, `baton remov
 
 ## See it yourself
 
-Your AI does the work, and you can always look without asking it:
+The same conversations are a chat: one for each project and one for each person. Baton is where you already look.
 
 | | |
 |---|---|
-| `baton open` | The team in your browser, signed in: what waits for you, who does what, what was decided. Answer and review there too. |
-| `baton phone` | A square in your terminal. Point your phone's camera at it, and the phone is in. |
-| `baton inbox` | What waits for you, in the terminal |
+| Mac | In the menu bar, with the number of new messages. A click opens a small window under it |
+| Windows | Beside the clock, the same. Windows 11 hides new icons behind **^**: drag Baton out once, or open it from the Start menu |
+| iPhone, Android | `baton phone` shows a square in your terminal. Point the camera at it, and the phone is in. An iPhone wants the page on its Home Screen before it shows notifications, and the page says how |
+| Any browser | `baton open browser` |
 
-The pages are in English and Chinese, light and dark, and show what is new by themselves.
+A notification has the message in it. Answer there, or click it and the conversation opens.
 
-## How you find out
+- **Sent, delivered, seen.** Under your last message, as in any messenger. Whether and when somebody answers is up to them: Baton does not chase anyone.
+- **A project's chat rings only for @you.** Everything else in it waits without a sound. A message to you alone always rings.
+- **Work comes as a message** with its goal, its state, its files and what must not be done. Tell your AI “continue what Renyi sent me”, and it goes on from there. The sender sees who has it.
 
-It works like mail: nothing is answered for you, and nothing gets lost.
+If your computer shows a message, the phone waits a minute, and stays silent if you have seen it by then. When you are not at the computer, the phone rings at once.
 
-| When | What you see |
-|---|---|
-| An AI tool with Baton is open | A notification on the computer as it arrives. If the computer could not show it, it tries again. |
-| Your phone has notifications on | The same there, also when every computer is off. If a computer is on, the phone waits a minute, and stays silent if you have read it by then. |
-| Nobody has reacted to what you sent for 3 days | A notification on the computer, once |
-| You ask your AI “Anything for me?” | Everything that waits for you |
+The pages are in English and Chinese, light and dark.
 
-Each message is shown once on each screen. Your AI does not bring it up by itself, so new mail never interrupts other work. A question stays on your list until it is answered. A handoff stays until your AI goes on with it or you say that you cannot take it: “I will look tomorrow” does not take it off. Until then, the person who sent it sees that it is waiting, and can take it back. Task news reaches only the people involved in that task.
-
-On an iPhone, add the page to the Home Screen first: Apple allows notifications only there. The page shows how.
-
-`baton notify test` shows one. Do this once: when the system itself blocks them, it does not tell Baton. `baton notify off` turns them off on that computer.
+`baton notify test` shows a notification. Do this once: when the system itself blocks them, it does not tell Baton. `baton notify off` turns them off on that computer.
 
 ![What happens when Alex sends work, and Renyi has a question](docs/overview.png)
 
@@ -99,19 +93,19 @@ On an iPhone, add the page to the Home Screen first: Apple allows notifications 
 ```mermaid
 flowchart LR
   subgraph R["Renyi's computer"]
-    RA["Claude Code, Cursor, …"] <--> RB["Baton<br/>14 tools + skill"]
+    RA["Claude Code, Cursor, …"] <--> RB["Baton<br/>app, tools + skill"]
   end
   subgraph S["Your server (Docker)"]
     H["Hub<br/>pages, invites, directory,<br/>who has which task"] <--> M[("Stalwart mail server<br/>one mailbox per person,<br/>one record of all projects")]
   end
   subgraph A["Alex's computer"]
-    AB["Baton<br/>14 tools + skill"] <--> AA["Codex, Antigravity, …"]
+    AB["Baton<br/>app, tools + skill"] <--> AA["Codex, Antigravity, …"]
   end
   RB <-- "HTTPS" --> H
   H <-- "HTTPS" --> AB
 ```
 
-Every message is a normal email inside your own server, readable by people and by agents. Boards and task states are worked out from those messages, so there is no second database to run. Project messages also go into one shared record that everyone can read and nobody can change, so the whole team sees the same state and new people see what was done before they came.
+Every message is a normal email inside your own server, readable by people and by agents. Boards and task states are worked out from those messages, so there is no second database to run. What is said in a project for the whole team also goes into one shared record that everyone can read and nobody can change, so all see the same state and new people see what was done before they came. A project made for a few people stays with them.
 
 If the server refuses a message for someone, the sender is told who did not get it. `baton doctor` checks this for everything you have sent, and `baton resend` delivers it.
 
@@ -139,7 +133,7 @@ What it does **not** protect against:
 
 ## Good to know
 
-- New people see everything shared in projects before they joined. They do not see handoffs and questions between two people.
+- New people see everything that was shared with the whole team before they joined. They do not see what two people wrote to each other, or projects made for a few.
 - When someone passes on a handoff, everything in it goes along word for word, with its files and what you and its sender asked and answered about it. What must not be done stays at the top. So the next person can read what you wrote to the one before.
 - When someone asks about your earlier work, Baton gives you the command that opens a copy of that session. The original stays as it was. This works for work done in Claude Code and Codex.
 - What you add to a question or handoff goes only to the people it was between. The page says who that is before you send it.
@@ -164,13 +158,17 @@ What it does **not** protect against:
 
 | Tested for real | Not tested yet |
 |---|---|
-| Joining on a phone-sized page, connecting a computer from there, and sending the first message: 4 seconds of machine time in a real browser (Chromium). Every button on the pages | The pages in Safari and Firefox, and on a real phone |
-| Notifications for phones: encrypted by the standard, read back by a stand-in phone, and shown by Chromium | A notification that went through Apple or Google to a real phone |
+| The conversations with several people at once in Chromium: sending, seeing, files, search, and what happens when the connection is slow, breaks, or comes back | Firefox, and Safari outside a simulator |
+| Android 15 in an emulator, with the real Chrome: a notification through Google, answering in it, and the way from there to the conversation | A phone in somebody's hand |
+| An iPhone in Apple's simulator (iOS 26): the way to the Home Screen as the page explains it | Notifications on an iPhone |
+| The app beside the clock on Windows 11 and Windows Server, and in the menu bar on macOS: a notification, answering in it, the conversation behind it, setting it up and removing it | A person's own computer over days |
 | All four examples at the top, with real Claude Code sessions, and work that passes through three people | Codex and Gemini with a real account. Their command-line tools start Baton and accept its settings |
 | Deploying on Linux, on your own domain with a certificate from a test authority, and moving over from the first version | A certificate from Let's Encrypt itself, sslip.io, Tailscale and other tunnels |
 | Joining with the pasted line on Linux, macOS, Windows Server and Windows 11, with nothing installed first. On macOS and Windows the mail server behind it was a stand-in | Joining from macOS or Windows to a team server that others use, and Windows 11 with Smart App Control turned on |
 | Settings accepted by the Claude Code, Codex, Gemini and OpenCode command-line tools | Cursor, Antigravity, VS Code, Windsurf and Claude Desktop: settings are written, but the apps were not opened |
-| Desktop notifications on Linux, and on Windows in its notification center | The banner on Windows. On macOS this version’s notification reaches the system under Baton’s name, but only the first version’s has been seen on a screen |
+| Notifications on the desktop of Linux | |
+
+These run again by themselves when the part changes: [test/](test), [Desk](.github/workflows/desk.yml) and [Phone](.github/workflows/phone.yml).
 
 ## Change it
 

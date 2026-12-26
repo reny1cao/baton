@@ -1,6 +1,7 @@
 package client
 
 import (
+	"errors"
 	"os/exec"
 	"syscall"
 )
@@ -17,3 +18,14 @@ func alive(pid int) bool {
 }
 
 func terminalColors() bool { return true }
+
+// Linux has no one place for such an app. There the browser has the conversations, and its notifications.
+const deskPlace = ""
+
+func inApp() bool              { return false }
+func startDesk() (bool, error) { return false, nil }
+func showDesk() bool           { return false }
+func RunDesk(version string) error {
+	return errors.New("Only a Mac or Windows has this app. Open the browser: baton open")
+}
+func SayFromApp() error { return errors.New("Only a Mac has an app for this.") }

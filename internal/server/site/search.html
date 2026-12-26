@@ -1,9 +1,0 @@
-{{template "top" .}}
-<div class="wide one">
-<h1>{{t "Search"}}</h1>
-<form action="/search" class="line" role="search"><label for="q" class="sr">{{t "Search everything you can read"}}</label><input id="q" name="q" type="search" value="{{.Data.Q}}" placeholder="{{t "A word, a person, a project"}}"{{if not .Data.Q}} autofocus{{end}}><button class="btn">{{t "Search"}}</button></form>
-{{if .Data.Rows}}<ul class="rows">{{range .Data.Rows}}{{template "row" .}}{{end}}</ul>
-{{else if .Data.Q}}<p class="lead">{{t "Nothing with “%s” in it." .Data.Q}}</p><p>{{t "Try one word instead of several, or ask your AI: it can also look in your code and notes."}}</p>
-{{else}}<p class="fine">{{t "Finds words in handoffs, questions, answers, plans and tasks."}}</p>{{end}}
-</div>
-{{template "end" .}}

@@ -7,9 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/reny1cao/baton/internal/jmap"
 )
@@ -25,11 +29,15 @@ type Member struct {
 	JoinedAt string   `json:"joinedAt"`
 	// Who invited them. Empty: whoever runs the server, or from before this was kept.
 	By string `json:"by,omitempty"`
+	// Only of somebody who is not on the team any more.
+	LeftAt string `json:"leftAt,omitempty"`
 }
 type Team struct {
 	Name    string   `json:"team"`
 	Domain  string   `json:"domain"`
 	Members []Member `json:"members"`
+	// Who was here before. What was said among some of the team then stays among them.
+	Left []Member `json:"left,omitempty"`
 	// Where the shared project record can be read, on servers that keep one.
 	Record string `json:"record,omitempty"`
 	// The version of Baton this server hands out.
@@ -54,17 +62,29 @@ func (t *Team) Named(user string) string {
 			return m.Name
 		}
 	}
+	for _, m := range slices.Backward(t.Left) {
+		if m.User == user {
+			return m.Name
+		}
+	}
 	if user == "" {
 		return "someone outside the team"
 	}
 	return user
 }
 
+// here is who of these is on the team now.
+func (t *Team) here(users []string) []string {
+	return slices.DeleteFunc(slices.Clone(users), func(u string) bool {
+		return !slices.ContainsFunc(t.Members, func(m Member) bool { return m.User == u })
+	})
+}
+
 // Find looks a person up by username, address, full name or first name. It never guesses between two.
 func (t *Team) Find(who string) (*Member, error) {
 	q := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(who)), "@")
 	name := func(m *Member) string { return strings.ToLower(m.Name) }
-	for _, test := range []func(*Member) bool{
+	for i, test := range []func(*Member) bool{
 		func(m *Member) bool { return m.User == q || m.User+"@"+t.Domain == q },
 		func(m *Member) bool { return name(m) == q },
 		func(m *Member) bool {
@@ -79,6 +99,11 @@ func (t *Team) Find(who string) (*Member, error) {
 			return len(q) > 2 && (strings.HasPrefix(name(m), q) || strings.HasPrefix(m.User, q))
 		},
 	} {
+		// Somebody who left is not mistaken for another one whose name begins like theirs, nor for
+		// one who is called what their username was.
+		if gone := t.gone(q); gone != nil && (i == 1 && gone.User == q || i == 3) {
+			return nil, fmt.Errorf("%s is not on the team any more (username %s). If the user means somebody else, give the username. The team:\n%s", gone.Name, gone.User, t.list())
+		}
 		var hits []*Member
 		for i := range t.Members {
 			if test(&t.Members[i]) {
@@ -97,6 +122,52 @@ func (t *Team) Find(who string) (*Member, error) {
 		}
 	}
 	return nil, fmt.Errorf("Nobody called %q is on the team. The team:\n%s", who, t.list())
+}
+
+// What stands in code is a package or an address, and calls nobody.
+var inCode = regexp.MustCompile("(?s)```.*?(```|$)|`[^`\n]+`")
+
+// atAll finds a call to everyone.
+var atAll = regexp.MustCompile(`(?i)(^|[^\p{Latin}\d_])@(everyone\b|所有人)`)
+
+// calledIn are those of who whose names stand in a text with an @ before them, as a page finds them (app.js).
+func (t *Team) calledIn(text string, who []string) (called []string) {
+	word := func(r rune) bool { return r == '_' || unicode.IsDigit(r) || unicode.Is(unicode.Latin, r) }
+	who, text = slices.Clone(who), inCode.ReplaceAllString(text, " ")
+	slices.SortStableFunc(who, func(a, b string) int { return len(t.Named(b)) - len(t.Named(a)) })
+	for i := range text {
+		if before, _ := utf8.DecodeLastRuneInString(text[:i]); text[i] != '@' || word(before) {
+			continue
+		}
+		rest := text[i+1:]
+		for _, u := range who {
+			name := t.Named(u)
+			if len(rest) < len(name) || !strings.EqualFold(rest[:len(name)], name) {
+				continue
+			}
+			last, _ := utf8.DecodeLastRuneInString(name)
+			if next, _ := utf8.DecodeRuneInString(rest[len(name):]); word(last) && word(next) {
+				continue
+			}
+			if !slices.Contains(called, u) {
+				called = append(called, u)
+			}
+			break
+		}
+	}
+	return
+}
+
+// gone is who left the team and did not come back, by username or full name.
+func (t *Team) gone(who string) *Member {
+	for _, by := range []func(m Member) string{func(m Member) string { return m.User }, func(m Member) string { return m.Name }} {
+		for _, m := range slices.Backward(t.Left) {
+			if strings.EqualFold(who, by(m)) && len(t.here([]string{m.User})) == 0 {
+				return &m
+			}
+		}
+	}
+	return nil
 }
 
 func (t *Team) list() string {
