@@ -157,6 +157,40 @@ func TestTeam(t *testing.T) {
 	a.join(invite("alex", "--name", "Alex Kim", "--knows", "api,billing"))
 	d.join(invite("dana", "--name", "Dana Lee"))
 	renyi, alex, dana := r.cursor(), a.cursor(), d.cursor()
+	// begin starts a project of Renyi's with these people, and add brings somebody to one.
+	call := func(p *person, path string, body, out any) {
+		t.Helper()
+		data, _ := json.Marshal(body)
+		req, _ := http.NewRequest("POST", teamURL+path, bytes.NewReader(data))
+		req.Header.Set("Content-Type", "application/json")
+		req.SetBasicAuth(filepath.Base(p.home)+"@team.internal", read(p.home, ".baton", "password"))
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer res.Body.Close()
+		if err := json.NewDecoder(res.Body).Decode(out); err != nil || res.StatusCode != 200 {
+			t.Error(path, res.StatusCode, err)
+		}
+	}
+	begin := func(name string, who ...string) string {
+		t.Helper()
+		var made struct{ ID string }
+		call(r, "/api/project", in{"name": name, "who": who}, &made)
+		return made.ID
+	}
+	add := func(project string, who ...string) {
+		t.Helper()
+		call(r, "/api/project/add", in{"id": project, "who": who}, &struct{}{})
+	}
+	t.Run("people who were invited by the same person do not know each other, until they are in a project", func(t *testing.T) {
+		want(t, alex.ok(t, "team", nil), "Renyi")
+		wantNot(t, alex.ok(t, "team", nil), "Dana")
+		alex.refused(t, "ask", in{"to": "dana", "question": "Who are you?"}, `nobody called "dana"`)
+	})
+	rocket := begin("Rocket launch", "alex", "dana")
+	eventually(t, "they know each other", 10*time.Second, func() bool { return strings.Contains(alex.ok(t, "team", nil), "Dana Lee") })
 	work := func(p *person, f string) string { return filepath.Join(p.home, "work", f) }
 
 	t.Run("joining sets up every tool found and leaves no password in them", func(t *testing.T) {
@@ -181,7 +215,7 @@ func TestTeam(t *testing.T) {
 		}
 	})
 
-	t.Run("an invite works once, and only an admin can invite", func(t *testing.T) {
+	t.Run("an invite works once, anyone can invite, and only an admin gives out usernames", func(t *testing.T) {
 		line := invite("sam")
 		sam := teammate(t, root, "sam")
 		sam.join(line)
@@ -191,7 +225,8 @@ func TestTeam(t *testing.T) {
 		}
 		want(t, out, "was used already")
 		bin := filepath.Join(a.home, ".baton", "bin", "baton")
-		for _, args := range [][]string{{"invite", "mallory"}, {"invite", "alex", "--admin"}} {
+		want(t, a.baton("invite", "Mallory Quinn"), "Alex Kim invites you", "/join#")
+		for _, args := range [][]string{{"invite", "eve", "--admin"}, {"invite", "eve", "--again"}, {"remove", "dana", "--yes"}} {
 			out, _ := a.run(nil, bin, args...)
 			want(t, out, "Only an admin")
 		}
@@ -269,6 +304,7 @@ func TestTeam(t *testing.T) {
 	t.Run("one notification per message, however many tools are open or close", func(t *testing.T) {
 		p := teammate(t, root, "kim")
 		p.join(invite("kim"))
+		add(rocket, "kim")
 		var some []tools
 		for range 3 {
 			some = append(some, p.cursor())
@@ -363,7 +399,7 @@ func TestTeam(t *testing.T) {
 		}
 		const theirs, mine = "Handed to you, and not picked up yet:", "Sent by you, and still waiting for them:"
 		// Dana's research is asked about. It is not for Dana, and nor is what is added.
-		s := id(t, dana.ok(t, "share", in{"project": "fees", "type": "research", "title": "Bank fees", "context": "Findings"}), "s")
+		s := id(t, dana.ok(t, "share", in{"project": "fees", "people": []string{"renyi", "alex"}, "type": "research", "title": "Bank fees", "context": "Findings"}), "s")
 		q := id(t, renyi.ok(t, "ask", in{"to": "alex", "about": s, "question": "Which bank?"}), "q")
 		added := renyi.ok(t, "reply", in{"id": q, "body": "Dana seems overworked"})
 		want(t, added, "Alex Kim")
@@ -417,11 +453,12 @@ func TestTeam(t *testing.T) {
 		// Mail servers limit how much strangers may send. A team is not strangers.
 		p := teammate(t, root, "busy")
 		p.join(invite("busy"))
+		add(rocket, "busy")
 		var tasks []in
 		for i := range 40 {
 			tasks = append(tasks, in{"title": fmt.Sprint("Part ", i), "owner": "busy", "reviewer": "alex"})
 		}
-		made := alex.ok(t, "assign", in{"project": "busy", "tasks": tasks})
+		made := alex.ok(t, "assign", in{"project": "busy", "people": []string{"renyi"}, "tasks": tasks})
 		busy := p.cursor()
 		for _, task := range regexp.MustCompile(`t-\w{8}`).FindAllString(made, -1) {
 			busy.ok(t, "update_task", in{"id": task, "status": "ready_for_review", "summary": "Finished"})
@@ -458,6 +495,7 @@ func TestTeam(t *testing.T) {
 			}
 			eventually(t, "the mail server is back", 30*time.Second, func() bool { _, ok := dana("inbox", in{}); return ok })
 		}
+		begin("late", "alex", "dana", "kim", "busy")
 		limit(1)
 		dana.ok(t, "ask", in{"to": "busy", "question": "Are you there?"})
 		dana.refused(t, "ask", in{"to": "busy", "question": "And now?"}, "too many messages")
@@ -501,7 +539,9 @@ func TestTeam(t *testing.T) {
 		}
 	})
 
+	checkout := ""
 	t.Run("combine research, finalize the design, distribute tasks and cross-review", func(t *testing.T) {
+		checkout = begin("Checkout v2", "alex", "dana")
 		var both sync.WaitGroup
 		both.Go(func() {
 			renyi.ok(t, "share", in{"project": "Checkout v2", "type": "research", "title": "Payments", "evidence": []in{{"claim": "Stripe needs 2 calls", "source": "docs"}}})
@@ -556,6 +596,7 @@ func TestTeam(t *testing.T) {
 	})
 
 	t.Run("two people cannot take the same work, and all agree who did", func(t *testing.T) {
+		begin("race", "alex", "dana")
 		for i := range 5 {
 			task := id(t, renyi.ok(t, "assign", in{"project": "race", "tasks": []in{{"title": fmt.Sprint("Job ", i), "owner": "renyi"}}}), "t")
 			var both sync.WaitGroup
@@ -583,6 +624,8 @@ func TestTeam(t *testing.T) {
 		p := teammate(t, root, "noa")
 		p.join(invite("noa"))
 		noa := p.cursor()
+		noa.refused(t, "project", in{"name": "checkout-v2"}, "There are none yet")
+		add(checkout, "noa")
 		seen := noa.ok(t, "project", in{"name": "checkout-v2"})
 		want(t, seen, "Stripe needs 3 calls", "version 2, final", "1 done")
 		wantNot(t, noa.ok(t, "inbox", nil), "checkout")                  // as history, not as news
@@ -604,11 +647,11 @@ func TestTeam(t *testing.T) {
 			alex.ok(t, "reply", in{"id": q, "body": "100 requests per minute."})
 		}()
 		want(t, renyi.ok(t, "ask", in{"to": "Alex", "question": "What is the rate limit?", "wait_seconds": 20}), "100 requests per minute")
-		renyi.refused(t, "ask", in{"to": "Bob", "question": "?"}, `Nobody called "Bob"`)
+		renyi.refused(t, "ask", in{"to": "Bob", "question": "?"}, `knows nobody called "Bob"`)
 	})
 
 	t.Run("continue Alex's unfinished work", func(t *testing.T) {
-		alex.ok(t, "share", in{"project": "billing", "type": "checkpoint", "title": "Billing export", "context": "CSV done, JSON half done", "next_steps": []string{"Finish JSON"}})
+		alex.ok(t, "share", in{"project": "billing", "people": []string{"dana"}, "type": "checkpoint", "title": "Billing export", "context": "CSV done, JSON half done", "next_steps": []string{"Finish JSON"}})
 		task := id(t, alex.ok(t, "assign", in{"project": "billing", "tasks": []in{{"title": "Billing export", "owner": "alex", "reviewer": "dana"}}}), "t")
 		want(t, dana.ok(t, "pick_up", in{"person": "Alex", "topic": "billing"}), "CSV done, JSON half done", task)
 		// Dana was the reviewer. Taking the work over must not leave Dana reviewing it.
@@ -658,16 +701,13 @@ func TestTeam(t *testing.T) {
 		if _ = json.Unmarshal([]byte(text), &s); len(s.Accounts) != 1 {
 			t.Error(text)
 		}
-		// The shared record can be read by the team and changed by nobody.
-		c := &jmap.Client{Base: teamURL + "/team", Auth: jmap.Basic("alex@team.internal", password), Using: jmap.MailUsing, HTTP: http.DefaultClient}
-		var all struct{ IDs []string }
-		if err := c.Do(t.Context(), jmap.Call{Method: "Email/query", Args: in{}, Out: &all}); err != nil || len(all.IDs) == 0 {
-			t.Fatal(err, all)
+		// The record of the projects is not for anybody to read as it is.
+		if code, text := get("/team/jmap/session", "alex@team.internal", password); code != 410 || !strings.Contains(text, "baton update") {
+			t.Error(code, text)
 		}
-		for _, change := range []in{{"destroy": all.IDs[:1]}, {"update": in{all.IDs[0]: in{"keywords/$seen": true}}}} {
-			var done struct{ Destroyed, Updated any }
-			if err := c.Do(t.Context(), jmap.Call{Method: "Email/set", Args: change, Out: &done}); err == nil {
-				t.Error("the record could be changed:", done)
+		for user, sees := range map[*person]bool{a: true, teammate(t, root, "kim"): false} {
+			if _, text := get("/api/past", filepath.Base(user.home)+"@team.internal", read(user.home, ".baton", "password")); strings.Contains(text, "Stripe needs 3 calls") != sees {
+				t.Error(user.home, sees)
 			}
 		}
 	})
@@ -715,41 +755,29 @@ func TestTeam(t *testing.T) {
 			t.Error("it went on")
 		}
 		want(t, string(out), "already has a Baton server, set up in "+dir)
-		want(t, renyi.ok(t, "team", nil), "Rocket\n")
+		want(t, renyi.ok(t, "team", nil), "Alex Kim (alex)")
 	})
 
-	t.Run("news for a large team reaches everyone", func(t *testing.T) {
-		post := func(path string, body in, out any) {
-			data, _ := json.Marshal(body)
-			req, _ := http.NewRequest("POST", teamURL+path, bytes.NewReader(data))
-			req.Header.Set("Content-Type", "application/json")
-			if path == "/api/invites" {
-				req.SetBasicAuth("renyi@team.internal", read(r.home, ".baton", "password"))
-			}
-			res, err := http.DefaultClient.Do(req)
-			if err != nil {
-				t.Error(err)
-				return
-			}
-			defer res.Body.Close()
-			if err := json.NewDecoder(res.Body).Decode(out); err != nil || res.StatusCode != 200 {
-				t.Error(path, res.StatusCode, err)
-			}
-		}
+	t.Run("news in a large project reaches everyone", func(t *testing.T) {
 		// Mail servers take 100 addresses for one message, unless told otherwise.
 		var all sync.WaitGroup
 		busy := make(chan bool, 8)
+		who := []string{"alex", "dana"}
 		for i := range 100 {
+			who = append(who, fmt.Sprint("crowd-", i))
+		}
+		for i := 2; i < len(who); i++ {
 			all.Go(func() {
 				busy <- true
 				defer func() { <-busy }()
 				var invite struct{ Link string }
-				post("/api/invites", in{"user": fmt.Sprint("crowd-", i)}, &invite)
+				call(r, "/api/invites", in{"user": who[i]}, &invite)
 				_, token, _ := strings.Cut(invite.Link, "#")
-				post("/api/join", in{"token": token, "device": "x"}, &struct{}{})
+				call(r, "/api/join", in{"token": token, "device": "x"}, &struct{}{})
 			})
 		}
 		all.Wait()
+		begin("crowd", who...)
 		_ = os.Remove(filepath.Join(r.home, ".baton", "team.json"))
 		if s := r.cursor().ok(t, "assign", in{"project": "crowd", "tasks": []in{{"title": "Wave", "owner": "alex", "reviewer": "dana"}}}); strings.Contains(s, "did not get it") {
 			t.Error(s)
@@ -761,10 +789,36 @@ func TestTeam(t *testing.T) {
 	})
 
 	t.Run("deploying again keeps people, mail and passwords", func(t *testing.T) {
+		// As it was before 0.4, when nobody had written down who is in what: that is found out again.
+		type state struct {
+			Rooms []struct {
+				ID, Name string
+				Who      []string
+			}
+			Ties [][2]string
+		}
+		was, path := settings[state](t, dir, "hub", "hub.json"), filepath.Join(dir, "hub", "hub.json")
+		old := settings[map[string]any](t, dir, "hub", "hub.json")
+		for _, k := range []string{"rooms", "ties", "whole"} {
+			delete(old, k)
+		}
+		data, _ := json.Marshal(old)
+		write(t, path, string(data))
 		want(t, deploy(), "were kept")
+		is := settings[state](t, dir, "hub", "hub.json")
+		for _, r := range was.Rooms {
+			if i := slices.IndexFunc(is.Rooms, func(x struct {
+				ID, Name string
+				Who      []string
+			}) bool {
+				return x.ID == r.ID
+			}); i < 0 || r.Name == "race" && !slices.Equal(slices.Sorted(slices.Values(r.Who)), is.Rooms[i].Who) {
+				t.Error("not there, or not with the same people:", r)
+			}
+		}
 		want(t, a.baton("update"), "already have the version")
 		want(t, a.baton("inbox"), "Finish JSON today")
-		want(t, renyi.ok(t, "team", nil), "Rocket\n")
+		want(t, renyi.ok(t, "team", nil), "Alex Kim (alex)")
 		want(t, dana.ok(t, "project", in{"name": "checkout-v2"}), "version 2, final")
 	})
 

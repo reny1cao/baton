@@ -62,11 +62,7 @@ func (n *noProject) Error() string { return n.say }
 
 // intoGroup addresses a message to everyone in a project that there is.
 func (b *Baton) intoGroup(ctx context.Context, board *Board, project string, env *Envelope) error {
-	t, err := b.Team(ctx)
-	if err != nil {
-		return err
-	}
-	talk, err := board.group(project, b.Me(), t)
+	board, talk, err := b.group(ctx, board, project)
 	if err != nil {
 		return err
 	}
@@ -76,16 +72,17 @@ func (b *Baton) intoGroup(ctx context.Context, board *Board, project string, env
 // intoProject is intoGroup for work, which may begin a new project with these people. sure is
 // when they were named for that, so that it is not only a name written wrong.
 func (b *Baton) intoProject(ctx context.Context, board *Board, project string, people []string, sure bool, env *Envelope) error {
-	t, err := b.Team(ctx)
-	if err != nil {
-		return err
-	}
-	talk, err := board.group(project, b.Me(), t)
+	board, talk, err := b.group(ctx, board, project)
 	if no := (*noProject)(nil); errors.As(err, &no) && len(b.notMe(people)) > 0 && (sure || !no.like) {
-		if talk, err = b.Begin(ctx, project, people); err == nil {
+		if talk, err = b.Begin(ctx, project, people); talk != "" {
+			// It is there, also when its first message did not reach everybody
 			board, err = b.Board(ctx)
 		}
 	}
+	if err != nil {
+		return err
+	}
+	t, err := b.Team(ctx)
 	if err != nil {
 		return err
 	}
@@ -124,6 +121,34 @@ func (b *Baton) stillHere(ctx context.Context, users []string) ([]string, error)
 		}
 	}
 	return here, nil
+}
+
+// group is Board.group, which looks again when there is none: somebody may have added them just now.
+func (b *Baton) group(ctx context.Context, board *Board, project string) (*Board, string, error) {
+	t, err := b.Team(ctx)
+	if err != nil {
+		return board, "", err
+	}
+	talk, err := board.group(project, b.Me(), t)
+	if err == nil || b.directory != nil {
+		return board, talk, err
+	}
+	if t, no := b.Hub.NewTeam(ctx); no == nil {
+		if again, no := b.Board(ctx); no == nil {
+			board = again
+			talk, err = board.group(project, b.Me(), t)
+		}
+	}
+	return board, talk, err
+}
+
+// known is a project that there is, by what somebody calls it.
+func (b *Baton) known(ctx context.Context, board *Board, project string) (*Board, *Project, error) {
+	board, id, err := b.group(ctx, board, project)
+	if err != nil {
+		return board, nil, err
+	}
+	return board, board.project(projectOf(id)), nil
 }
 
 // group is the conversation of a project, by what somebody calls it. It never guesses: not between
@@ -189,15 +214,6 @@ func alike(a, b string) bool {
 	}
 	// Chinese has no spaces between its words
 	return strings.Contains("-"+a+"-", "-"+b+"-") || len(b) > len([]rune(b)) && len([]rune(b)) > 1 && strings.Contains(a, b)
-}
-
-// known is a project that there is, by what somebody calls it.
-func (b *Board) known(project, me string, t *Team) (*Project, error) {
-	id, err := b.group(project, me, t)
-	if err != nil {
-		return nil, err
-	}
-	return b.project(projectOf(id)), nil
 }
 
 // among addresses a message to one person in front of the others in a conversation.

@@ -219,7 +219,7 @@ var chinese = map[string]string{
 	"You are not in this project.": "你不在这个项目里。",
 	"Somebody came or left a moment ago, so nothing was sent. Send it again.": "刚刚有人进来或离开，所以没有发出去。请再发一次。",
 	"You can only add people you know.":                                       "只能加你认识的人。",
-	"Only an admin can choose a username for somebody.":                   "只有管理员能替别人定用户名。",
+	"Only an admin can choose a username for somebody.":                       "只有管理员能替别人定用户名。",
 	"Only the computer that runs this server can reach it for now. To let phones and other people in, run deploy there again with --domain or --url.": "现在只有运行服务器的那台电脑能打开。要让手机和别人也能用，请在那台电脑上再运行一次 deploy，加上 --domain 或 --url。",
 	"Somebody this is for cannot be reached any more, or is not somebody you know. Nothing was sent.":                                                 "收件人里有人已经不在，或不是你认识的人。没有发送。",
 	// The conversations: what the program in the browser says (site/app.js, site/site.js)
@@ -377,7 +377,7 @@ var chinese = map[string]string{
 	"%s took this back a moment ago, so there is nothing to pick up.":               "%s 刚刚撤回了，没有可以接的了。",
 	"%s picked this up a moment ago. Write to them instead.":                        "%s 刚刚接手了，请直接写给对方。",
 	"%s took this a moment ago. Ask them before you start on it too.":               "%s 刚刚接手了，开始之前先问问对方。",
-	"Only an admin can manage other people.":                                    "只有管理员能管理别人。",
+	"Only an admin can manage other people.":                                        "只有管理员能管理别人。",
 	"%s: one line of at most %d characters.":                                        "%s：只能写一行，最多 %d 个字。",
 	"Knows: at most 40 topics.":                                                     "最多写 40 个话题。",
 }

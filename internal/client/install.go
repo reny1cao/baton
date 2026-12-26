@@ -587,7 +587,10 @@ func (b *Baton) show(ctx context.Context, what, arg string) (string, error) {
 	case what == "project" && arg == "":
 		return board.projectList(), nil
 	case what == "project":
-		p, err := board.known(arg, b.Me(), t)
+		board, p, err := b.known(ctx, board, arg)
+		if err == nil {
+			t, err = b.Team(ctx)
+		}
 		if err != nil {
 			return "", err
 		}

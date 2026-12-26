@@ -336,7 +336,7 @@ func (h *Hub) member(user string) *client.Member {
 // Invite returns the join link. The token is stored only as a hash and shown once.
 func (h *Hub) Invite(ctx context.Context, r inviteRequest) (string, error) {
 	user := strings.ToLower(r.User)
-	if m := h.is(r.by); m != nil && !m.Admin && user != m.User && r.Admin == nil && !r.Open {
+	if m := h.is(r.by); m != nil && !m.Admin && user != m.User && r.Admin == nil && !r.Again && !r.Open {
 		// Only an admin chooses a username. For anybody else it says no more than who the link is for.
 		if r.Open = true; r.Name == nil && user != "" {
 			name := strings.ToUpper(user[:1]) + user[1:]

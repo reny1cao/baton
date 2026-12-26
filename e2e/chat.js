@@ -123,7 +123,7 @@ run(async () => {
   ok('and all of a tall picture is to be seen', await alex2.evaluate(() => { const r = document.querySelector('.photo img').getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight && r.height > 300 && Math.abs(r.width / r.height - .25) < .01 }))
 
   // ---- Loaded again on another page than a conversation
-  await back(alex2); await back(alex2); await alex2.click('[data-a=more]'); await alex2.click('text=团队和设备'); await alex2.waitForTimeout(500)
+  await back(alex2); await back(alex2); await alex2.click('[data-a=more]'); await alex2.click('text=联系人和设备'); await alex2.waitForTimeout(500)
   await alex2.reload(); await alex2.waitForSelector('.home .row'); await alex2.waitForTimeout(300); await row(alex2, 'mei').click(); await alex2.waitForTimeout(500); await alex2.goBack(); await alex2.waitForTimeout(500)
   ok('back is the list at once', await alex2.locator('.page').count() === 1)
 
@@ -246,19 +246,17 @@ run(async () => {
   await field.pressSequentially('@'); await bo.waitForTimeout(200); ok('nor does the list of who can be called', await bo.locator('.log .up').isVisible() && await above())
   await field.fill('一\n二\n三\n四\n五'); await bo.waitForTimeout(200); ok('nor much that is being written', await above()); await field.fill('')
 
-  // ---- The whole team, who is on it, and leaving
+  // ---- Whom one knows, and leaving
   await back(bo); await bo.click('[data-a=more]'); await bo.click('text=新的项目'); await bo.waitForTimeout(300)
   ok('nobody is chosen before one chooses', await bo.locator('.page input:checked').count() === 0)
-  await bo.fill('.line[name=project]', '全员'); await bo.locator('[name=all]').check(); ok('the whole team is one choice', !await bo.locator('.box.one').isVisible())
-  await bo.locator('[data-a=made]').click(); await until('it is open to everybody', async () => /\/c\/p\//.test(bo.url())); await bo.locator('.log .who').click()
-  await until('and says so', () => bo.locator('.info', { hasText: '以后加入的人也能' }).isVisible()); await bo.goBack(); await bo.waitForTimeout(300); await bo.goBack(); await bo.waitForTimeout(300)
+  await bo.fill('.line[name=project]', '没有人'); ok('and a project needs somebody', await bo.locator('[data-a=made]').isDisabled()); await bo.goBack(); await bo.waitForTimeout(300)
   // A page that needs the hub says when it cannot reach it, and goes on by itself
-  await bo.context().setOffline(true); await bo.click('[data-a=more]'); await bo.click('text=团队和设备')
-  await until('without a network the team is not there, and it says so', () => bo.locator('.lost', { hasText: '没有网络' }).isVisible()); await bo.waitForTimeout(5500)
+  await bo.context().setOffline(true); await bo.click('[data-a=more]'); await bo.click('text=联系人和设备')
+  await until('without a network the people are not there, and it says so', () => bo.locator('.lost', { hasText: '没有网络' }).isVisible()); await bo.waitForTimeout(5500)
   await bo.context().setOffline(false); await until('with one it is', async () => await bo.locator('.info .li', { hasText: 'Mei' }).isVisible() && !await bo.locator('.lost').count(), 12000); await bo.goBack(); await bo.waitForTimeout(400)
-  await bo.click('[data-a=more]'); await bo.click('text=团队和设备'); await until('the way out is there in full', () => bo.locator('.last .red').evaluate((e) => { const r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect().right <= innerWidth && e.textContent === '退出登录' }))
+  await bo.click('[data-a=more]'); await bo.click('text=联系人和设备'); await until('the way out is there in full', () => bo.locator('.last .red').evaluate((e) => { const r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect().right <= innerWidth && e.textContent === '退出登录' }))
   ok('there is nothing to save yet', await bo.locator('.info .btn').isDisabled()); await bo.fill('[name=role]', '后端'); ok('and now there is', await bo.locator('.info .btn').isEnabled())
-  await bo.locator('.info button.li', { hasText: 'Mei' }).click(); await until('from the team to the person', async () => (await bo.locator('.log .who').innerText()).includes('Mei'))
+  await bo.locator('.info button.li', { hasText: 'Mei' }).click(); await until('from the list to the person', async () => (await bo.locator('.log .who').innerText()).includes('Mei'))
 
   // ---- What was written without a network in a window that is closed goes out from another one
   await bo.waitForTimeout(500); const two = await bo.context().newPage(); await two.goto(HOST + '/c/mei'); await two.waitForTimeout(500)
@@ -270,30 +268,31 @@ run(async () => {
   await until('a number stands apart from its word', async () => (await en.locator('.info').innerText()).includes('4 people'))
 
   // ---- Somebody new
-  await lin2.click('[data-a=more]'); await lin2.click('text=请人加入'); await lin2.waitForTimeout(700)
+  await lin2.click('[data-a=more]'); await lin2.click('text=请人来用'); await lin2.waitForTimeout(700)
   const link = await lin2.locator('[data-a=share]').evaluate((b) => b.link.link)
   ok('there is a link', link.startsWith(HOST + '/join#'), link)
-  ok('and what it is for', (await lin2.locator('.info .txt').innerText()).includes('点开就加入“海港”。'))
+  ok('and what it is for', (await lin2.locator('.info .txt').first().innerText()).includes('先和你聊'))
   await lin2.goto(link.replace('/join', '/join?')); await until('one’s own link does not make a second person', async () => lin2.url() === HOST + '/')
   const noor = await person(null, 'android', [400, 800]); await noor.goto(link)
-  await until('it says who invites', async () => (await noor.locator('h1:visible').innerText()).includes('林一邀请你加入“海港”'))
+  await until('it says who invites', async () => (await noor.locator('h1:visible').innerText()).includes('林一请你用 Baton 聊'))
   await noor.fill('[name=name]', '许诺'); await noor.locator('.btn:visible').click()
-  await until('and then everybody is there', async () => (await noor.locator('.row').count()) >= 5)
+  await until('and then the conversation with who invited is there', async () => (await noor.locator('.log .who').innerText()).includes('林一')); await back(noor)
+  ok('and no other', (await noor.locator('.row').count()) === 1)
   await until('and sees who came', async () => (await row(lin2, 'member2').count()) === 1)
   ok('a stranger sees nothing of before', !(await noor.locator('.rows').innerText()).includes('螺丝刀'))
   const late = await person(null, 'ios', [393, 760]); await late.goto(link)
   await until('it works once', async () => (await late.locator('h1:visible').innerText()).includes('用过了'))
 
-  // ---- The team
-  await lin2.click('[data-a=more]'); await lin2.click('text=团队和设备')
+  // ---- People and devices
+  await lin2.click('[data-a=more]'); await lin2.click('text=联系人和设备')
   await until('people and devices', async () => await lin2.locator('.li', { hasText: '许诺' }).count() === 1 && await lin2.locator('.li', { hasText: 'MacBook' }).count() === 1)
   lin2.fails = true; await lin2.locator('[name=name]').fill('Dana'); await lin2.locator('.info .btn').click()
   await until('no two have the same name', () => lin2.locator('.tip', { hasText: '已经有一位 Dana' }).isVisible())
   await lin2.locator('[name=name]').fill('林一'); await lin2.locator('[name=role]').fill('增长'); await lin2.locator('.info .btn').click()
   await until('others see what one does', async () => (await dana.evaluate(async () => (await (await fetch('/team', { headers: { 'Baton-Part': '1' } })).text()).includes('增长'))))
   await noor.route('**/api/send', (r) => r.abort()); await row(noor, 'lin').click(); await noor.waitForTimeout(500); await say(noor, '还没发出去'); await back(noor)
-  await noor.click('[data-a=more]'); await noor.click('text=团队和设备'); let asks = ''
+  await noor.click('[data-a=more]'); await noor.click('text=联系人和设备'); let asks = ''
   noor.on('dialog', (d) => { asks = d.message(); d.accept() }); await noor.click('text=退出登录')
   await until('it warns of what would be lost', async () => asks.includes('还有 1 条消息没发出去'))
-  await until('signed out', async () => new URL(noor.url()).pathname === '/' && await noor.locator('.row').count() === 0 && (await noor.locator('h1').innerText()).includes('海港'))
+  await until('signed out', async () => new URL(noor.url()).pathname === '/' && await noor.locator('.row').count() === 0 && (await noor.locator('h1').innerText()).includes('Baton'))
 })

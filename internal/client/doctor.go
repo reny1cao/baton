@@ -26,7 +26,7 @@ func Doctor(ctx context.Context, version string, say Printer) (bad int, err erro
 			say("✓ %s: %s", what, s)
 		}
 	}
-	check("Team server", func() (string, error) {
+	check("Server", func() (string, error) {
 		t, err := b.Team(ctx)
 		if err != nil {
 			return "", err

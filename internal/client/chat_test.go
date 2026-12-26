@@ -267,9 +267,9 @@ func TestAProjectIsNotTakenForAnotherOne(t *testing.T) {
 	same(t, []bool{alike("官网首页", "官网"), alike("capital", "api"), alike("api-v2", "api"), alike("a", "a-b")}, []bool{true, false, true, true})
 	_, err := b.group("Budget", "renyi", team)
 	has(t, fmt.Sprint(err), "Ask the user which one", `n-aaaaaaaa "Budget": Renyi, Dana`, `n-bbbbbbbb "budget": Renyi, Alex Kim`)
-	text, _ := team.project(b, must[*Project](t)(b.known("n-aaaaaaaa", "renyi", team)), "renyi")
+	text, _ := team.project(b, b.project("n-aaaaaaaa"), "renyi")
 	has(t, text, "Rent", "Who is in it: Renyi, Dana", "Nothing from: Renyi.")
-	text, _ = team.project(b, must[*Project](t)(b.known("n-bbbbbbbb", "renyi", team)), "renyi")
+	text, _ = team.project(b, b.project("n-bbbbbbbb"), "renyi")
 	hasNot(t, text, "Rent")
 }
 

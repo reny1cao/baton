@@ -396,7 +396,10 @@ func (s *server) addTools(to *mcp.Server) {
 			}
 			return board.projectList(), err
 		}
-		p, err := board.known(in.Name, c.Me(), c.team)
+		board, p, err := c.known(c, board, in.Name)
+		if err == nil {
+			c.team, err = c.Team(c)
+		}
 		if err != nil {
 			return "", err
 		}
