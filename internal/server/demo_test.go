@@ -176,6 +176,8 @@ func TestDemo(t *testing.T) {
 		}
 		switch n++; r.URL.Path {
 		case "/demo/more":
+			// Whatever the time is, only the question is new, and no older handoff stands above it.
+			(&page{t: t, hub: hub, cookie: cookies["lin"]}).ask("/api/seen", map[string]any{"c": "alex", "ids": []string{"h-day00022"}})
 			put(said{id: fmt.Sprintf("n-more%04d", n), c: "alex", f: "alex", x: "今天下午能上线吗？"}, wire.Envelope{})
 		default:
 			h.ServeHTTP(w, r)
