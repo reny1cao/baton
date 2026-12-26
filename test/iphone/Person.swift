@@ -32,6 +32,9 @@ final class Person: XCTestCase {
     }
     @discardableResult func tap(_ app: XCUIApplication, _ names: String..., wait: TimeInterval = 8) -> Bool {
         guard let e = find(app, names, wait) else { say("    not on the screen: \(names)"); write("missing-" + names[0], app); return false }
+        // A slow Mac shows a sheet before it has filled it, with its button still asleep.
+        let end = Date() + 90
+        while e.exists, !e.isEnabled, Date() < end { Thread.sleep(forTimeInterval: 0.5) }
         e.tap()
         return true
     }
