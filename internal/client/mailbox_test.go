@@ -23,8 +23,8 @@ func TestNobodyIsSaidToHaveWhatTheyDidNotGet(t *testing.T) {
 		undone bool
 	}{
 		{`{"alex@t.i":` + ok + `,"dana@t.i":` + ok + `,"team@t.i":` + ok + `}`, "", nil, false},
-		{`{"alex@t.i":` + ok + `,"dana@t.i":` + full + `,"team@t.i":` + gone + `}`, "partly", []string{"dana (too many messages", "the team's shared record (no mailbox)", "Do not send it to everyone again"}, false},
-		{`{"alex@t.i":` + full + `,"dana@t.i":` + full + `,"team@t.i":` + full + `}`, "refused", []string{"Not sent: alex, dana, the team's shared record (too many messages"}, true},
+		{`{"alex@t.i":` + ok + `,"dana@t.i":` + full + `,"team@t.i":` + gone + `}`, "partly", []string{"dana (too many messages", "the shared record (no mailbox)", "Do not send it to everyone again"}, false},
+		{`{"alex@t.i":` + full + `,"dana@t.i":` + full + `,"team@t.i":` + full + `}`, "refused", []string{"Not sent: alex, dana, the shared record (too many messages"}, true},
 	} {
 		undone, busy := false, c.kind == ""
 		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -54,7 +54,7 @@ func TestNobodyIsSaidToHaveWhatTheyDidNotGet(t *testing.T) {
 			fmt.Fprintf(w, `{"methodResponses":[%s]}`, strings.Join(out, ","))
 		}))
 		b := newMailbox(&jmap.Client{Base: s.URL, Using: jmap.MailUsing, HTTP: s.Client()}, "renyi@t.i", filepath.Join(t.TempDir(), "x.json"), false)
-		err := b.Send(t.Context(), &Envelope{V: 1, ID: "s-aaaaaaaa", Kind: Share, From: "renyi", To: []string{"alex", "dana"}, Thread: "s-aaaaaaaa"}, nil, recordUser)
+		err := b.Send(t.Context(), &Envelope{V: 1, ID: "s-aaaaaaaa", Kind: Share, From: "renyi", To: []string{"alex", "dana"}, Thread: "s-aaaaaaaa"}, nil)
 		s.Close()
 		if (c.kind == "" && err != nil) || (c.kind != "" && !jmap.Is(err, c.kind)) {
 			t.Errorf("%s: %v", c.status, err)

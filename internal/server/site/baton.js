@@ -10,7 +10,7 @@ const send = async (path, body, method = 'POST', headers = {}) => {
   if (!r.ok) throw Object.assign(new Error(d.error || r.statusText), { status: r.status })
   return d
 }
-const wrong = (el, e) => { el.textContent = e.status ? e.message : zh ? '连不上团队的服务器，请再试一次。' : 'The team server does not answer. Try again.'; show(el) }
+const wrong = (el, e) => { el.textContent = e.status ? e.message : zh ? '连不上服务器，请再试一次。' : 'The server does not answer. Try again.'; show(el) }
 
 // What is put into a Chinese sentence has a gap where Chinese meets Latin letters or digits, and no other (words.go).
 const word = (c) => /[\p{L}\p{N}]/u.test(c ?? ''), han = (c) => /\p{Script=Han}/u.test(c)
@@ -62,13 +62,11 @@ if (join) {
   const token = location.hash.slice(1)
   const state = (name) => { all('[data-state]').forEach((d) => show(d, d.dataset.state === name)); return $(`[data-state=${name}]`) }
   const fill = (el, i) => {
-    const people = i.people ?? [], set = (k, v) => all(`[data-fill=${k}]`, el).forEach((x) => { x.textContent = v ?? '' })
-    set('left', i.left)
-    for (const [k, on] of Object.entries({ by: !!i.by, noby: !i.by, ask: !!i.ask, people: !!people.length })) all(`[data-if=${k}]`, el).forEach((x) => show(x, on))
-    // § stands for the person who invited.
+    const set = (k, v) => all(`[data-fill=${k}]`, el).forEach((x) => { x.textContent = v ?? '' })
+    for (const [k, on] of Object.entries({ by: !!i.by, noby: !i.by, ask: !!i.ask, kept: !!i.keeper })) all(`[data-if=${k}]`, el).forEach((x) => show(x, on))
+    // § stands for the person who invited, ¢ for whoever runs the server.
     const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
-    while (walk.nextNode()) walk.currentNode.data = put(put(walk.currentNode.data, /§/, [i.by || '']), /¤/, [i.name || ''])
-    all('[data-fill=faces]', el).forEach((x) => { x.replaceChildren(...people.map((p) => { const e = document.createElement('span'), s = document.createElement('span'); e.className = `av h${p.Hue}${p.Two ? ' two' : ''}`; e.title = p.Name; s.textContent = p.Initials; e.append(s); return e })) })
+    while (walk.nextNode()) walk.currentNode.data = put(put(put(walk.currentNode.data, /§/, [i.by || '']), /¤/, [i.name || '']), /¢/, [i.keeper || ''])
   }
   const enter = async (el, name) => {
     const b = $('.btn', el), oops = $('[data-fill=wrong]', el)
@@ -84,10 +82,11 @@ if (join) {
     let i
     try { i = await send('/api/look', { token }) } catch (e) { return state(e.status && e.status < 500 ? 'gone' : 'off') }
     // The app on the Home Screen always starts here. After the first time there is nothing left to do.
-    if (location.search === '?app' && i.state !== 'open' && i.here || i.ask && i.here) return location.replace('/')
+    if (location.search === '?app' && i.state !== 'open' && i.here || i.mine) return location.replace('/')
     const el = state(i.state === 'open' && i.own ? 'own' : i.state)
     fill(el, i)
-    if (i.state === 'open' && (i.here || location.search === '?app' && i.own)) return enter(el)
+    if (i.ask && i.name) $('[name=name]', el).value ||= i.name
+    if (i.state === 'open' && (i.here && i.own || location.search === '?app' && i.own)) return enter(el)
     if (i.state === 'open') document.title = $('h1', el).innerText.trim()
   }
   join.addEventListener('submit', (e) => {

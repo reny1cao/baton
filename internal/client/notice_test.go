@@ -44,7 +44,7 @@ func TestANotificationReadsLikeAChat(t *testing.T) {
 	question := msg("renyi", Question, Envelope{To: []string{"alex"}, Re: handoff.Env.ID, Body: "When do retries stop?"})
 	a := assigned()
 	open := msg("renyi", Note, Envelope{Project: "check-out", In: Everyone, Opens: &Opening{Name: "Check out"}})
-	board := newBoard([]*Msg{open, a, handoff, question})
+	board := as("dana", open, a, handoff, question)
 	ai := &Origin{Client: "Codex"}
 	for _, c := range []struct {
 		m           *Msg
@@ -66,7 +66,7 @@ func TestANotificationReadsLikeAChat(t *testing.T) {
 	// The one who can start now hears that too.
 	plan := assigned(Task{ID: "t-11111111", Title: "Schema", Owner: "alex"}, Task{ID: "t-22222222", Title: "Page", Owner: "dana", DependsOn: []string{"t-11111111"}})
 	done := status("alex", "t-11111111", "done")
-	_, body := newBoard([]*Msg{plan, done}).Heard(done, team, "dana", English)
+	_, body := as("dana", plan, done).Heard(done, team, "dana", English)
 	same(t, body, "Done: Schema\nYou can start now: Page")
 }
 
@@ -159,7 +159,7 @@ func TestTheInviterHearsThatSomeoneCame(t *testing.T) {
 	same(t, s.take(), nil, "somebody else's guest")
 	showAll(newBoard(nil), &now, "renyi")
 	showAll(newBoard(nil), &now, "renyi")
-	same(t, s.take(), []string{"Kim joined " + team.Name + " | You can write to them now, or tell your AI: “Send this to Kim.”"})
+	same(t, s.take(), []string{"Kim is on Baton now | You can write to them now, or tell your AI: “Send this to Kim.”"})
 }
 
 func TestOnlyOneToolListens(t *testing.T) {
@@ -230,7 +230,7 @@ func TestTheTeamServerIsReachedThroughThisComputersProxy(t *testing.T) {
 	proxy.find = nil
 	defer func() { proxy.find = nil }()
 	err = (&Hub{url: "https://team.invalid"}).Call(t.Context(), "GET", "/api/team", nil, nil)
-	if err == nil || !strings.Contains(err.Error(), "Cannot reach the team server") {
+	if err == nil || !strings.Contains(err.Error(), "Cannot reach the Baton server") {
 		t.Error(err)
 	}
 	same(t, <-asked, "CONNECT team.invalid:443 HTTP/1.1")

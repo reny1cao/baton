@@ -12,7 +12,7 @@ import (
 	"github.com/reny1cao/baton/internal/wire"
 )
 
-// TestDemo is not a test. It is a team with a day's work in it, to look at the
+// TestDemo is not a test. It is a few people with a day's work, to look at the
 // conversations without a server. Everything in it is made up.
 //
 //	BATON_DEMO=7999 go test -timeout 0 -run TestDemo ./internal/server
@@ -38,6 +38,9 @@ func TestDemo(t *testing.T) {
 	h.state.Team = say("海港")
 	h.state.Members = []client.Member{{User: "dana", Name: "Dana", Role: say("产品"), JoinedAt: since}, {User: "alex", Name: "Alex", Role: say("后端"), Knows: []string{say("支付")}, JoinedAt: since}, {User: "mei", Name: "Mei", Role: say("设计"), JoinedAt: since}, {User: "lin", Name: say("林一"), Admin: true, JoinedAt: since}}
 	s.boxes["mei"], s.boxes["lin"] = &postbox{}, &postbox{}
+
+	acquainted(h, "p/jie-zhang", "p/guan-wang")
+	h.state.Rooms[1].Name, h.state.Rooms[2].Name = say("结账改版"), say("官网首页")
 
 	names := map[string]string{"dana": "Dana", "alex": "Alex", "mei": "Mei", "lin": say("林一")}
 	pay, web := "p/jie-zhang", "p/guan-wang"
@@ -83,13 +86,6 @@ func TestDemo(t *testing.T) {
 			}
 		}
 		s.deliver(e)
-		if e.In == wire.Everyone { // the hub writes it down for the whole team, also for those who come later
-			e.V, e.At, e.Thread = 1, time.Now().UTC().Format(time.RFC3339), e.ID
-			data, _ := wire.Encode(&e)
-			s.mu.Lock()
-			s.put(recordUser, &post{box: "inbox", from: m.f, data: string(data), arrived: true})
-			s.mu.Unlock()
-		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		for _, box := range s.boxes {

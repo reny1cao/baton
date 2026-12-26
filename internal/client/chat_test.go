@@ -85,7 +85,7 @@ func TestSayingSomething(t *testing.T) {
 	q := msg("alex", Question, Envelope{To: []string{"renyi"}, Project: "p", Body: "Which port?"})
 	h := msg("dana", Handoff, Envelope{To: []string{"renyi"}, Packet: packet("Retry")})
 	open := msg("dana", Note, Envelope{ID: "n-bbbbbbbb", In: "n-bbbbbbbb", Project: "pricing", To: []string{"renyi", "kim"}, Opens: &Opening{Name: "Pricing", People: []string{"dana", "kim", "renyi"}}})
-	f := &fakeServer{own: []map[string]any{stored(&q.Env, "i"), stored(&h.Env, "i"), stored(&open.Env, "i")}}
+	f := &fakeServer{own: []map[string]any{stored(&q.Env, "i"), stored(&h.Env, "i"), stored(&open.Env, "i")}, rooms: []Room{{ID: "p/p", Name: "p", Who: []string{"alex", "dana", "kim", "renyi"}}}}
 	b := renyi(t, f)
 	say := func(s Said) *Envelope {
 		t.Helper()
@@ -112,7 +112,7 @@ func TestSayingSomething(t *testing.T) {
 	// Everyone in a project, with one who is meant.
 	e = say(Said{Talk: "p/p", Text: "@Dana look", Names: []string{"dana", "eve"}})
 	same(t, []any{e.In, e.Project, e.To, e.Mentions}, []any{Everyone, "p", []string{"alex", "dana", "kim"}, []string{"dana"}})
-	has(t, last()[len(last())-1], recordUser)
+	same(t, last(), e.To, "the record is the business of the Baton server")
 
 	// A few people, and nobody else.
 	e = say(Said{Talk: open.Env.ID, Text: "x"})
@@ -222,30 +222,26 @@ func TestWordsAfterAQuestion(t *testing.T) {
 func TestAProjectIsStartedOnce(t *testing.T) {
 	f := &fakeServer{}
 	b := renyi(t, f)
-	all := must[string](t)(b.Begin(t.Context(), "Check out", true, nil))
-	same(t, all, "p/check-out")
-	same(t, must[*Board](t)(b.Board(t.Context())).Called("check-out"), "Check out")
-	few := must[string](t)(b.Begin(t.Context(), "Pricing", false, []string{"dana"}))
+	all := must[string](t)(b.Begin(t.Context(), "Check out", []string{"alex", "dana", "kim"}))
+	same(t, f.rooms, []Room{{ID: all, Name: "Check out", Who: []string{"alex", "dana", "kim", "renyi"}}})
+	few := must[string](t)(b.Begin(t.Context(), "Pricing", []string{"dana"}))
 	same(t, f.to[len(f.to)-1], []string{"dana"}, "nobody else hears that it is there")
-	same(t, must[string](t)(must[*Board](t)(b.Board(t.Context())).group("pricing", "renyi", must[*Team](t)(b.Team(t.Context())), false)), few)
+	same(t, must[string](t)(must[*Board](t)(b.Board(t.Context())).group("pricing", "renyi", must[*Team](t)(b.Team(t.Context())))), few)
 
 	// Nothing that is sent says what it is called: a version that knows no conversations
 	// among a few would share with the whole team under that name.
-	work := must[*Envelope](t)(b.share(t.Context(), "Pricing", ShareInfo{Type: "research"}, Packet{Title: "Costs"}, From{}))
+	work := must[*Envelope](t)(b.share(t.Context(), "Pricing", nil, ShareInfo{Type: "research"}, Packet{Title: "Costs"}, From{}))
 	same(t, []any{work.In, work.Project, work.V, work.To}, []any{few, "", 2, []string{"dana"}}, "and what one could answer in front of everybody is only a text to it")
 	question, _, err := b.ask(t.Context(), question{to: "alex", text: "What do we pay?", about: work.ID}, From{})
 	same(t, []any{err, question.Project, question.V}, []any{nil, "", 1})
-	hand, _, err := b.handoff(t.Context(), "alex", Packet{Title: "x"}, "Pricing", false, "", From{})
+	hand, _, err := b.handoff(t.Context(), "alex", Packet{Title: "x"}, "Pricing", false, "", false, From{})
 	same(t, []any{err, hand.Project}, []any{nil, ""}, "who is not in it does not hear its name")
 	board := must[*Board](t)(b.Board(t.Context()))
 	same(t, []any{board.ProjectOf(board.ByID[work.ID]), len(board.Projects[few].Shares)}, []any{few, 1})
 	for _, name := range []string{"check out", "Pricing", " "} {
-		if _, err := b.Begin(t.Context(), name, false, []string{"alex"}); err == nil {
+		if _, err := b.Begin(t.Context(), name, []string{"alex"}); err == nil {
 			t.Error("started again:", name)
 		}
-	}
-	if _, err := b.Begin(t.Context(), "Check-out!", true, nil); err == nil || !strings.Contains(err.Error(), "called Check out already") {
-		t.Error("for the team there is one of each name, however it is written:", err)
 	}
 }
 
@@ -257,27 +253,23 @@ func TestAProjectIsNotTakenForAnotherOne(t *testing.T) {
 		return msg("dana", Share, Envelope{In: id, To: []string{"renyi"}, Share: &ShareInfo{Type: "research"}, Packet: packet(title)})
 	}
 	b := as("renyi", open("dana", "n-aaaaaaaa", "Budget"), open("alex", "n-bbbbbbbb", "budget"), open("dana", "n-cccccccc", "Client A+"), open("alex", "n-dddddddd", "Client A-"), in("n-aaaaaaaa", "Rent"),
-		msg("alex", Note, Envelope{In: Everyone, Project: "client-a", Body: "x"}), msg("alex", Note, Envelope{In: Everyone, Project: "client-a", Opens: &Opening{Name: "Client A"}}))
-	for name, want := range map[string]string{"Client A+": "n-cccccccc", "client a-": "n-dddddddd", "Client A": "p/client-a", "client_a": "p/client-a", "n-bbbbbbbb": "n-bbbbbbbb", "p/client-a": "p/client-a", "Something new": "p/something-new"} {
-		same(t, must[string](t)(b.group(name, "renyi", team, true)), want, name)
+		msg("alex", Note, Envelope{In: Everyone, Project: "client-a", Opens: &Opening{Name: "Client A"}}), msg("alex", Note, Envelope{In: Everyone, Project: "client-a", Body: "x"}))
+	team := team.in(b)
+	for name, want := range map[string]string{"Client A+": "n-cccccccc", "client a-": "n-dddddddd", "Client A": "p/client-a", "client_a": "p/client-a", "n-bbbbbbbb": "n-bbbbbbbb", "p/client-a": "p/client-a"} {
+		same(t, must[string](t)(b.group(name, "renyi", team)), want, name)
 	}
 	// What is said is for those who are in it. Under a name that is only like it, or an id with a
-	// slip in it, it would be in front of the whole team.
-	for name, want := range map[string]string{"Client": "n-cccccccc", "Client A#": "p/client-a", "Something new": "Known projects", "n-cccccccd": "Known projects", "p/n-cccccccd": "Known projects", "p/something-new": "Known projects"} {
-		_, err := b.group(name, "renyi", team, false)
-		has(t, fmt.Sprint(name, err), "No project", want, "Nothing was done")
-	}
-	for name, want := range map[string]string{"Client": `give "p/Client"`, "p/Client A#": "too much like it", "n-cccccccd": "Known projects", "p/n-cccccccd": "Known projects"} {
-		_, err := b.group(name, "renyi", team, true)
+	// slip in it, it would be in front of others.
+	for name, want := range map[string]string{"Client": "n-cccccccc", "Client A#": "p/client-a", "Something new": "Known projects", "n-cccccccd": "in no project", "p/n-cccccccd": "in no project", "p/something-new": "in no project"} {
+		_, err := b.group(name, "renyi", team)
 		has(t, fmt.Sprint(name, err), want, "Nothing was done")
 	}
-	same(t, must[string](t)(b.group("p/Client", "renyi", team, true)), "p/client", "whoever says so begins one")
 	same(t, []bool{alike("官网首页", "官网"), alike("capital", "api"), alike("api-v2", "api"), alike("a", "a-b")}, []bool{true, false, true, true})
-	_, err := b.group("Budget", "renyi", team, true)
-	has(t, fmt.Sprint(err), "Ask the user which one", `n-aaaaaaaa "Budget": Dana, Renyi`, `n-bbbbbbbb "budget": Alex Kim, Renyi`)
-	text, _ := team.project(b, must[*Project](t)(b.known("n-aaaaaaaa", "renyi", team)), "renyi")
-	has(t, text, "Rent", "Only these see it: Dana, Renyi", "Nothing from: Renyi.")
-	text, _ = team.project(b, must[*Project](t)(b.known("n-bbbbbbbb", "renyi", team)), "renyi")
+	_, err := b.group("Budget", "renyi", team)
+	has(t, fmt.Sprint(err), "Ask the user which one", `n-aaaaaaaa "Budget": Renyi, Dana`, `n-bbbbbbbb "budget": Renyi, Alex Kim`)
+	text, _ := team.project(b, b.project("n-aaaaaaaa"), "renyi")
+	has(t, text, "Rent", "Who is in it: Renyi, Dana", "Nothing from: Renyi.")
+	text, _ = team.project(b, b.project("n-bbbbbbbb"), "renyi")
 	hasNot(t, text, "Rent")
 }
 
@@ -288,7 +280,7 @@ func TestAnAIKnowsWhoReadsItsAnswer(t *testing.T) {
 	one := msg("dana", Question, Envelope{To: []string{"renyi"}, Body: "Just us?"})
 	b := as("renyi", open, few, all, one)
 	inbox := team.waiting(b, b.waiting("renyi"), "renyi")
-	has(t, inbox, `"Question: How much for Alex?" (`, `[in the group "Pay": Alex Kim, Dana, Renyi read it, and any answer to it]`, `[in the group "p": the whole team reads it`)
+	has(t, inbox, `"Question: How much for Alex?" (`, `[in the group "Pay": Alex Kim, Dana, Renyi read it, and any answer to it]`, `[in the group "p": Alex Kim, Dana, kim, mei, Renyi read it`)
 	same(t, team.along(b, one), "")
 	has(t, team.thread(b, few.Env.ID, "renyi"), "Alex Kim, Dana, Renyi read it")
 }
@@ -306,7 +298,7 @@ func TestAnAnswerAmongAFewGoesToAllOfThem(t *testing.T) {
 	// Without one of them it would be another conversation, so it goes to who wrote it, and the AI is not told otherwise.
 	same(t, must[*Envelope](t)(b.reply(t.Context(), left.Env.ID, "I do", nil, From{})).To, []string{"alex"})
 	hasNot(t, now.along(board, board.ByID[left.Env.ID]), "any answer")
-	if _, err := b.reply(t.Context(), old.Env.ID, "Here", nil, From{}); err == nil || !strings.Contains(err.Error(), "Not on the team any more: mei. Nothing was sent") {
+	if _, err := b.reply(t.Context(), old.Env.ID, "Here", nil, From{}); err == nil || !strings.Contains(err.Error(), "Not here any more: mei. Nothing was sent") {
 		t.Error("it says that it was sent:", err)
 	}
 	if _, _, err := b.ask(t.Context(), question{text: "Did you find it?", about: old.Env.ID}, From{}); err == nil {
@@ -330,7 +322,7 @@ func TestWhomAnAIMeansStandsInFrontOnce(t *testing.T) {
 
 func TestWhoLeftTookPartInWhatWasSaid(t *testing.T) {
 	then, left := "2020-01-01T00:00:00Z", "2999-01-01T00:00:00Z"
-	now := &Team{Name: "T", Domain: "t.i", Members: []Member{{User: "renyi", Name: "Renyi", JoinedAt: then}, {User: "alexandra", Name: "Alexandra", JoinedAt: then}, {User: "dana", Name: "Dana", JoinedAt: then}},
+	now := &Team{Name: "T", Domain: "t.i", Whole: "9", Members: []Member{{User: "renyi", Name: "Renyi", JoinedAt: then}, {User: "alexandra", Name: "Alexandra", JoinedAt: then}, {User: "dana", Name: "Dana", JoinedAt: then}},
 		Left: []Member{{User: "alex", Name: "Alex", JoinedAt: then, LeftAt: left}}}
 	about := msg("dana", Note, Envelope{To: []string{"renyi", "alexandra"}, Body: "About Alex"})
 	same(t, as("renyi", about).TalkOf(about, "renyi", now), "g/alexandra,dana,renyi", "it does not turn up in front of the whole team")
@@ -338,7 +330,7 @@ func TestWhoLeftTookPartInWhatWasSaid(t *testing.T) {
 	same(t, as("renyi", about).TalkOf(about, "renyi", now), TeamTalk, "who had left by then has nothing to do with it")
 	same(t, now.Named("alex"), "Alex")
 	_, err := now.Find("Alex")
-	has(t, fmt.Sprint(err), "Alex is not on the team any more")
+	has(t, fmt.Sprint(err), "Alex is not here any more")
 	same(t, must[*Member](t)(now.Find("alexa")).User, "alexandra")
 	// Somebody new who is called what the username of the other was
 	now.Members = append(now.Members, Member{User: "alex2", Name: "Alex", JoinedAt: left})
@@ -351,7 +343,7 @@ func TestWhoLeftTookPartInWhatWasSaid(t *testing.T) {
 
 func TestWhoLeftBeforeThatWasNoted(t *testing.T) {
 	at := func(m *Msg, day string) *Msg { m.ReceivedAt = "2026-01-" + day + "T00:00:00Z"; return m }
-	three := &Team{Name: "T", Members: []Member{{User: "renyi", Name: "Renyi"}, {User: "alex", Name: "Alex"}, {User: "dana", Name: "Dana"}}}
+	three := &Team{Name: "T", Whole: "9", Members: []Member{{User: "renyi", Name: "Renyi"}, {User: "alex", Name: "Alex"}, {User: "dana", Name: "Dana"}}}
 	all := at(msg("dana", Note, Envelope{To: []string{"renyi", "alex", "mei"}, Body: "Hello"}), "01")
 	about := at(msg("dana", Note, Envelope{To: []string{"renyi", "alex"}, Body: "About Mei"}), "02")
 	last := at(msg("mei", Share, Envelope{Project: "p", Packet: packet("x")}), "03")
@@ -363,7 +355,7 @@ func TestWhoLeftBeforeThatWasNoted(t *testing.T) {
 func TestTakingBackWhatWasSaid(t *testing.T) {
 	a := assigned(Task{ID: api, Title: "API", Owner: "alex"})
 	theirs := msg("alex", Note, Envelope{To: []string{"renyi"}, Body: "x"})
-	f := &fakeServer{own: []map[string]any{stored(&a.Env, "s"), stored(&theirs.Env, "i")}}
+	f := &fakeServer{own: []map[string]any{stored(&a.Env, "s"), stored(&theirs.Env, "i")}, rooms: []Room{{ID: "p/p", Name: "p", Who: []string{"alex", "dana", "kim", "renyi"}}}}
 	b := renyi(t, f)
 	mine := must[*Envelope](t)(b.Say(t.Context(), Said{ID: NewID(Note), Talk: "p/p", Text: "Oops"}))
 	back := must[*Envelope](t)(b.Unsay(t.Context(), mine.ID))
@@ -379,21 +371,21 @@ func TestTakingBackWhatWasSaid(t *testing.T) {
 func TestInAGroupOnlyWhoIsMeantHasSomethingToDo(t *testing.T) {
 	f := &fakeServer{}
 	b := renyi(t, f)
-	if _, _, err := b.handoff(t.Context(), "dana", rest, "Check out", true, "none", From{}); err == nil || !strings.Contains(err.Error(), "There are none yet") {
-		t.Error("in front of the whole team, in a project that nobody knows:", err)
+	if _, _, err := b.handoff(t.Context(), "dana", rest, "Check out", true, "none", false, From{}); err == nil || !strings.Contains(err.Error(), "There are none yet") {
+		t.Error("in a project that nobody knows:", err)
 	}
-	must[string](t)(b.Begin(t.Context(), "Check out", true, nil))
-	e, _, err := b.handoff(t.Context(), "dana", rest, "Check out", true, "none", From{})
+	must[string](t)(b.Begin(t.Context(), "Check out", []string{"alex", "dana", "kim"}))
+	e, _, err := b.handoff(t.Context(), "dana", rest, "Check out", true, "none", false, From{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	same(t, []any{e.To, e.Cc, e.In, e.Project}, []any{[]string{"dana"}, []string{"alex", "kim"}, Everyone, "check-out"})
-	same(t, f.to[len(f.to)-1], []string{"dana", "alex", "kim", recordUser})
-	if _, _, err := b.handoff(t.Context(), "dana", rest, "", true, "none", From{}); err == nil || !strings.Contains(err.Error(), "which project") {
+	same(t, []any{e.To, e.Cc, e.In, e.Project}, []any{[]string{"dana"}, []string{"alex", "kim"}, f.rooms[0].ID, ""})
+	same(t, f.to[len(f.to)-1], []string{"dana", "alex", "kim"})
+	if _, _, err := b.handoff(t.Context(), "dana", rest, "", true, "none", false, From{}); err == nil || !strings.Contains(err.Error(), "which project") {
 		t.Error(err)
 	}
-	e, _, err = b.handoff(t.Context(), "dana", rest, "Check out", false, "none", From{})
+	e, _, err = b.handoff(t.Context(), "dana", rest, "Check out", false, "none", false, From{})
 	same(t, []any{err, e.To, e.Cc, e.In}, []any{nil, []string{"dana"}, []string(nil), ""}, "private unless it says so")
 	e = must[*Envelope](t)(b.tell(t.Context(), nil, "Check out", "It is live.", "", From{}))
-	same(t, []any{e.In, len(e.To), len(e.Mentions)}, []any{Everyone, 3, 0})
+	same(t, []any{e.In, len(e.To), len(e.Mentions)}, []any{f.rooms[0].ID, 3, 0})
 }

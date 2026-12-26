@@ -1,4 +1,4 @@
-// Baton lets a team's AI agents work together over a private mail server.
+// Baton lets people and their AI agents work together over a private mail server.
 package main
 
 import (
@@ -22,14 +22,14 @@ import (
 )
 
 // version is set when a release is built.
-var version = "0.3.0"
+var version = "0.4.0"
 
-const help = `Baton %s. Your team's AI tools hand each other work.
+const help = `Baton %s. You, the people you work with, and everybody's AI hand each other work.
 
 To send, ask or reply, tell your AI: "Send this to Alex." "Anything for me?"
 
 Usage: baton COMMAND        More about one: baton help COMMAND
-Not on a team yet? Open the link from your invite. To start a team: baton deploy
+Nobody here yet? Open the link from your invite. To run a server: baton deploy
 
 See it yourself
   baton open                 Open the conversations. "open browser" for the browser
@@ -38,49 +38,58 @@ See it yourself
   baton read ID              Show one message and everything said about it
   baton search WORDS         Find a message
   baton project [NAME]       Show one project, or list them all
-  baton team                 Show who is on the team
+  baton team                 Show who you know here
 
 Bring people in
-  baton invite NAME          Create a link to send them. Admins only
-  baton remove USER          Remove someone, or cancel their invite. Admins only. It asks first
+  baton invite NAME          Create a link to send them
+  baton remove USER          Cancel an invite. An admin can also remove a person. It asks first
 
 You and your devices
-  baton profile              Show or change what teammates see about you
+  baton profile              Show or change what others see about you
   baton notify [on | off]    Turn pop-ups on this computer on or off
   baton devices              List where you are signed in
   baton devices add          Create a link for another computer of yours
   baton devices remove ID    Sign that device out
 
-The team server
-  baton deploy               Start a team server on this computer, or update it
+The server
+  baton deploy               Start a server on this computer, or update it
 
 This computer
   baton clients              Choose the AI tools that Baton is set up in
   baton doctor               Check that everything works
   baton resend               Retry messages that failed to send
-  baton update               Update Baton here to the version of your team server
-  baton leave                Sign out and uninstall Baton here. You stay on the team. It asks first
+  baton update               Update Baton here to the version of your server
+  baton leave                Sign out and uninstall Baton here. Your account stays. It asks first
 `
 
 // more is what a command says about itself when its line above is not enough.
 var more = map[string]string{
-	"invite": `baton invite NAME          Create a link that brings someone into the team. It works once.
-                           Admins only. To cancel it: baton remove USER
+	"invite": `baton invite NAME          Create a link that lets someone use Baton. It works once.
+                           The two of you can write to each other then, and that is all:
+                           they see nobody else until somebody adds them to a project.
+                           To cancel it: baton remove USER
 
-  NAME                     Their full name, or a username such as alex
-  --role "Backend"         Their job, as teammates and their AI see it. It gives no permissions
+  NAME                     Their full name
+  --role "Backend"         Their job, as others and their AI see it. It gives no permissions
   --knows api,billing      What people can ask them about
-  --admin                  They may invite and remove people too
   --hours 48               Hours until the link expires (default 48, at most 720)
-  --again                  For someone who left the team. They get their old messages back.
-                           If an invite expired, invite again without this
+                           If an invite expired, invite again
+
+Only for admins, who run the server
+  NAME                     May also be the username they get, such as alex
+  --admin                  They may choose usernames and remove people too
+  --again                  For someone who was removed. They get their old messages back
 
 Example: baton invite "Alex Kim" --role Backend --knows api,billing`,
-	"profile": `baton profile              Show what teammates see about you, or change it
+	"profile": `baton profile              Show what others see about you, or change it
 
   --name "Alex Kim"        Your name
   --role "Backend"         What you do
   --knows api,billing      What people can ask you about`,
+	"team": `baton team                 Show who you know here: who invited you, whom you invited,
+                           and everyone in the same projects
+
+  --all                    Everyone on the server. Admins only`,
 	"notify": `baton notify               Say if pop-ups are on for this computer
 
   baton notify on          Turn them on, and show one
@@ -96,10 +105,10 @@ Example: baton invite "Alex Kim" --role Backend --knows api,billing`,
   baton devices remove ID  Sign that device out. Its name works too
   baton devices USER       List someone else's. Admins only`,
 	"revoke":   `baton revoke USER ID       Sign out one device of someone. Admins only. USER alone removes the person`,
-	"langmail": `baton langmail             General mail tools (Langmail MCP) for your team mailbox. An AI tool runs this, not you`,
-	"deploy": `baton deploy               Start a team server on this computer. It needs Docker.
+	"langmail": `baton langmail             General mail tools (Langmail MCP) for your Baton mailbox. An AI tool runs this, not you`,
+	"deploy": `baton deploy               Start a server on this computer. It needs Docker.
 
-  --team "Harbor"          What the team is called
+  --team "Harbor"          What the server is called
   --owner renyi            Your username. --name "Renyi" if they differ
   --domain team.example.com   A server with a domain, ports 80 and 443 open.
                            It gets its own certificate
@@ -172,7 +181,7 @@ func distance(a, b string) int {
 }
 
 type options struct {
-	yes, admin, again, print, help, version                                                bool
+	yes, admin, again, all, print, help, version                                           bool
 	dir, domain, url, mailDomain, team, owner, name, role, knows, device, clients, addTool string
 	port, hours                                                                            int
 	given                                                                                  map[string]bool
@@ -181,7 +190,7 @@ type options struct {
 func parse(args []string) (words []string, o options, err error) {
 	f := flag.NewFlagSet("baton", flag.ContinueOnError)
 	f.SetOutput(io.Discard)
-	for name, to := range map[string]*bool{"yes": &o.yes, "y": &o.yes, "admin": &o.admin, "again": &o.again, "print": &o.print, "help": &o.help, "h": &o.help, "version": &o.version, "v": &o.version} {
+	for name, to := range map[string]*bool{"yes": &o.yes, "y": &o.yes, "admin": &o.admin, "again": &o.again, "all": &o.all, "print": &o.print, "help": &o.help, "h": &o.help, "version": &o.version, "v": &o.version} {
 		f.BoolVar(to, name, false, "")
 	}
 	home, _ := os.UserHomeDir()
@@ -239,7 +248,7 @@ func ask(question string) string {
 
 const unchanged = "Nothing changed. Add --yes to do it without asking."
 
-// here is a warning for a team server that others cannot reach yet.
+// here is a warning for a server that others cannot reach yet.
 func here(url string) string {
 	if !client.IsLoopback(url) {
 		return ""
@@ -254,7 +263,7 @@ func run(ctx context.Context, cmd string, args []string, o options) error {
 		}
 		return ""
 	}
-	// Commands that need no team.
+	// Commands that need no account.
 	switch cmd {
 	case "mcp":
 		return client.ServeMCP(version)
@@ -304,7 +313,7 @@ func run(ctx context.Context, cmd string, args []string, o options) error {
 			say("\n%s\n\nPeople, mail and settings were kept. Everyone gets this version with: baton update%s", client.Headline(i.Team+" is up to date."), here(i.URL))
 			return nil
 		}
-		say("\n%s\n\nOpen this link to be its first member. Then invite the others from the page.\n\n%s\n\nIt works once, for 48 hours. No browser at hand? Paste this into a terminal instead:\n%s%s", client.Headline(i.Team+" is running."), i.Link, i.Unix, here(i.URL))
+		say("\n%s\n\nOpen this link to be its first member. Then invite others from the page.\n\n%s\n\nIt works once, for 48 hours. No browser at hand? Paste this into a terminal instead:\n%s%s", client.Headline(i.Team+" is running."), i.Link, i.Unix, here(i.URL))
 		return nil
 	case "doctor":
 		bad, err := client.Doctor(ctx, version, say)
@@ -403,6 +412,9 @@ func run(ctx context.Context, cmd string, args []string, o options) error {
 		return b.Resend(ctx, say)
 	case "team":
 		t, err := b.Team(ctx)
+		if o.all {
+			t, err = b.Everybody(ctx)
+		}
 		if err != nil {
 			return err
 		}
@@ -431,7 +443,7 @@ func run(ctx context.Context, cmd string, args []string, o options) error {
 	case "devices":
 		who := b.Me()
 		if arg(0) != "" {
-			m, err := b.Person(ctx, arg(0))
+			m, err := b.Anybody(ctx, arg(0))
 			if err != nil {
 				return err
 			}
@@ -467,11 +479,11 @@ func run(ctx context.Context, cmd string, args []string, o options) error {
 		if arg(0) == "" {
 			return usage("revoke USER [DEVICE-ID]")
 		}
-		m, err := b.Person(ctx, arg(0))
+		m, err := b.Anybody(ctx, arg(0))
 		if err != nil && arg(1) == "" {
 			// Someone who was invited and has not come yet.
 			var i struct{ Name string }
-			if !confirm(fmt.Sprintf("%s is not on the team. Cancel their invite?", arg(0)), o.yes) {
+			if !confirm(fmt.Sprintf("%s has not joined. Cancel their invite?", arg(0)), o.yes) {
 				say(unchanged)
 				return nil
 			}
@@ -486,7 +498,7 @@ func run(ctx context.Context, cmd string, args []string, o options) error {
 		path := "/api/members/" + m.User
 		if arg(1) != "" {
 			path += "/devices/" + arg(1)
-		} else if !confirm(fmt.Sprintf("Remove %s from the team and sign out all their devices? Their mail stays on the server.", m), o.yes) {
+		} else if !confirm(fmt.Sprintf("Remove %s from this server and sign out all their devices? Their mail stays on the server.", m), o.yes) {
 			say(unchanged)
 			return nil
 		}

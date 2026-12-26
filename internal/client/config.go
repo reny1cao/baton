@@ -62,7 +62,7 @@ type Config struct {
 
 func (c *Config) Quiet() bool { return c.Notify != nil && !*c.Notify }
 
-var ErrNotJoined = errors.New("This computer has not joined a team. Paste the line from your invite in a terminal.")
+var ErrNotJoined = errors.New("This computer has not joined Baton. Paste the line from your invite in a terminal.")
 
 func readJSON(path string, v any) error {
 	data, err := os.ReadFile(path)

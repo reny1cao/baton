@@ -206,7 +206,7 @@ func JoinTeam(ctx context.Context, o JoinOptions, say Printer) error {
 	if t, err := b.Team(ctx); err == nil {
 		name = firstWord(t.Named(j.User))
 	}
-	say("%s\n", Headline(fmt.Sprintf("You're on %s, %s.", j.Team, name)))
+	say("%s\n", Headline(fmt.Sprintf("You're in, %s.", name)))
 	tools, err := setUp(o.Tools, say)
 	if err != nil {
 		return err
@@ -219,7 +219,7 @@ func JoinTeam(ctx context.Context, o JoinOptions, say Printer) error {
 		say("")
 		TestPopup(say)
 	}
-	say("\n%s %s", bold("Restart "+tools+"."), `Then say: "Who is on my team?"`)
+	say("\n%s %s", bold("Restart "+tools+"."), `Then say: "Who do I know on Baton?"`)
 	say("%s", dim("To see it in a browser: "+CommandName()+" open. On your phone: "+CommandName()+" phone."))
 	return nil
 }
@@ -274,7 +274,7 @@ func SetUp(version string, say Printer) error {
 			return err
 		}
 		installCommand()
-		say("%s\n\nJoin a team:   open the link in your invite\nStart a team:  %s deploy --help", Headline("Baton "+version+" is here."), CommandName())
+		say("%s\n\nJoin somebody:  open the link in your invite\nRun a server:   %s deploy --help", Headline("Baton "+version+" is here."), CommandName())
 		return nil
 	}
 	before := each(Tools, (*Tool).starts)
@@ -315,7 +315,7 @@ func ShowTools(results []Result, say Printer) {
 
 // TestPopup: the person is looking at the terminal now, so this is the moment to find out that notifications are blocked.
 func TestPopup(say Printer) {
-	if Popup("Notifications are on", "You will see this when a teammate needs you.") {
+	if Popup("Notifications are on", "You will see this when somebody needs you.") {
 		say("A test notification should be on your screen now. %s", PopupHelp())
 	} else {
 		say("This computer cannot show notifications here. Get them on your phone: %s phone. Or ask your AI: \"Anything for me?\"", CommandName())
@@ -335,7 +335,7 @@ func newer(a, b string) bool {
 	return ok && ok2 && slices.Compare(x[:], y[:]) > 0
 }
 
-// PlatformFile is the name of the program for a system, as the team server and the releases offer it.
+// PlatformFile is the name of the program for a system, as the Baton server and the releases offer it.
 func PlatformFile(system, arch string) string {
 	name := "baton-" + system + "-" + arch
 	if system == "windows" {
@@ -375,7 +375,7 @@ func Checked(sums, name string, data []byte) error {
 	return fmt.Errorf("%s has no checksum in the list", name)
 }
 
-// Update gets the program the team server has, checks it and lets it put itself in place.
+// Update gets the program the Baton server has, checks it and lets it put itself in place.
 func Update(ctx context.Context, say Printer) error {
 	c, err := LoadConfig()
 	if err != nil {
@@ -387,7 +387,7 @@ func Update(ctx context.Context, say Printer) error {
 		return err
 	}
 	if now, err := os.ReadFile(program()); err == nil && Checked(string(sums), name, now) == nil {
-		say("You already have the version your team server has.")
+		say("You already have the version your Baton server has.")
 		return nil
 	}
 	data, err := Fetch(ctx, c.URL+"/dl/"+name)
@@ -459,7 +459,7 @@ func Leave(ctx context.Context, say Printer) error {
 	if err := removeHome(); err != nil {
 		return fmt.Errorf("%s could not be removed: %w", Home(), err)
 	}
-	say("Removed from this computer. Your messages are still on the team server.")
+	say("Removed from this computer. Your messages are still on the server.")
 	return nil
 }
 
@@ -587,7 +587,10 @@ func (b *Baton) show(ctx context.Context, what, arg string) (string, error) {
 	case what == "project" && arg == "":
 		return board.projectList(), nil
 	case what == "project":
-		p, err := board.known(arg, b.Me(), t)
+		board, p, err := b.known(ctx, board, arg)
+		if err == nil {
+			t, err = b.Team(ctx)
+		}
 		if err != nil {
 			return "", err
 		}
@@ -597,7 +600,7 @@ func (b *Baton) show(ctx context.Context, what, arg string) (string, error) {
 	return "", fmt.Errorf("Usage: baton %s …", what)
 }
 
-// List is the team as a person reads it, one teammate to a line.
+// List is these people as a person reads them, one to a line.
 func (t *Team) List(invited ...Invited) string {
 	wide := 0
 	for _, m := range t.Members {
@@ -635,11 +638,33 @@ type Invited struct {
 	Late       bool
 }
 
-// Invited lists them for admins. Anyone else, and a server from before this, gets nothing.
+// Invited lists those whom this person invited.
 func (b *Baton) Invited(ctx context.Context) []Invited {
 	var open struct{ Invites []Invited }
 	_ = b.Hub.Call(ctx, "GET", "/api/invites", nil, &open)
 	return open.Invites
+}
+
+// Everybody is all people on the server. Only an admin gets that.
+func (b *Baton) Everybody(ctx context.Context) (*Team, error) {
+	t, err := b.Team(ctx)
+	if err != nil {
+		return nil, err
+	}
+	all := *t
+	all.Members = nil
+	return &all, b.Hub.Call(ctx, "GET", "/api/members", nil, &all)
+}
+
+// Anybody is Person, and for an admin also somebody they do not know.
+func (b *Baton) Anybody(ctx context.Context, who string) (*Member, error) {
+	m, err := b.Person(ctx, who)
+	if err != nil {
+		if t, no := b.Everybody(ctx); no == nil {
+			return t.Find(who)
+		}
+	}
+	return m, err
 }
 
 // cells is how many columns a terminal needs: Chinese, Japanese and Korean letters take two.

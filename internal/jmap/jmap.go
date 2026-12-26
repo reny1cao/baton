@@ -64,7 +64,7 @@ type Client struct {
 
 // NoRedirects is how every request is made: a password never follows a redirect.
 func NoRedirects(*http.Request, []*http.Request) error {
-	return errors.New("the team server tried to send this elsewhere")
+	return errors.New("the Baton server tried to send this elsewhere")
 }
 
 // Unreachable explains a connection that failed, without the noise.
@@ -81,7 +81,7 @@ func Unreachable(base string, err error) error {
 	case strings.Contains(err.Error(), "certificate"):
 		why = " (its certificate is not accepted)"
 	}
-	return &Error{Type: "unreachable", Message: "Cannot reach the team server at " + base + why + "."}
+	return &Error{Type: "unreachable", Message: "Cannot reach the Baton server at " + base + why + "."}
 }
 
 func (c *Client) do(ctx context.Context, method, u, contentType string, body []byte, limit time.Duration) ([]byte, error) {
@@ -120,10 +120,10 @@ func (c *Client) once(ctx context.Context, method, u, contentType string, body [
 		return nil, Unreachable(c.Base, err)
 	}
 	if res.StatusCode == 401 || res.StatusCode == 403 {
-		return nil, &Error{Type: "auth", Message: "The team server rejected this device. Its access may have been revoked: ask an admin for a new invite."}
+		return nil, &Error{Type: "auth", Message: "The Baton server rejected this device. Its access may have been revoked: ask an admin for a new invite."}
 	}
 	if res.StatusCode/100 != 2 {
-		return nil, &Error{Type: fmt.Sprintf("http-%d", res.StatusCode), Message: fmt.Sprintf("The team server answered %d: %.300s", res.StatusCode, data)}
+		return nil, &Error{Type: fmt.Sprintf("http-%d", res.StatusCode), Message: fmt.Sprintf("The Baton server answered %d: %.300s", res.StatusCode, data)}
 	}
 	return data, nil
 }
@@ -157,7 +157,7 @@ func (c *Client) Session(ctx context.Context) (*Session, error) {
 		PrimaryAccounts map[string]string          `json:"primaryAccounts"`
 	}
 	if err := json.Unmarshal(data, &s); err != nil {
-		return nil, &Error{Type: "session", Message: "The address answers, but it is not a team server."}
+		return nil, &Error{Type: "session", Message: "The address answers, but it is not a Baton server."}
 	}
 	id := s.PrimaryAccounts[c.Using[1]]
 	for k := range s.Accounts {

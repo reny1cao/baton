@@ -1,5 +1,5 @@
 #!/bin/sh
-# Everything that can be checked here. With Docker running it also tests a real team server.
+# Everything that can be checked here. With Docker running it also tests a real Baton server.
 set -eu
 cd "$(dirname "$0")"
 # The gofmt of the Go version in go.mod. Another one may put spaces elsewhere.

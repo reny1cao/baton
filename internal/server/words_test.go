@@ -10,11 +10,11 @@ import (
 )
 
 // What only a program or a terminal is told, in English.
-var programs = []string{"zh", "%s", "%q is reserved.", "An invite lasts 1 to 720 hours.", "Give this device a name of at most 60 characters.", "That is not the JSON this expects.", "Say what to claim.", "Bad path.",
+var programs = []string{"zh", "%s", "%q is reserved.", "An invite lasts 1 to 720 hours.", "Give this device a name of at most 60 characters.", "That is not the JSON this expects.", "Say what to claim.", "This project has no id.", "This Baton is too old to know who is in which project. Get the new one with: baton update", "Bad path.",
 	"%q is taken by %s. Whoever joins with this invite gets that mailbox and reads everything in it. If it is for the same person, add --again. For someone else, pick another username."}
 
 // These are said through a name in the code.
-var also = []string{onlyHere}
+var also = []string{onlyHere, notInIt}
 
 // Every sentence the pages and notifications can say is there in Chinese, with the same things filled in.
 func TestEverySentenceIsInChinese(t *testing.T) {
@@ -34,7 +34,7 @@ func TestEverySentenceIsInChinese(t *testing.T) {
 	// What went wrong with something that a person did in a conversation is said to them as well.
 	inErrors := regexp.MustCompile(`(?:refuse\(\d+, |errors\.New\(|&Plain\{)` + sentence)
 	inPrograms := regexp.MustCompile(`\bt\('((?:[^'\\]|\\.)*)'`)
-	for f, how := range map[string][]*regexp.Regexp{"site.go": {inCode}, "push.go": {inCode, inErrors}, "hub.go": {inCode, inErrors}, "chat.go": {inCode, inErrors}, "../client/notice.go": {inCode, regexp.MustCompile(`"[a-z_]+": ` + sentence)}, "../client/chat.go": {inCode}, "../client/say.go": {inErrors}, "../client/baton.go": {regexp.MustCompile(`&Plain\{` + sentence)}, "site/app.js": {inPrograms}, "site/site.js": {inPrograms}} {
+	for f, how := range map[string][]*regexp.Regexp{"site.go": {inCode}, "push.go": {inCode, inErrors}, "circle.go": {inErrors}, "hub.go": {inCode, inErrors}, "chat.go": {inCode, inErrors}, "../client/notice.go": {inCode, regexp.MustCompile(`"[a-z_]+": ` + sentence)}, "../client/chat.go": {inCode}, "../client/say.go": {inErrors}, "../client/baton.go": {regexp.MustCompile(`&Plain\{` + sentence)}, "site/app.js": {inPrograms}, "site/site.js": {inPrograms}} {
 		data, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)

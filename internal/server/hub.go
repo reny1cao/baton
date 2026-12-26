@@ -1,11 +1,12 @@
-// Package server is the team's side: the hub, and the command that deploys it.
+// Package server is the server's side: the hub, and the command that deploys it.
 //
-// The hub is the one address a team shares. It trades invites for mailboxes,
-// serves the directory, the shared record and this program, and passes mail
-// requests through to Stalwart, which is never exposed itself.
+// The hub is the one address people share. It trades invites for mailboxes,
+// knows who is in which project, serves what was said there and this program,
+// and passes mail requests through to Stalwart, which is never exposed itself.
 package server
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -25,6 +26,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -61,6 +63,8 @@ type invite struct {
 	Use string `json:"use,omitempty"`
 	// Somebody looked at it and did not give it to anybody. It is not listed.
 	Shown bool `json:"shown,omitempty"`
+	// The project that it leads into.
+	Room string `json:"room,omitempty"`
 }
 
 // spent is an invite that was used, so that its page can say so.
@@ -77,8 +81,12 @@ type state struct {
 	Left    []client.Member `json:"left,omitempty"`
 	Invites []invite        `json:"invites"`
 	Spent   []spent         `json:"spent,omitempty"`
-	// The password for reading the team's shared record.
+	// The password for reading the record of what was said in projects.
 	Record string `json:"record,omitempty"`
+	// See circle.go.
+	Rooms []client.Room `json:"rooms,omitempty"`
+	Ties  []tied        `json:"ties,omitempty"`
+	Whole string        `json:"whole,omitempty"` // when it was no longer one team
 }
 
 type Options struct {
@@ -107,11 +115,13 @@ type Hub struct {
 	mail  *stalwart
 	proxy *httputil.ReverseProxy
 	http  *http.Client
-	files map[string][]byte // made at the start: installers, and the package that moves the first version over
-	shim  string
-	site  *site
-	push  *pusher
-	live  *live
+	// What was said in all projects.
+	record *client.Mailbox
+	files  map[string][]byte // made at the start: installers, and the package that moves the first version over
+	shim   string
+	site   *site
+	push   *pusher
+	live   *live
 	// Refuses what another website makes a browser send here.
 	sameSite *http.CrossOriginProtection
 
@@ -156,6 +166,7 @@ func NewHub(o Options) (*Hub, error) {
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("%s: %w", h.statePath(), err)
 	}
+	h.record = h.readsRecord()
 	if h.files, h.shim, err = downloads(o.PublicURL); err != nil {
 		return nil, err
 	}
@@ -263,6 +274,8 @@ type inviteRequest struct {
 	Open bool `json:"open"`
 	// It is only shown so far, and not given to anybody.
 	Shown bool `json:"shown"`
+	// The project that it leads into.
+	Room string `json:"room"`
 	// The member who asks. Empty: whoever runs the server.
 	by string
 	// For a link to oneself.
@@ -323,8 +336,15 @@ func (h *Hub) member(user string) *client.Member {
 // Invite returns the join link. The token is stored only as a hash and shown once.
 func (h *Hub) Invite(ctx context.Context, r inviteRequest) (string, error) {
 	user := strings.ToLower(r.User)
+	if m := h.is(r.by); m != nil && !m.Admin && user != m.User && r.Admin == nil && !r.Again && !r.Open {
+		// Only an admin chooses a username. For anybody else it says no more than who the link is for.
+		if r.Open = true; r.Name == nil && user != "" {
+			name := strings.ToUpper(user[:1]) + user[1:]
+			r.Name = &name
+		}
+	}
 	if r.Open {
-		user, r.Name, r.Admin, r.Again = openMark+strings.ToLower(rand.Text()[:8]), nil, nil, true
+		user, r.Admin, r.Again = openMark+strings.ToLower(rand.Text()[:8]), nil, true
 	} else if err := usernameProblem(user); err != nil {
 		return "", err
 	}
@@ -347,11 +367,15 @@ func (h *Hub) Invite(ctx context.Context, r inviteRequest) (string, error) {
 		// Asked here, where nobody can be removed in the meantime.
 		me := h.member(r.by)
 		if me == nil {
-			return "", refuse(403, "You are not on this team.")
+			return "", refuse(403, "You are not here any more.")
 		}
-		// Anyone may add a device of their own. Adding people takes an admin.
-		if !me.Admin && (user != me.User || r.Admin != nil && *r.Admin) {
-			return "", refuse(403, "Only a team admin can invite people.")
+		// Anyone may add a device of their own, and bring somebody new. Whoever gets a link with a
+		// username on it says nothing any more about who they are, so that takes an admin.
+		if !me.Admin && (user != me.User && !r.Open || r.Admin != nil && *r.Admin) {
+			return "", refuse(403, "Only an admin can choose a username for somebody.")
+		}
+		if r.Room != "" && (!r.Open || !h.room(r.Room).Has(me.User)) {
+			return "", refuse(404, notInIt)
 		}
 	}
 	who := client.Member{User: user, Name: strings.ToUpper(user[:1]) + user[1:], Knows: []string{}}
@@ -397,7 +421,7 @@ func (h *Hub) Invite(ctx context.Context, r inviteRequest) (string, error) {
 	}
 	h.state.Invites = append(h.state.Invites, invite{
 		Hash: sha(token), User: user, Name: who.Name, Role: who.Role, Knows: who.Knows, Admin: who.Admin,
-		ExpiresAt: time.Now().Add(time.Duration(r.Hours) * time.Hour).UTC().Format(time.RFC3339), By: r.by, Use: r.use, Shown: r.Shown && r.Open,
+		ExpiresAt: time.Now().Add(time.Duration(r.Hours) * time.Hour).UTC().Format(time.RFC3339), By: r.by, Use: r.use, Shown: r.Shown && r.Open, Room: r.Room,
 	})
 	// After the #, so the token never reaches a server log or a proxy.
 	return h.o.PublicURL + "/join#" + token, h.save()
@@ -463,13 +487,14 @@ func (h *Hub) join(ctx context.Context, token, device, name string) (map[string]
 	i := h.state.Invites[at]
 	h.mu.Unlock()
 	if i.open() {
-		if i.Name, err = short("Your name", name, 80); err != nil {
+		if name, err = short("Your name", name, 80); err != nil {
 			return nil, err
 		}
+		i.Name = firstOf(name, i.Name)
 		if i.Name == "" {
 			return nil, refuse(400, "Open this link in a browser first, and write your name there.")
 		}
-		if i.User, err = h.newUser(ctx, i.Name); err != nil {
+		if i.User, err = h.newUser(ctx, i.Name, i); err != nil {
 			return nil, err
 		}
 	}
@@ -497,9 +522,11 @@ func (h *Hub) join(ctx context.Context, token, device, name string) (map[string]
 			go h.push.joined(i.By, who.User, who.Name)
 		}
 	}
+	h.greet(i, i.User)
 	h.arrivals++
 	close(h.arrived)
 	h.arrived = make(chan struct{})
+	h.live.wake()
 	return map[string]string{"device": id, "user": i.User, "address": i.User + "@" + h.o.Domain, "password": password, "url": h.o.PublicURL, "team": h.state.Team}, h.save()
 }
 
@@ -522,7 +549,11 @@ func (h *Hub) setUpRecord(ctx context.Context) error {
 		return err
 	}
 	h.state.Record = password
+	h.record = h.readsRecord()
 	return h.save()
+}
+func (h *Hub) readsRecord() *client.Mailbox {
+	return client.Record(&jmap.Client{Base: h.o.StalwartURL, Auth: h.recordAuth(), Using: jmap.MailUsing, HTTP: &http.Client{CheckRedirect: jmap.NoRedirects}}, recordUser+"@"+h.o.Domain)
 }
 func (h *Hub) recordAuth() string {
 	return jmap.Basic(recordUser+"@"+h.o.Domain, h.state.Record)
@@ -591,7 +622,7 @@ func (h *Hub) who(r *http.Request) (*client.Member, error) {
 	defer h.mu.Unlock()
 	m := h.member(l.user)
 	if m == nil {
-		return nil, refuse(403, "You are not on this team.")
+		return nil, refuse(403, "You are not here any more.")
 	}
 	if page := r.Header.Get("Baton-Me"); page != "" && page != m.User {
 		return nil, refuse(401, "Not signed in.") // somebody else signed in since this page was opened
@@ -687,15 +718,45 @@ func (h *Hub) api(w http.ResponseWriter, r *http.Request) (any, error) {
 	case "GET /api/team":
 		h.mu.Lock()
 		defer h.mu.Unlock()
-		t := struct {
+		return struct {
 			client.Team
 			// Where the first version of Baton looks for a newer one.
 			Program string `json:"program"`
-		}{client.Team{Name: h.state.Team, Domain: h.o.Domain, Members: slices.Clone(h.state.Members), Left: slices.Clone(h.state.Left), Version: h.o.Version}, h.shim}
-		if h.state.Record != "" {
-			t.Record = "/team"
+		}{*h.sees(me.User), h.shim}, nil
+	case "GET /api/members":
+		// Whoever runs the server can remove anybody, and has to know what they are called for that.
+		if !me.Admin {
+			return nil, refuse(403, "Only an admin can manage other people.")
 		}
-		return t, nil
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return map[string]any{"members": slices.Clone(h.state.Members)}, nil
+	case "GET /api/past":
+		q := r.URL.Query()
+		n, _ := strconv.Atoi(q.Get("n"))
+		all, err := h.past(r.Context(), me.User)
+		if err != nil {
+			return nil, refused(err)
+		}
+		return client.After(all, n, q.Get("mark")), nil
+	case "POST /api/rooms":
+		var b client.Room
+		if err := readBody(&b); err != nil {
+			return nil, err
+		}
+		return map[string]bool{"ok": true}, h.begin(me.User, b)
+	case "POST /api/rooms/add", "POST /api/rooms/leave":
+		var b struct {
+			ID  string
+			Who []string
+		}
+		if err := readBody(&b); err != nil {
+			return nil, err
+		}
+		if route == "POST /api/rooms/leave" {
+			return map[string]bool{"ok": true}, h.quit(me.User, b.ID)
+		}
+		return map[string]bool{"ok": true}, h.add(me.User, b.ID, b.Who)
 	case "GET /api/now":
 		return h.now(r, me)
 	case "PATCH /api/me":
@@ -755,11 +816,8 @@ func (h *Hub) api(w http.ResponseWriter, r *http.Request) (any, error) {
 		}
 		return map[string]bool{"ok": true}, h.save()
 	case "GET /api/invites":
-		if !me.Admin {
-			return nil, refuse(403, "Only a team admin can manage other people.")
-		}
 		list := []map[string]any{}
-		for _, i := range h.pending() { // never with the hash
+		for _, i := range h.pending(me) { // never with the hash
 			list = append(list, map[string]any{"user": i.User, "name": firstOf(i.Name, "whoever gets the link"), "late": i.Late})
 		}
 		return map[string]any{"invites": list}, nil
@@ -777,15 +835,12 @@ func (h *Hub) api(w http.ResponseWriter, r *http.Request) (any, error) {
 		return out, err
 	}
 	if user, ok := strings.CutPrefix(route, "DELETE /api/invites/"); ok {
-		if !me.Admin {
-			return nil, refuse(403, "Only a team admin can manage other people.")
-		}
-		return h.cancel(user)
+		return h.cancel(me, user)
 	}
 	if parts := strings.Split(path, "/"); len(parts) >= 4 && parts[2] == "members" && parts[3] != "" {
 		user := parts[3]
 		if !me.Admin && user != me.User {
-			return nil, refuse(403, "Only a team admin can manage other people.")
+			return nil, refuse(403, "Only an admin can manage other people.")
 		}
 		devices := len(parts) >= 5 && parts[4] == "devices"
 		switch {
@@ -810,10 +865,10 @@ func (h *Hub) edit(me *client.Member, name, role *string, knows *[]string) error
 	defer h.mu.Unlock()
 	m := h.member(me.User)
 	if m == nil {
-		return refuse(403, "You are not on this team.")
+		return refuse(403, "You are not here any more.")
 	}
 	if me.Name != m.Name {
-		if err := h.oneOf(me.Name, me.User); err != nil {
+		if err := h.oneOf(me.Name, me.User, h.knows(me.User)); err != nil {
 			return err
 		}
 	}
@@ -821,23 +876,31 @@ func (h *Hub) edit(me *client.Member, name, role *string, knows *[]string) error
 	return h.save()
 }
 
-const onlyHere = "Only the computer that runs this team server can reach it for now. To let phones and teammates in, run deploy there again with --domain or --url."
+const onlyHere = "Only the computer that runs this server can reach it for now. To let phones and other people in, run deploy there again with --domain or --url."
 
-// oneOf refuses a name that somebody else has. It needs h.mu.
-func (h *Hub) oneOf(name, user string) error {
-	if slices.ContainsFunc(h.state.Members, func(m client.Member) bool { return m.User != user && strings.EqualFold(m.Name, name) }) {
-		return refuse(409, "There is a %s on the team already. Add something to your name, so that people can tell you apart.", name)
+// oneOf refuses a name that one of these people has. It needs h.mu.
+func (h *Hub) oneOf(name, user string, among map[string]bool) error {
+	if slices.ContainsFunc(h.state.Members, func(m client.Member) bool {
+		return m.User != user && among[m.User] && strings.EqualFold(m.Name, name)
+	}) {
+		return refuse(409, "Somebody you know here is called %s already. Add something to your name, so that people can tell you apart.", name)
 	}
 	return nil
 }
 
 // newUser is a username for somebody new, that belongs to nobody and never did.
-func (h *Hub) newUser(ctx context.Context, name string) (string, error) {
+func (h *Hub) newUser(ctx context.Context, name string, i invite) (string, error) {
 	h.mu.Lock()
-	err := h.oneOf(name, "")
+	known := h.knows(i.By)
+	if r := h.room(i.Room); r.Has(i.By) {
+		for _, u := range r.Who {
+			known[u] = true
+		}
+	}
+	err := h.oneOf(name, "", known)
 	h.mu.Unlock()
 	if err != nil {
-		return "", refuse(409, "There is a %s on the team already. If that is you, add this device from the menu where you are signed in, or ask a team admin for a link of your own. If not, add something to your name.", name)
+		return "", refuse(409, "There is a %s here already. If that is you, add this device from the menu where you are signed in. If not, add something to your name.", name)
 	}
 	try := usernamesFor(name)
 	last := firstOf(append(try, "member")...)
@@ -862,12 +925,93 @@ func (h *Hub) newUser(ctx context.Context, name string) (string, error) {
 	return "", refuse(409, "Baton found no free username for that name. Try it with a last name.")
 }
 
-// pending are the invites of people who are not on the team yet.
-func (h *Hub) pending() (out []openInvite) {
+// greet needs h.mu. Somebody came with an invite, and now knows whoever made it. One that whoever
+// runs the server made there is from the admins.
+func (h *Hub) greet(i invite, user string) {
+	if i.By != "" {
+		h.tie(i.By, user)
+	} else {
+		for _, m := range h.state.Members {
+			if m.Admin {
+				h.tie(m.User, user)
+			}
+		}
+	}
+	if r := h.room(i.Room); r.Has(i.By) {
+		h.enter(r, user)
+	}
+}
+
+// accept is an invite in the hands of somebody who is here already.
+func (h *Hub) accept(token string, me *client.Member) error {
+	h.joins.Lock()
+	defer h.joins.Unlock()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	at := slices.IndexFunc(h.state.Invites, func(i invite) bool { return i.Hash == sha(token) && !expired(i) })
+	if at < 0 {
+		return refuse(403, "This invite has expired, or a newer one replaced it. Ask for a new one.")
+	}
+	i := h.state.Invites[at]
+	h.state.Invites = slices.Delete(h.state.Invites, at, at+1)
+	h.state.Spent = append(h.state.Spent, spent{i.Hash, me.User, i.By})
+	h.greet(i, me.User)
+	return h.changed()
+}
+
+// is gives what is known of somebody now, or nil.
+func (h *Hub) is(user string) *client.Member {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if m := h.member(user); m != nil {
+		m := *m
+		return &m
+	}
+	return nil
+}
+
+// called is the name of somebody, for whoever holds a link from them and knows nobody here.
+func (h *Hub) called(user string) string {
+	if m := h.is(user); m != nil {
+		return m.Name
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if i := slices.IndexFunc(h.state.Left, func(m client.Member) bool { return m.User == user }); i >= 0 {
+		return h.state.Left[i].Name
+	}
+	return ""
+}
+
+// keeper is the name of whoever runs this server: the first admin.
+func (h *Hub) keeper() string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if i := slices.IndexFunc(h.state.Members, func(m client.Member) bool { return m.Admin }); i >= 0 {
+		return h.state.Members[i].Name
+	}
+	return ""
+}
+
+// leads is the conversation that an invite leads to.
+func (h *Hub) leads(i invite) string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	switch {
+	case h.room(i.Room).Has(i.By):
+		return place(i.Room)
+	case i.By != i.User && h.member(i.By) != nil:
+		return place(i.By)
+	}
+	return "/"
+}
+
+// pending are the invites that nobody has used yet: one's own, and for an admin those of everybody.
+func (h *Hub) pending(me *client.Member) (out []openInvite) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for _, i := range h.state.Invites {
-		if h.member(i.User) == nil && !longGone(i) && !i.Shown {
+		if h.member(i.User) == nil && !longGone(i) && !i.Shown && (me.Admin || i.By == me.User) {
 			out = append(out, openInvite{i, expired(i)})
 		}
 	}
@@ -875,13 +1019,13 @@ func (h *Hub) pending() (out []openInvite) {
 }
 
 // cancel takes back an invite that nobody has used yet.
-func (h *Hub) cancel(user string) (any, error) {
+func (h *Hub) cancel(me *client.Member, user string) (any, error) {
 	// An invite that is being used at this moment is no longer open.
 	h.joins.Lock()
 	defer h.joins.Unlock()
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	at := slices.IndexFunc(h.state.Invites, func(i invite) bool { return i.User == user && h.member(user) == nil })
+	at := slices.IndexFunc(h.state.Invites, func(i invite) bool { return i.User == user && h.member(user) == nil && (me.Admin || i.By == me.User) })
 	if at < 0 {
 		return nil, refuse(404, "Not found.")
 	}
@@ -938,6 +1082,10 @@ func (h *Hub) signOut(ctx context.Context, user, device string) (any, error) {
 			h.state.Left = append(h.state.Left, gone)
 		}
 		h.state.Members = slices.DeleteFunc(h.state.Members, func(m client.Member) bool { return m.User == user })
+		for i := range h.state.Rooms {
+			h.part(&h.state.Rooms[i], user)
+		}
+		h.live.wake()
 		// The invites they made go with them. Whoever should still come gets one from someone who is here.
 		h.state.Invites = slices.DeleteFunc(h.state.Invites, func(i invite) bool { return i.User == user || i.By == user })
 	}
@@ -980,6 +1128,26 @@ func (h *Hub) pass(w http.ResponseWriter, r *http.Request, user string) error {
 	if !known {
 		return refuse(401, "Not signed in.")
 	}
+	if asksMail(r) {
+		if r.Header.Get("Content-Encoding") != "" {
+			return refuse(400, "The request did not arrive whole.")
+		}
+		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 40<<20))
+		if err != nil {
+			return refuse(400, "The request did not arrive whole.")
+		}
+		body, no, err := h.gate(r.Context(), user, r.Header.Get("Authorization"), body)
+		if err != nil {
+			return err
+		}
+		if no != nil {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write(no.answered())
+			return nil
+		}
+		r.Body, r.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
+		r.Header.Set("Content-Length", strconv.Itoa(len(body)))
+	}
 	h.proxy.ServeHTTP(w, r.WithContext(ctx))
 	return nil
 }
@@ -1006,7 +1174,8 @@ func (h *Hub) atComputer(user string) bool {
 }
 
 func isMail(path string) bool {
-	return path == "/jmap" || strings.HasPrefix(path, "/jmap/") || path == "/.well-known/jmap"
+	// Not what comes over a socket: nobody could look at that, see gate.
+	return (path == "/jmap" || strings.HasPrefix(path, "/jmap/") || path == "/.well-known/jmap") && !strings.HasPrefix(path, "/jmap/ws")
 }
 
 var climbs = regexp.MustCompile(`(?i)%2e|%2f|%5c|/\.\.?(?:/|$)|//|\\`)
@@ -1029,20 +1198,25 @@ func (h *Hub) handle(w http.ResponseWriter, r *http.Request) error {
 		return h.pass(w, r, name)
 	}
 	if rest, ok := strings.CutPrefix(path, "/team"); ok && isMail(rest) {
+		// Where versions before 0.4 read what was said in every project
+		return refuse(410, "This Baton is too old to know who is in which project. Get the new one with: baton update")
+	}
+	if r.Method == "POST" && path == "/api/upload" {
+		return h.upload(w, r)
+	}
+	if path == "/api/past/file" && r.Method == "GET" {
 		me, err := h.who(r)
 		if err != nil {
 			return err
 		}
-		h.mu.Lock()
-		auth := h.recordAuth()
-		h.mu.Unlock()
-		r = r.Clone(r.Context())
-		r.URL.Path, r.URL.RawPath = rest, ""
-		r.Header.Set("Authorization", auth)
-		return h.pass(w, r, me.User)
-	}
-	if r.Method == "POST" && path == "/api/upload" {
-		return h.upload(w, r)
+		data, err := h.kept(r.Context(), me.User, r.URL.Query().Get("id"), r.URL.Query().Get("blob"))
+		if err != nil {
+			return err
+		}
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = w.Write(data)
+		return nil
 	}
 	if strings.HasPrefix(path, "/api/") {
 		body, err := h.api(w, r)

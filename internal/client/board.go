@@ -58,7 +58,7 @@ func (t *TaskNow) involved() []string {
 }
 
 type Project struct {
-	ID     string // its Slug, or the message that opened it for a few people
+	ID     string // see ProjectOf
 	Name   string
 	Shares []*Msg
 	Tasks  []*TaskNow
@@ -93,6 +93,10 @@ type Board struct {
 	// When others are first and last heard of, by who is in a conversation, see strangers.
 	mu    sync.Mutex
 	there map[string]map[string][2]string
+	// The projects that this person is in, by the id of their conversation.
+	rooms map[string]*Room
+	// What the Baton server has of them, by the id of the message.
+	past map[string]bool
 }
 
 // pickReviewer picks a reviewer who is not the owner: whoever has the fewest
@@ -110,8 +114,11 @@ func pickReviewer(owner string, people []string, load map[string]int) string {
 	return best
 }
 
-func newBoard(input []*Msg) *Board {
-	b := &Board{ByID: map[string]*Msg{}, Tasks: map[string]*TaskNow{}, Projects: map[string]*Project{}, answered: map[string]bool{}, taken: map[string]*Msg{}, declined: map[string][]string{}, withdrawn: map[string]*Msg{}, replied: map[string][]string{}, typed: map[string][]string{}, settled: map[string][]string{}, unblocked: map[string][]*TaskNow{}, early: map[string][]*Msg{}, there: map[string]map[string][2]string{}}
+func newBoard(input []*Msg, rooms ...Room) *Board {
+	b := &Board{ByID: map[string]*Msg{}, Tasks: map[string]*TaskNow{}, Projects: map[string]*Project{}, answered: map[string]bool{}, taken: map[string]*Msg{}, declined: map[string][]string{}, withdrawn: map[string]*Msg{}, replied: map[string][]string{}, typed: map[string][]string{}, settled: map[string][]string{}, unblocked: map[string][]*TaskNow{}, early: map[string][]*Msg{}, there: map[string]map[string][2]string{}, rooms: map[string]*Room{}}
+	for i := range rooms {
+		b.rooms[rooms[i].ID] = &rooms[i]
+	}
 	// The first message to use an id keeps it, so nobody can replace or replay another's.
 	for _, m := range slices.SortedFunc(slices.Values(input), byTime(func(m *Msg) string { return m.ReceivedAt })) {
 		if b.ByID[m.Env.ID] == nil {
@@ -140,6 +147,11 @@ func newBoard(input []*Msg) *Board {
 		// Only verified teammates change shared state, and what was taken back changes nothing.
 		if m.From != "" && !b.Blank(m) {
 			b.apply(m)
+		}
+	}
+	for _, r := range rooms {
+		if r.ID != TeamTalk {
+			b.project(projectOf(r.ID))
 		}
 	}
 	return b
@@ -172,12 +184,12 @@ func byTime(at func(*Msg) string) func(a, b *Msg) int {
 	}
 }
 
-// ProjectOf is the project that a message belongs to, by its Slug. One among a few people goes by
-// the message that opened it: only that has its name, so that nobody else hears of it, and it may
-// be called like another one.
+// ProjectOf is the project that a message belongs to: the message that opened it, or its Slug if it
+// is from before 0.4. Messages do not have the name, so that nobody else hears of it, and it may be
+// called like another one.
 func (b *Board) ProjectOf(m *Msg) string {
-	if o := b.ByID[m.Env.In]; o != nil && o.Env.Opens != nil && m.Env.In != Everyone {
-		return o.Env.ID
+	if in := m.Env.In; in != "" && in != Everyone {
+		return in
 	}
 	return m.Env.Project
 }
@@ -189,8 +201,8 @@ func (b *Board) project(id string) *Project {
 	p := b.Projects[id]
 	if p == nil {
 		p = &Project{ID: id, Name: id}
-		if o := b.ByID[id]; o != nil && o.Env.Opens != nil {
-			p.Name = oneLine(o.Env.Opens.Name)
+		if r := cmp.Or(b.rooms["p/"+id], b.rooms[id]); r != nil {
+			p.Name = oneLine(r.Name)
 		}
 		b.Projects[id] = p
 		b.projects = append(b.projects, p)

@@ -75,7 +75,7 @@ type line struct {
 	ID    string     `json:"id"`
 	C     string     `json:"c"`
 	F     string     `json:"f"`
-	N     string     `json:"n,omitempty"` // of somebody who is not on the team
+	N     string     `json:"n,omitempty"` // of somebody who is not here any more
 	AI    bool       `json:"ai,omitempty"`
 	T     int64      `json:"t"`
 	X     string     `json:"x"`           // the words, to copy and to search
@@ -122,6 +122,8 @@ type news struct {
 	People []person `json:"people,omitempty"`
 	Chats  []chat   `json:"chats,omitempty"`
 	Msgs   []line   `json:"msgs"`
+	// Conversations that this person is not in any more.
+	Gone []string `json:"gone,omitempty"`
 	// Who did not get what was just sent, though others did.
 	Missed string `json:"missed,omitempty"`
 }
@@ -138,10 +140,9 @@ type looking struct {
 }
 
 func (h *Hub) conversations(v *view, b *client.Board) *looking {
-	l := &looking{Hub: h, v: v, b: b, team: h.team(), hues: map[string]int{}}
+	l := &looking{Hub: h, v: v, b: b, team: h.circle(v.Me.User), hues: map[string]int{}}
 	l.talks = b.Talks(v.Me.User, l.team)
 	// People have the first colours and projects the last, so that few look alike.
-	// What the whole team is in has the same for everybody, whatever else each of them has.
 	groups := slices.DeleteFunc(slices.Clone(l.talks), func(x *client.Talk) bool { return x.Kind != client.Group || !strings.HasPrefix(x.ID, "p/") })
 	began := func(x *client.Talk) string {
 		if x.Opened == "" && len(x.Msgs) > 0 {
@@ -161,7 +162,7 @@ func (h *Hub) conversations(v *view, b *client.Board) *looking {
 	has := func(id string) bool {
 		return slices.ContainsFunc(l.talks, func(x *client.Talk) bool { return x.ID == id })
 	}
-	// One can write to everybody on the team before anything was said.
+	// One can write to everybody one knows before anything was said.
 	for _, m := range l.team.Members {
 		if m.User != v.Me.User && !has(m.User) {
 			l.talks = append(l.talks, &client.Talk{ID: m.User, Kind: client.Person, Who: []string{m.User, v.Me.User}})
@@ -208,11 +209,8 @@ func (l *looking) chat(x *client.Talk) chat {
 				}
 			}
 		}
-		if x.Who == nil {
-			c.Who = each(l.team.Members, func(m client.Member) string { return m.User })
-		} else { // whoever left gets nothing more of it
-			c.Who = slices.DeleteFunc(slices.Clone(x.Who), func(u string) bool { return l.v.color(u) == 8 })
-		}
+		// Whoever left gets nothing more of it
+		c.Who = slices.DeleteFunc(slices.Clone(x.Who), func(u string) bool { return l.v.color(u) == 8 })
 	}
 	if at, err := time.Parse(time.RFC3339, x.Opened); err == nil {
 		c.T = at.UnixMilli()
@@ -603,6 +601,12 @@ func (l *looking) since(t *tab) (n news, id int) {
 	if _, _, changed := t.news("people", l.people()); changed {
 		n.People = l.people()
 	}
+	for key, was := range t.told {
+		if id, ok := strings.CutPrefix(key, "c "); ok && was != "" && l.talk(id) == nil {
+			t.sent[len(t.sent)-1].was[key], t.told[key] = was, ""
+			n.Gone = append(n.Gone, id)
+		}
+	}
 	for _, x := range l.talks {
 		c, from := l.chat(x), max(0, len(x.Msgs)-recent)
 		_, known, changed := t.news("c "+x.ID, c)
@@ -614,6 +618,9 @@ func (l *looking) since(t *tab) (n news, id int) {
 		} else {
 			more := from > 0
 			c.More = &more
+			for _, m := range x.Msgs[from:] { // the page forgot these when this person left
+				delete(t.told, m.Env.ID)
+			}
 		}
 		if changed {
 			n.Chats = append(n.Chats, c)
@@ -681,6 +688,10 @@ func refused(err error) error {
 		return refuse(401, "Not signed in.")
 	case jmap.Is(err, "unreachable") || jmap.Is(err, "http-502") || jmap.Is(err, "http-503") || jmap.Is(err, "http-504"):
 		return refuse(502, "The mail server is not running.")
+	case jmap.Is(err, "forbidden"):
+		return refuse(403, "Somebody this is for cannot be reached any more, or is not somebody you know. Nothing was sent.")
+	case jmap.Is(err, "moved"):
+		return refuse(409, "Somebody came or left a moment ago, so nothing was sent. Send it again.")
 	}
 	return err
 }
@@ -727,8 +738,8 @@ func (h *Hub) events(w http.ResponseWriter, r *http.Request, v *view, b *client.
 		}
 		h.mu.Lock()
 		arrived := h.arrived
-		v.people = slices.Clone(h.state.Members)
 		h.mu.Unlock()
+		v.people, v.hues = h.circle(v.Me.User).Members, h.hues()
 		l := h.conversations(v, board)
 		l.note(false, "")
 		say := "event: here\ndata: 1\n\n"
@@ -797,7 +808,7 @@ type saying struct {
 // chatAPI answers what the page asks for a person's conversations. It is nil, nil when this is something else.
 func (h *Hub) chatAPI(r *http.Request, me *client.Member, readBody func(any) error) (any, error) {
 	route, q := r.Method+" "+r.URL.Path, r.URL.Query()
-	if !slices.Contains([]string{"GET /api/chat", "POST /api/send", "POST /api/seen", "POST /api/unsay", "GET /api/files", "GET /api/find", "GET /api/who", "POST /api/got", "POST /api/project", "GET /api/open", "POST /api/missed"}, route) {
+	if !slices.Contains([]string{"GET /api/chat", "POST /api/send", "POST /api/seen", "POST /api/unsay", "GET /api/files", "GET /api/find", "GET /api/who", "POST /api/got", "POST /api/project", "POST /api/project/add", "POST /api/project/leave", "GET /api/open", "POST /api/missed"}, route) {
 		return nil, nil
 	}
 	ctx, v := r.Context(), h.view(r, me)
@@ -1018,14 +1029,22 @@ func (h *Hub) chatAPI(r *http.Request, me *client.Member, readBody func(any) err
 		return map[string]bool{"ok": true}, nil
 	}
 	var s struct {
+		ID   string // of the project, when there is one already
 		Name string
-		All  bool // the whole team, including anyone who joins later
 		Who  []string
 	}
 	if err := readBody(&s); err != nil {
 		return nil, err
 	}
-	id, err := b.Begin(ctx, s.Name, s.All, s.Who)
+	if route == "POST /api/project/leave" {
+		return map[string]bool{"ok": true}, h.quit(me.User, s.ID)
+	}
+	id := s.ID
+	if route == "POST /api/project/add" {
+		err = h.add(me.User, id, s.Who)
+	} else {
+		id, err = b.Begin(ctx, s.Name, s.Who)
+	}
 	if err = refused(err); err != nil {
 		return nil, plain(err)
 	}
@@ -1036,7 +1055,7 @@ func (h *Hub) chatAPI(r *http.Request, me *client.Member, readBody func(any) err
 	if x := l.talk(id); x != nil {
 		return map[string]any{"id": id, "chats": []chat{l.chat(x)}}, nil
 	}
-	return nil, refuse(500, "Something went wrong on the team server.")
+	return nil, refuse(500, "Something went wrong on the server.")
 }
 
 // with adds what was new to this person and more than their pages are told of. Whoever comes back
@@ -1108,7 +1127,7 @@ func (h *Hub) upload(w http.ResponseWriter, r *http.Request) error {
 		return refuse(413, "The files are over 20 MB together. Share a link instead. Nothing was sent.")
 	}
 	_ = c.SetReadDeadline(time.Time{})
-	me, err := h.who(r) // it may have taken long, and they may have left the team since
+	me, err := h.who(r) // it may have taken long, and they may have been removed since
 	if err != nil {
 		return err
 	}
@@ -1172,7 +1191,7 @@ func (h *Hub) app(w http.ResponseWriter, r *http.Request, v *view, b *client.Bat
 		}
 	}
 	data, err := json.Marshal(map[string]any{
-		"me": v.Me.User, "admin": v.Me.Admin, "team": v.Team, "lang": map[string]string{"zh": "zh-CN"}[v.Lang], "words": words,
+		"me": v.Me.User, "lang": map[string]string{"zh": "zh-CN"}[v.Lang], "words": words,
 		"now": time.Now().UnixMilli(), "tab": tab, "news": n, "open": open, "push": v.Push, "computers": len(have), "version": h.site.mark,
 	})
 	if err != nil {

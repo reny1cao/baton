@@ -14,10 +14,10 @@ import (
 	. "github.com/reny1cao/baton/internal/wire"
 )
 
-// A Mailbox reads mail into messages and sends new ones. There are two: this
-// person's own, and the team's shared record, which can only be read.
+// A Mailbox reads mail into messages and sends new ones. Besides those of people there is
+// the record of what was said in all projects, which only the Baton server reads.
 
-const cacheVersion = 4
+const cacheVersion = 5
 
 // doneKeyword marks a handoff the person has dealt with, on all their computers.
 const doneKeyword = "baton-done"
@@ -323,8 +323,12 @@ func (b *Mailbox) save() {
 	if b.path == "" {
 		return // a browser's visit
 	}
-	data, _ := json.Marshal(mailCache{cacheVersion, b.address, b.state, b.list()})
-	_ = writePrivate(b.path, data)
+	_ = writeCache(b.path, &mailCache{cacheVersion, b.address, b.state, b.list()})
+}
+
+func writeCache(path string, c *mailCache) error {
+	data, _ := json.Marshal(c)
+	return writePrivate(path, data)
 }
 
 type attachment struct {
@@ -333,9 +337,9 @@ type attachment struct {
 	blob       string // instead of data: a file that is on the server already
 }
 
-// Send puts a message in Sent and hands it to the server in one request. also
-// lists mailboxes that get a copy without being named in it.
-func (b *Mailbox) Send(ctx context.Context, env *Envelope, files []attachment, also ...string) error {
+// Send puts a message in Sent and hands it to the server in one request. The Baton server
+// adds the record to what is said in a project, and refuses what is for somebody unknown.
+func (b *Mailbox) Send(ctx context.Context, env *Envelope, files []attachment) error {
 	b.mu.Lock()
 	err := b.setup(ctx)
 	b.mu.Unlock()
@@ -385,7 +389,6 @@ func (b *Mailbox) Send(ctx context.Context, env *Envelope, files []attachment, a
 		mail["cc"] = address(env.Cc)
 	}
 	type refusal struct{ Type, Description string }
-	also = slices.Concat(env.Cc, also)
 	var made struct {
 		Created    map[string]struct{ ID string }
 		NotCreated map[string]refusal
@@ -401,7 +404,7 @@ func (b *Mailbox) Send(ctx context.Context, env *Envelope, files []attachment, a
 		jmap.Call{Method: "Email/set", Args: map[string]any{"create": map[string]any{"m": mail}}, Out: &made},
 		jmap.Call{Method: "EmailSubmission/set", Args: map[string]any{
 			"create": map[string]any{"s": map[string]any{"identityId": b.identity, "emailId": "#m", "envelope": map[string]any{
-				"mailFrom": map[string]any{"email": b.address}, "rcptTo": address(slices.Concat(env.To, also)),
+				"mailFrom": map[string]any{"email": b.address}, "rcptTo": address(slices.Concat(env.To, env.Cc)),
 			}}},
 			"onSuccessUpdateEmail": map[string]any{"#s": map[string]any{"mailboxIds/" + f.drafts: nil, "mailboxIds/" + f.sent: true, "keywords/$draft": nil}},
 		}, Out: &sent},
@@ -414,6 +417,10 @@ func (b *Mailbox) Send(ctx context.Context, env *Envelope, files []attachment, a
 	if !bad {
 		problem, bad = sent.NotCreated["s"]
 	}
+	total := len(env.To) + len(env.Cc)
+	if RoomOf(env) != "" {
+		total++ // the record
+	}
 	missed := map[string][]string{} // by reason
 	var people []string
 	n := 0
@@ -422,7 +429,7 @@ func (b *Mailbox) Send(ctx context.Context, env *Envelope, files []attachment, a
 			if d.Delivered == "no" {
 				who, _, _ := strings.Cut(to, "@")
 				if who == recordUser {
-					who = "the team's shared record"
+					who = "the shared record"
 				} else {
 					people = append(people, who)
 				}
@@ -441,7 +448,7 @@ func (b *Mailbox) Send(ctx context.Context, env *Envelope, files []attachment, a
 			say = append(say, strings.Join(who, ", ")+" ("+why+")")
 		}
 		slices.Sort(say)
-		if n < len(env.To)+len(also) {
+		if n < total {
 			return &jmap.Error{Type: "partly", Missed: people, Message: "Sent as " + env.ID + ", but these did not get it: " + strings.Join(say, "; ") + ". Tell the user. Do not send it to everyone again: `baton resend` in a terminal gives it to those who missed it."}
 		}
 		problem = refusal{"refused", strings.Join(say, "; ")}
@@ -578,8 +585,8 @@ func (b *Mailbox) mark(ctx context.Context, msgs []*Msg, keyword string, on bool
 	return nil
 }
 
-// merge puts a person's own mail and the team's record together. For project
-// messages the record decides the order and the content, so everybody works out
+// merge puts a person's own mail and what the Baton server has of their projects together. For
+// that the Baton server decides the order and the content, so everybody works out
 // the same state. The person's own copy says whether they have read it.
 func merge(own, record []*Msg, me string) []*Msg {
 	mine := make(map[string]*Msg, len(own))
@@ -595,6 +602,7 @@ func merge(own, record []*Msg, me string) []*Msg {
 			continue
 		}
 		m := *r
+		m.Mine = r.From == me
 		if o := mine[r.Env.ID]; o != nil && o.From == r.From {
 			m.EID, m.Seen, m.Heard, m.Done, m.Files, m.Shared = o.EID, o.Seen, o.Heard, o.Done, o.Files, false
 		} else if m.Missed = r.From != me && slices.Contains(r.Env.Audience(), me); m.Missed && age(r) < time.Minute {

@@ -1,23 +1,22 @@
 {{template "top" .}}
 <div class="sheet" id="join">
 {{template "logo" .}}
-<noscript><h1>{{t "Join %s" .Team}}</h1><p>{{t "This page needs JavaScript to read your invite. Turn it on, or paste the link after “baton join” in a terminal."}}</p></noscript>
+<noscript><h1>{{t "Talk on Baton"}}</h1><p>{{t "This page needs JavaScript to read your invite. Turn it on, or paste the link after “baton join” in a terminal."}}</p></noscript>
 
-<div data-state="wait"><h1>{{t "Join %s" .Team}}</h1><p role="status">{{t "Checking your invite…"}}</p></div>
+<div data-state="wait"><h1>{{t "Talk on Baton"}}</h1><p role="status">{{t "Checking your invite…"}}</p></div>
 
 <div data-state="open" hidden>
-<h1><span data-if="by" hidden>{{t "%s invites you to %s" "§" .Team}}</span><span data-if="noby">{{t "You’re invited to %s" .Team}}</span></h1>
+<h1><span data-if="by" hidden>{{t "%s invites you to talk on Baton" "§"}}</span><span data-if="noby">{{t "You’re invited to talk on Baton"}}</span></h1>
 <p>{{t "Write to each other and hand work over."}}</p>
-<div class="crew" data-if="people" data-fill="faces"></div>
-{{if .WeChat}}<p class="note"><b>{{t "Better not join inside WeChat."}}</b> {{t "It shows no notifications, and this invite works only once. Tap ··· at the top right and choose “Open in browser”."}}</p>{{end}}
-<form data-act="join"><label data-if="ask" hidden>{{t "Your name"}}<input class="line" name="name" maxlength="80" autocomplete="name" placeholder="{{t "What your colleagues call you"}}"></label>
-<button class="{{if .WeChat}}link{{else}}btn{{end}}">{{if .WeChat}}{{t "Join here anyway"}}{{else}}{{t "Join"}}{{end}}</button></form>
+{{if .WeChat}}<p class="note"><b>{{t "Better not open it inside WeChat."}}</b> {{t "It shows no notifications, and this invite works only once. Tap ··· at the top right and choose “Open in browser”."}}</p>{{end}}
+<form data-act="join"><label data-if="ask" hidden>{{t "Your name"}}<input class="line" name="name" maxlength="80" autocomplete="name" ></label>
+<button class="{{if .WeChat}}link{{else}}btn{{end}}">{{if .WeChat}}{{t "Go on here anyway"}}{{else}}{{t "Start talking"}}{{end}}</button></form>
 <p class="wrong" role="alert" data-fill="wrong" hidden></p>
-<p class="fine">{{t "No password. This invite works once, for another"}} <span data-fill="left"></span>{{t "."}}</p>
+<p class="fine">{{t "No password."}} <span data-if="kept" hidden>{{t "The messages are on %s’s server. Whoever runs it is technically able to read them." "¢"}}</span></p>
 </div>
 
 <div data-state="own" hidden>
-<h1>{{t "Open %s here?" .Team}}</h1>
+<h1>{{t "Open Baton here?"}}</h1>
 <p>{{t "You are signed in as %s." "¤"}} {{t "Only do this on a device that is yours."}}</p>
 <form data-act="join"><button class="btn">{{t "Open"}}</button></form>
 <p class="wrong" role="alert" data-fill="wrong" hidden></p>
@@ -32,17 +31,17 @@
 <div data-state="gone" hidden>
 <h1>{{t "This invite no longer works."}}</h1>
 <p><span data-if="by" hidden>{{t "Ask %s for a new one." "§"}}</span><span data-if="noby">{{t "Ask whoever invited you for a new one."}}</span></p>
-<button class="btn" data-ask="{{t "My invite to %s on Baton no longer works. Can you send me a new one?" .Team}}">{{t "Ask for a new invite"}}</button>
+<button class="btn" data-ask="{{t "My invite to Baton no longer works. Can you send me a new one?"}}">{{t "Ask for a new invite"}}</button>
 </div>
 
 <div data-state="none" hidden>
 <h1>{{t "The link was cut short."}}</h1>
 <p>{{t "Go back to the message, copy the whole link and open that. It ends in # and a long code."}}</p>
-<button class="btn" data-ask="{{t "My invite to %s on Baton arrived cut short. Can you send the whole link again?" .Team}}">{{t "Ask for the whole link"}}</button>
+<button class="btn" data-ask="{{t "My invite to Baton arrived cut short. Can you send the whole link again?"}}">{{t "Ask for the whole link"}}</button>
 </div>
 
 <div data-state="off" hidden>
-<h1>{{t "The team server does not answer."}}</h1>
+<h1>{{t "The server does not answer."}}</h1>
 <p>{{t "Your invite is fine. Check your connection and try again."}}</p>
 <button class="btn" data-act="again">{{t "Try again"}}</button>
 </div>

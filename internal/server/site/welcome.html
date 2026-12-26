@@ -2,13 +2,13 @@
 <div class="sheet">
 {{template "logo" .}}
 {{if .Data.Out}}<h1>{{t "You are signed out here."}}</h1>
-<p>{{t "Your messages are safe on %s." .Team}}</p>
-{{else}}<h1>{{.Team}}</h1>
-<p>{{t "This is a team on Baton. To get in, open the link from your invite."}}</p>{{end}}
+<p>{{t "Your messages are safe on the server."}}</p>
+{{else}}<h1>Baton</h1>
+<p>{{t "To get in, open the link from your invite."}}</p>{{end}}
 <ul class="box">
 <li class="li"><span class="in"><b>{{t "Already on Baton somewhere else?"}}</b><small>{{if .Phone}}{{t "There, open the menu, choose “Add a phone”, and scan the code with this phone."}}{{else}}{{t "There, open the menu and choose “Add a computer”."}}{{end}}</small></span></li>
 {{if not .Phone}}<li class="li"><span class="in"><b>{{t "Baton is on this computer already?"}}</b><small>{{if eq .OS "mac"}}{{t "Click its icon in the menu bar."}}{{else if eq .OS "win"}}{{t "Click its icon beside the clock."}}{{else}}{{t "Type this in a terminal, and this browser is signed in:"}} <code>baton open browser</code>{{end}}</small></span></li>{{end}}
-<li class="li"><span class="in"><b>{{t "No invite yet?"}}</b><small>{{t "Ask anyone on %s for one." .TheTeam}}</small></span></li>
+<li class="li"><span class="in"><b>{{t "No invite yet?"}}</b><small>{{t "Ask somebody who is here already."}}</small></span></li>
 </ul>
 {{if .Data.Out}}{{template "tongue" .}}{{else}}<div class="ends">{{template "tongue" .}}<a class="link" href="https://github.com/reny1cao/baton">{{t "What is Baton?"}}</a></div>{{end}}
 </div>
