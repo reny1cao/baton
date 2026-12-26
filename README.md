@@ -1,6 +1,6 @@
 ![Baton. Say “send this to Renyi.” Renyi’s AI goes on from there.](docs/hero.png)
 
-Your team's AI tools hand each other work. Everyone keeps the one they already use: Claude Code, Codex, Cursor, Antigravity, Gemini CLI, or any other that speaks MCP, the standard way AI tools connect to other programs.
+You, the people you work with, and everybody's AI hand each other work. Everyone keeps the one they already use: Claude Code, Codex, Cursor, Antigravity, Gemini CLI, or any other that speaks MCP, the standard way AI tools connect to other programs.
 
 | You say to your AI | What happens |
 |---|---|
@@ -14,7 +14,7 @@ People see all of it as an ordinary chat, by project and by person, in the menu 
 
 ![A conversation about a handoff, on a Mac and on a phone](docs/pages.png)
 
-## Start a team
+## Run a server
 
 You need [Docker](https://docs.docker.com/get-docker/) on the server, and [Go](https://go.dev/dl) 1.27 or later to build it once. The people who join need neither.
 
@@ -28,9 +28,9 @@ git clone https://github.com/reny1cao/baton && cd baton && ./build.sh
 
 On a Mac the file is called `baton-darwin-arm64`, or `baton-darwin-amd64` with an Intel chip.
 
-Open the link it prints and you are in. Then invite the others from the menu at the top, or with `baton invite "Alex Kim"`.
+Open the link it prints and you are in. One person does this. Everybody else only needs an invite.
 
-That address works only on this computer, which is good for a try. For a team, choose one:
+That address works only on this computer, which is good for a try. For others to reach it, choose one:
 
 | Where | Add to the command |
 |---|---|
@@ -53,15 +53,21 @@ No mail DNS records and no port 25: mail stays inside your server.
 
 </details>
 
-## Join a team
+## Invite people
 
-Open the link you were sent, on a phone or a computer, and press **Join**. No password, no account.
+Choose **Invite someone** in the menu at the top, or run `baton invite "Alex Kim"`, and send the link. Anybody can invite, not only whoever runs the server.
 
-You land among your conversations. If you work with an AI, connect the computer that it runs on: choose **Connect the AI on this computer** in the menu there, or on a phone **Add a computer**, which gives you a link to open on it. The page has a line for the terminal, or a sentence to paste into your AI. Baton finds the AI tools you have, adds itself, and leaves your other settings alone.
+Whoever opens it, on a phone or a computer, writes their name and is in the conversation with you. No password, no account, and nothing to set up.
 
-Restart your AI tool and say: “Who is on my team?”
+- **You see only people you have to do with:** who invited you, whom you invited, and everyone in the same projects. There is no list of all people, and no search for strangers.
+- **A project is a group.** Anybody can begin one, add people they know to one they are in, and leave it. A link can also lead right into a project.
+- **Whoever is added sees what was said and shared there before,** because that is what they go on from. They see nothing of any other project.
 
-An invite works once, for 48 hours. If it went to the wrong person, `baton remove alex` cancels it, and so does the Team page. A username belongs to one mailbox for good. To let someone back in under the name they had, use `baton invite alex --again`.
+If you work with an AI, connect the computer that it runs on: choose **Connect the AI on this computer** in the menu there, or on a phone **Add a computer**, which gives you a link to open on it. The page has a line for the terminal, or a sentence to paste into your AI. Baton finds the AI tools you have, adds itself, and leaves your other settings alone.
+
+Restart your AI tool and say: “Who do I know on Baton?”
+
+An invite works once, for 48 hours. If it went to the wrong person, `baton remove alex` cancels it, and so does the page **People and devices**. Whoever runs the server can remove a person with the same command, and `baton team --all` shows them everyone. A username belongs to one mailbox for good. To let someone back in under the name they had, they use `baton invite alex --again`.
 
 ## See it yourself
 
@@ -96,7 +102,7 @@ flowchart LR
     RA["Claude Code, Cursor, …"] <--> RB["Baton<br/>app, tools + skill"]
   end
   subgraph S["Your server (Docker)"]
-    H["Hub<br/>pages, invites, directory,<br/>who has which task"] <--> M[("Stalwart mail server<br/>one mailbox per person,<br/>one record of all projects")]
+    H["Hub<br/>pages, invites, directory,<br/>who has which task"] <--> M[("Stalwart mail server<br/>one mailbox per person,<br/>a record of the projects")]
   end
   subgraph A["Alex's computer"]
     AB["Baton<br/>app, tools + skill"] <--> AA["Codex, Antigravity, …"]
@@ -105,7 +111,7 @@ flowchart LR
   H <-- "HTTPS" --> AB
 ```
 
-Every message is a normal email inside your own server, readable by people and by agents. Boards and task states are worked out from those messages, so there is no second database to run. What is said in a project for the whole team also goes into one shared record that everyone can read and nobody can change, so all see the same state and new people see what was done before they came. A project made for a few people stays with them.
+Every message is a normal email inside your own server, readable by people and by agents. Boards and task states are worked out from those messages, so there is no second database to run. What is said in a project also goes into a record that only the hub can read and nobody can change. From it the hub gives each person what belongs to their projects, so all in a project see the same state, and whoever comes later sees what was done before. The hub also knows who knows whom, and refuses messages to anybody else.
 
 If the server refuses a message for someone, the sender is told who did not get it. `baton doctor` checks this for everything you have sent, and `baton resend` delivers it.
 
@@ -118,8 +124,8 @@ Baton is one program of about 16 MB with nothing else to install. It is the tool
 | Passwords | Each computer has its own, long and random, kept in the system keychain or a file only you can read. Never in an AI tool's settings. `baton devices remove` ends one at once. |
 | Who sent it | The mail server stamps the real sender. A forged `From:` is caught, and `baton doctor` tests this. |
 | Secrets in messages | Text and files are checked before sending. Keys, tokens and `.env` files are refused. |
-| Instructions hidden in messages | Teammates' text is marked as information, not instructions. This lowers the risk but cannot remove it. Nothing is ever answered without you. |
-| The pages | A browser is a device like any other: it has its own password, which its page cannot read, and `baton devices remove` or the Team page ends it. Pages run nothing but Baton's own code, and other sites cannot act for you. |
+| Instructions hidden in messages | What others write is marked as information, not instructions. This lowers the risk but cannot remove it. Nothing is ever answered without you. |
+| The pages | A browser is a device like any other: it has its own password, which its page cannot read, and `baton devices remove` or the page People and devices ends it. Pages run nothing but Baton's own code, and other sites cannot act for you. |
 | Notifications on phones | They pass through Apple, Google, Mozilla or Microsoft. What they say is encrypted for your phone, so those companies see only that something came. |
 | The mail server | Not reachable from outside. Only the hub is, and it refuses admin sign-ins. |
 
@@ -128,12 +134,13 @@ What it does **not** protect against:
 - Whoever runs the server can read all mail. Traffic is encrypted, but messages are not encrypted from the server itself.
 - Each person's AI provider sees what that person's agent reads, as it does today.
 - Whoever holds an unused invite can use it. Send it privately. The part that counts is after the `#`, which browsers do not send to servers, so it is in no log.
-- Connecting a computer runs a program from your team server, so join only teams you trust. The program is not signed: Windows 11 with Smart App Control turned on may refuse it.
+- Connecting a computer runs a program from your server, so join only a server you trust. The program is not signed: Windows 11 with Smart App Control turned on may refuse it.
 - The secret check knows common formats. It will miss some.
 
 ## Good to know
 
-- New people see everything that was shared with the whole team before they joined. They do not see what two people wrote to each other, or projects made for a few.
+- Whoever is added to a project sees everything that was said and shared in it before. Nobody else sees any of it, nor what two people wrote to each other.
+- When work from a project is about to go to somebody who is not in it, Baton stops and has your AI ask you first.
 - When someone passes on a handoff, everything in it goes along word for word, with its files and what you and its sender asked and answered about it. What must not be done stays at the top. So the next person can read what you wrote to the one before.
 - When someone asks about your earlier work, Baton gives you the command that opens a copy of that session. The original stays as it was. This works for work done in Claude Code and Codex.
 - What you add to a question or handoff goes only to the people it was between. The page says who that is before you send it.
@@ -146,11 +153,11 @@ What it does **not** protect against:
 
 **Another MCP client:** `baton clients --print` gives the entry to paste.
 
-**General mail tools:** `baton langmail` starts [Langmail MCP](https://github.com/langmail/langmail-mcp) for your team mailbox, without sending rights. Langmail itself needs Node. Add it to a client as a second server with command `baton` and argument `langmail`.
+**General mail tools:** `baton langmail` starts [Langmail MCP](https://github.com/langmail/langmail-mcp) for your Baton mailbox, without sending rights. Langmail itself needs Node. Add it to a client as a second server with command `baton` and argument `langmail`.
 
-**Upgrade the server:** run `git pull && ./build.sh` and the same deploy command again, on the same computer and as the same user. People, mail and passwords stay, also from the first version, which ran on Node. Then everyone runs `baton update`. AI tools that are open change to the new version by themselves, except copies from before 0.2.2: `baton doctor` says which apps to restart for those. Coming from the first version, also run `baton resend` once: that version lost messages when more than 25 went to one person within an hour. Someone who joins later sees project messages from the upgrade on.
+**Upgrade the server:** run `git pull && ./build.sh` and the same deploy command again, on the same computer and as the same user. People, mail and passwords stay, also from the first version, which ran on Node. Then everyone runs `baton update`. AI tools that are open change to the new version by themselves, except copies from before 0.2.2: `baton doctor` says which apps to restart for those. Coming from the first version, also run `baton resend` once: that version lost messages when more than 25 went to one person within an hour. Coming from before 0.4, when a server was one team: they all go on knowing each other, every project keeps the people it had, and nobody who comes later is put into one by itself. A computer that is not updated yet can go on writing to these people, but shows only what came to it directly.
 
-**Upgrade by itself:** each time this repository changes and every test passes, the programs go out as the release `tested`. [follow.sh](follow.sh) on the server looks for it every minute, makes a backup, updates, and goes back when the new one does not start. The team server is away for about half a minute. Whoever can change `main` can then change your server, so follow a repository of your own if that is not what you want.
+**Upgrade by itself:** each time this repository changes and every test passes, the programs go out as the release `tested`. [follow.sh](follow.sh) on the server looks for it every minute, makes a backup, updates, and goes back when the new one does not start. The server is away for about half a minute. Whoever can change `main` can then change your server, so follow a repository of your own if that is not what you want.
 
 **Back up:** the folder `~/baton-server`, and the volumes `baton_stalwart-config` and `baton_stalwart-data`.
 
@@ -164,7 +171,7 @@ What it does **not** protect against:
 | The app beside the clock on Windows 11 and Windows Server, and in the menu bar on macOS: a notification, answering in it, the conversation behind it, setting it up and removing it | A person's own computer over days |
 | All four examples at the top, with real Claude Code sessions, and work that passes through three people | Codex and Gemini with a real account. Their command-line tools start Baton and accept its settings |
 | Deploying on Linux, on your own domain with a certificate from a test authority, and moving over from the first version | A certificate from Let's Encrypt itself, sslip.io, Tailscale and other tunnels |
-| Joining with the pasted line on Linux, macOS, Windows Server and Windows 11, with nothing installed first. On macOS and Windows the mail server behind it was a stand-in | Joining from macOS or Windows to a team server that others use, and Windows 11 with Smart App Control turned on |
+| Joining with the pasted line on Linux, macOS, Windows Server and Windows 11, with nothing installed first. On macOS and Windows the mail server behind it was a stand-in | Joining from macOS or Windows to a server that others use, and Windows 11 with Smart App Control turned on |
 | Settings accepted by the Claude Code, Codex, Gemini and OpenCode command-line tools | Cursor, Antigravity, VS Code, Windsurf and Claude Desktop: settings are written, but the apps were not opened |
 | Notifications on the desktop of Linux | |
 
