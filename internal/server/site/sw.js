@@ -42,19 +42,19 @@ const open = async (to) => {
   if (/^\/($|[cm]\/)/.test(new URL(c.url).pathname)) c.postMessage({ open: at.pathname }); else await c.navigate(to)
   return c.focus()
 }
+// What is written in one, until the hub has it. The page has the same store (site.js).
+const store = (f) => new Promise((yes) => {
+  const r = indexedDB.open('baton', 1); r.onerror = yes; r.onupgradeneeded = () => r.result.createObjectStore('out', { keyPath: 'id' })
+  r.onsuccess = () => { const s = r.result.transaction('out', 'readwrite'); f(s.objectStore('out')); s.oncomplete = s.onabort = () => { r.result.close(); yes() } }
+})
 const send = async (n, x) => {
   const id = 'n-' + Array.from(crypto.getRandomValues(new Uint8Array(10)), (x) => 'abcdefghijklmnopqrstuvwxyz234567'[x & 31]).join(''), d = n.data
-  try {
-    const r = await fetch('/api/send', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Baton-Me': d.me }, body: JSON.stringify({ id, c: d.talk, x, seen: d.id }) })
-    if (!r.ok) throw r
-  } catch (e) {
-    // It may have arrived all the same. The page sends it again as the same message, when it is opened (site.js: adopt).
-    if (!e.status || e.status >= 500) await new Promise((yes) => {
-      const r = indexedDB.open('baton', 1); r.onerror = yes; r.onupgradeneeded = () => r.result.createObjectStore('out', { keyPath: 'id' })
-      r.onsuccess = () => { const s = r.result.transaction('out', 'readwrite'); s.objectStore('out').put({ id, me: d.me, rung: true, m: { id, c: d.talk, f: d.me, t: Date.now(), x, wait: true } }); s.oncomplete = s.onabort = () => { r.result.close(); yes() } }
-    })
-    return self.registration.showNotification(n.title, { body: `${d.failed}\n${x}`, tag: n.tag, icon: n.icon, badge: n.badge, data: d })
-  }
+  // First of all, because a browser may stop this at any time. It may also arrive although it looks as if
+  // it did not. The page sends it again as the same message, when it is opened (site.js: adopt).
+  await store((s) => s.put({ id, me: d.me, rung: true, m: { id, c: d.talk, f: d.me, t: Date.now(), x, wait: true } }))
+  const no = await fetch('/api/send', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Baton-Me': d.me }, body: JSON.stringify({ id, c: d.talk, x, seen: d.id }), signal: AbortSignal.timeout(20000) }).then((r) => r.ok ? 0 : r.status, () => 500)
+  if (no < 500) await store((s) => s.delete(id))
+  if (no) return self.registration.showNotification(n.title, { body: `${no < 500 ? d.failed : d.later ?? d.failed}\n${x}`, tag: n.tag, icon: n.icon, badge: n.badge, data: d })
 }
 self.addEventListener('notificationclick', (e) => {
   const n = e.notification, d = n.data

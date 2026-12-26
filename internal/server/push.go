@@ -253,6 +253,7 @@ type answering struct {
 	// What the button says, and what is said when the answer could not be sent.
 	Reply  string `json:"reply,omitempty"`
 	Failed string `json:"failed,omitempty"`
+	Later  string `json:"later,omitempty"`
 }
 
 func (p *pusher) note(lang, title, body, to, tag string, badge int) notification {
@@ -274,7 +275,7 @@ func (p *pusher) send(ctx context.Context, user string, board *client.Board, rin
 		last := rings[len(rings)-1]
 		if talk := board.TalkOf(last, user, team); !slices.ContainsFunc(rings, func(m *wire.Msg) bool { return board.TalkOf(m, user, team) != talk }) {
 			to, tag = client.DeskRing{ID: rings[0].Env.ID, Talk: talk}.Path(), talk // one conversation has one notification
-			data = answering{Me: user, Talk: talk, ID: last.Env.ID, Reply: l.v.say("Reply"), Failed: l.v.say("Not sent")}
+			data = answering{Me: user, Talk: talk, ID: last.Env.ID, Reply: l.v.say("Reply"), Failed: l.v.say("Not sent"), Later: l.v.say("Not sent yet. It goes out when you open Baton.")}
 		}
 		n := p.note(s.Lang, title, body, to, tag, l.count())
 		n.Notification.Data = data

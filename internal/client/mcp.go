@@ -453,7 +453,7 @@ func (s *server) addTools(to *mcp.Server) {
 			if strings.TrimSpace(in.Understood) == "" {
 				return "", fmt.Errorf("Nothing was claimed. First read %s and tell the user what you understood: the goal, the first step, what must not be done and what is unclear. Then call this again with that in understood, so %s can correct a misunderstanding before work starts.", in.Claim, who.Name)
 			}
-			board, _, err := c.claim(c, in.Claim, who.User, in.Understood, c.from())
+			board, told, err := c.claim(c, in.Claim, who.User, in.Understood, c.from())
 			if err != nil {
 				return "", err
 			}
@@ -464,10 +464,11 @@ func (s *server) addTools(to *mcp.Server) {
 			if t := board.Tasks[in.Claim]; t != nil {
 				return "It is now the user's task, and the team was told.\n" + c.team.task(board, t), nil
 			}
-			if left {
-				return fmt.Sprintf("The user has it now. %s is not on the team any more, so nobody there can correct what you understood. Go through it with the user.", who.Name), nil
+			from := board.ByID[in.Claim].From
+			if !slices.Contains(told, from) || len(c.team.here([]string{from})) == 0 {
+				return fmt.Sprintf("The user has it now. %s is not on the team any more, so nobody there can correct what you understood. Go through it with the user.", c.team.Named(from)), nil
 			}
-			return fmt.Sprintf("The user has it now. %s got what you understood, and may correct it.", c.team.Named(board.ByID[in.Claim].From)), nil
+			return fmt.Sprintf("The user has it now. %s got what you understood, and may correct it.", c.team.Named(from)), nil
 		}
 		board, err := c.Board(c)
 		if err != nil {
@@ -490,6 +491,12 @@ func (s *server) addTools(to *mcp.Server) {
 			}
 			asked = fmt.Sprintf("Asked %s for a handoff (%s). It will show in inbox.", who.Name, env.ID)
 		}
+		namesake := ""
+		for _, m := range c.team.Members {
+			if left && strings.EqualFold(m.Name, who.Name) {
+				namesake = fmt.Sprintf("This is from %s who left the team. Somebody else of that name is on it now: %s.", who.Name, m)
+			}
+		}
 		others := list("Already continued by someone else:", each(u.ContinuedByOther, func(m *Msg) string {
 			return c.team.line(board)(m) + " | " + c.team.Named(board.taken[m.Env.ID].From)
 		}))
@@ -502,7 +509,7 @@ func (s *server) addTools(to *mcp.Server) {
 			if asked == "" && !left {
 				none += " Use request_handoff to ask for it."
 			}
-			return say(none, others, asked), nil
+			return say(none, others, asked, namesake), nil
 		}
 		part := func(title string, items []string) string {
 			return list("## "+title, slices.DeleteFunc([]string{strings.Join(items, "\n\n")}, func(s string) bool { return s == "" }))
@@ -518,17 +525,29 @@ func (s *server) addTools(to *mcp.Server) {
 			})),
 			part("Last checkpoints and handoffs", each(u.Msgs, c.team.quoted(board))),
 			part("Questions "+who.Name+" is still waiting on", each(u.Questions, c.team.quoted(board))),
-			others, asked, "Take one over with pick_up(person, claim: id, understood: …)."), nil
+			others, asked, namesake, "Take one over with pick_up(person, claim: id, understood: …)."), nil
 	})
 }
 
-// where is the name of the project that something went to.
-func (c *call) where(env *Envelope, asked string) string { return first(env.Project, oneLine(asked)) }
+// where is what the project is called that something went to, whatever it was asked for as.
+func (c *call) where(env *Envelope, asked string) string {
+	board, err := c.Board(c)
+	if err != nil {
+		return first(env.Project, oneLine(asked))
+	}
+	if env.In != Everyone && board.room(env.In) != nil {
+		return oneLine(board.ByID[env.In].Env.Opens.Name)
+	}
+	if !slices.ContainsFunc(board.Msgs, func(m *Msg) bool { return m.Env.Project == env.Project && m.Env.ID != env.ID && public(&m.Env) }) {
+		return board.Called(env.Project) + ", a new project that the whole team sees"
+	}
+	return board.Called(env.Project)
+}
 
 // stillWaits says how a handoff gets off the user's list.
 func (c *call) stillWaits(m *Msg) string {
 	sees := fmt.Sprintf(", and %s sees that it is waiting,", c.team.Named(m.From))
-	if c.team.gone(m.From) != nil {
+	if len(c.team.here([]string{m.From})) == 0 {
 		sees = " (" + c.team.Named(m.From) + " is not on the team any more)"
 	}
 	return fmt.Sprintf("This stays in the user's inbox%s until the user takes it or says no. To start on it: pick_up(person: %q, claim: %q, understood: …). If the user will not do it: reply(id: %q, body, decline: true).", sees, m.From, m.Env.ID, m.Env.ID)

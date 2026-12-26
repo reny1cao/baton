@@ -1,7 +1,7 @@
 {{$d := .Data}}<div class="info">
 <h3>{{t "Team"}}</h3>
 <div class="box">{{range $d.People}}{{if .Face.Me}}<div class="li">{{else}}<button class="li" data-a="open" data-id="{{.User}}">{{end}}{{template "face" .Face}}<span class="in">{{.Name}}{{if .Face.Me}}{{t " (you)"}}{{end}}{{if .About}}<small>{{.About}}</small>{{end}}</span>{{if .Face.Me}}</div>{{else}}</button>{{end}}{{end}}
-{{range $d.Invites}}<div class="li"><span class="av none" aria-hidden="true"></span><span class="in">{{or .Name (t "Open invite")}}<small>{{if .Late}}{{t "invite expired"}}{{else if .Name}}{{t "invited, not here yet"}}{{else}}{{t "not used yet"}}{{end}}</small></span><form method="post" action="/team/invites/{{.User}}" data-sure="{{t "Cancel this invite? The link stops working at once."}}"><button class="link red">{{t "Cancel"}}</button></form></div>{{end}}</div>
+{{range $d.Invites}}<div class="li"><span class="av yet" aria-hidden="true"></span><span class="in">{{or .Name (t "Open invite")}}<small>{{if .Late}}{{t "invite expired"}}{{else if .Name}}{{t "invited, not here yet"}}{{else}}{{t "not used yet"}}{{end}}</small></span><form method="post" action="/team/invites/{{.User}}" data-sure="{{t "Cancel this invite? The link stops working at once."}}"><button class="link red">{{t "Cancel"}}</button></form></div>{{end}}</div>
 {{if and $d.Local .Me.Admin}}<p class="txt">{{t $d.Local}}</p>{{else if not .Me.Admin}}<p class="txt">{{t "Only these can invite people:"}} {{$d.Admins}}</p>{{end}}
 
 <h3>{{t "My devices"}}</h3>

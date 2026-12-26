@@ -5,7 +5,8 @@ function run(args) {
   if (!center.length) return 'no notification center'
   let last = ''
   for (const end = Date.now() + (args[1] === 'wait' ? 25e3 : 0); ; delay(0.1)) {
-    const x = once(center[0], args)
+    let x = 'no notification'
+    try { x = once(center[0], args) } catch (e) { last = String(e) } // it went away while it was looked at
     if (/^(did|pressed|clicked)/.test(x) || Date.now() > end) return x === 'no notification' && last ? last + ', then none' : x
     if (x !== 'no notification') last = x
   }

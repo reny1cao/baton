@@ -182,17 +182,31 @@ func (b *Baton) Person(ctx context.Context, who string) (*Member, error) {
 
 // whose finds somebody whose work may go on without them: also one who left the team.
 func (b *Baton) whose(ctx context.Context, who string) (m *Member, left bool, err error) {
-	if m, err = b.Person(ctx, who); err == nil {
+	m, err = b.Person(ctx, who)
+	if err == nil && m.User == who {
 		return m, false, nil
 	}
-	if t, e := b.Team(ctx); e == nil && t.gone(who) != nil {
+	if t, e := b.Team(ctx); e == nil && err != nil && t.gone(who) != nil {
 		return t.gone(who), true, nil
 	}
-	// A team server from before 0.3 does not say who left.
+	// Of those who left before 0.3 only what they wrote is known. Whoever is called like them is somebody else.
 	if board, e := b.Board(ctx); e == nil && slices.ContainsFunc(board.Msgs, func(m *Msg) bool { return m.From == who }) {
 		return &Member{User: who, Name: who}, true, nil
 	}
-	return nil, false, err
+	return m, false, err
+}
+
+// author is who wrote something, by username. Somebody with a similar name would not know what is meant.
+func (b *Baton) author(ctx context.Context, user string) (*Member, error) {
+	m, err := b.Person(ctx, user)
+	if err == nil && m.User != user {
+		t, err := b.Team(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return nil, fmt.Errorf("%s is not on the team any more. Nothing was sent. If somebody else should be asked, give their username. The team:\n%s", t.Named(user), t.list())
+	}
+	return m, err
 }
 
 func (b *Baton) everyoneElse(ctx context.Context) ([]string, error) {
@@ -384,6 +398,10 @@ func (b *Baton) send(ctx context.Context, env Envelope, f From) (*Envelope, erro
 	if err != nil && !jmap.Is(err, "partly") {
 		return nil, err
 	}
+	if some := (*jmap.Error)(nil); errors.As(err, &some) && b.directory == nil {
+		// Or the pages would say that they have it. One that is older than this does not want to know.
+		_ = b.Hub.Call(ctx, "POST", "/api/missed", map[string]any{"id": env.ID, "who": some.Missed}, nil)
+	}
 	// What was said about the same thing before this is no longer the last word: saying it again is news.
 	// Neither is what was taken back: whoever asks it again wants to know after all.
 	maps.DeleteFunc(b.recent, func(_ string, s sent) bool {
@@ -573,24 +591,24 @@ type question struct {
 }
 
 func (b *Baton) ask(ctx context.Context, q question, f From) (*Envelope, *Member, error) {
-	env := Envelope{Kind: Question, Body: q.text, Wants: first(q.wants, "answer")}
+	env, find := Envelope{Kind: Question, Body: q.text, Wants: first(q.wants, "answer")}, b.Person
 	if q.about != "" {
 		about, err := b.find(ctx, q.about)
 		if err != nil {
 			return nil, nil, err
 		}
 		env.Re, env.Thread, env.Project = q.about, about.msg.Env.Thread, about.msg.Env.Project
-		if q.to == "" && about.task != nil {
-			q.to = about.task.Owner
-		}
 		if q.to == "" {
-			q.to = about.msg.From
+			q.to, find = about.msg.From, b.author
+			if about.task != nil {
+				q.to = first(about.task.Owner, q.to)
+			}
 		}
 	}
 	if q.to == "" {
 		return nil, nil, errors.New("Say who to ask.")
 	}
-	m, err := b.Person(ctx, q.to)
+	m, err := find(ctx, q.to)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -617,7 +635,7 @@ func (b *Baton) inGroup(ctx context.Context, project, user string, env *Envelope
 	if err != nil {
 		return err
 	}
-	if err := b.intoGroup(ctx, board, project, env); err != nil {
+	if err := b.intoGroup(ctx, board, project, false, env); err != nil {
 		return err
 	}
 	if !slices.Contains(env.To, user) {
@@ -670,6 +688,18 @@ func (b *Baton) reply(ctx context.Context, id, body string, p *Packet, f From) (
 	if len(to) == 0 {
 		return nil, errors.New("Nobody else has to do with this yet. Say who should hear it: to one person or to everyone, use tell.")
 	}
+	here, err := b.stillHere(ctx, to)
+	if err != nil {
+		return nil, err
+	}
+	if len(here) == 0 {
+		t, err := b.Team(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return nil, fmt.Errorf("Not on the team any more: %s. Nothing was sent. If somebody else should hear it, use tell.", t.names(to))
+	}
+	to = here
 	env := Envelope{Kind: Note, To: to, Re: id, Thread: about.msg.Env.Thread, Project: about.msg.Env.Project, Body: body, Packet: p}
 	if about.msg.Env.Kind == Question && slices.Contains(about.msg.Env.To, b.Me()) {
 		env.Kind = Answer
@@ -758,7 +788,7 @@ func (b *Baton) tell(ctx context.Context, to []string, group, text, id string, f
 			}
 			named = append(named, m)
 		}
-		if err := b.intoGroup(ctx, board, group, &env); err != nil {
+		if err := b.intoGroup(ctx, board, group, false, &env); err != nil {
 			return nil, err
 		}
 		for _, m := range named {
@@ -879,7 +909,7 @@ func (b *Baton) share(ctx context.Context, project string, s ShareInfo, p Packet
 		return nil, err
 	}
 	env := Envelope{Kind: Share, Share: &s, Packet: &p}
-	if err := b.intoGroup(ctx, board, project, &env); err != nil {
+	if err := b.intoGroup(ctx, board, project, true, &env); err != nil {
 		return nil, err
 	}
 	f.Code = s.Type == "checkpoint"
@@ -903,7 +933,7 @@ func (b *Baton) assign(ctx context.Context, project string, plan []Task, f From)
 			}
 		}
 	}
-	if err := b.intoGroup(ctx, board, project, &env); err != nil {
+	if err := b.intoGroup(ctx, board, project, true, &env); err != nil {
 		return nil, err
 	}
 	inside := append(slices.Clone(env.To), b.Me())

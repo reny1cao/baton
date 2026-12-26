@@ -313,7 +313,7 @@ func (l *looking) line(m, before *wire.Msg, x *client.Talk) line {
 	if y.N = l.left(m.From); m.From == "" {
 		y.F, y.N = m.Address, m.Address
 	}
-	if names := l.team.Calls(m, l.v.say); names != nil {
+	if names := l.team.Calls(m, l.v.say); len(names) > 0 {
 		y.At = slices.Concat(names, y.At)
 	}
 	y.Fixed = m.Mine && !client.CanUnsay(m)
@@ -393,7 +393,7 @@ func (l *looking) words(m *wire.Msg) (title, text string) {
 	}
 	and := func(a, b string) string { return wire.Join(say(": "), a, b) }
 	parts, body := []string{}, e.Body
-	if names := l.team.Calls(m, say); names != nil {
+	if names := l.team.Calls(m, say); len(names) > 0 {
 		call := "@" + strings.Join(names, " @")
 		on := func(s string) string {
 			if first, _ := utf8.DecodeRuneInString(s); unicode.IsLetter(first) {
@@ -797,7 +797,7 @@ type saying struct {
 // chatAPI answers what the page asks for a person's conversations. It is nil, nil when this is something else.
 func (h *Hub) chatAPI(r *http.Request, me *client.Member, readBody func(any) error) (any, error) {
 	route, q := r.Method+" "+r.URL.Path, r.URL.Query()
-	if !slices.Contains([]string{"GET /api/chat", "POST /api/send", "POST /api/seen", "POST /api/unsay", "GET /api/files", "GET /api/find", "GET /api/who", "POST /api/got", "POST /api/project", "GET /api/open"}, route) {
+	if !slices.Contains([]string{"GET /api/chat", "POST /api/send", "POST /api/seen", "POST /api/unsay", "GET /api/files", "GET /api/find", "GET /api/who", "POST /api/got", "POST /api/project", "GET /api/open", "POST /api/missed"}, route) {
 		return nil, nil
 	}
 	ctx, v := r.Context(), h.view(r, me)
@@ -910,6 +910,26 @@ func (h *Hub) chatAPI(r *http.Request, me *client.Member, readBody func(any) err
 		}
 		x := l.talk(l.b.TalkOf(m, me.User, l.team))
 		return map[string]any{"who": l.reached(m, l.canon(x))}, nil
+	case "POST /api/missed":
+		// Somebody's AI sent something that not everybody got.
+		var s struct {
+			ID  string
+			Who []string
+		}
+		if err := readBody(&s); err != nil {
+			return nil, err
+		}
+		l, err := now()
+		if err != nil {
+			return nil, err
+		}
+		m := l.b.ByID[s.ID]
+		if m == nil || !m.Mine {
+			return nil, refuse(404, "Not found.")
+		}
+		all := m.Env.Audience()
+		h.live.refused(s.ID, slices.DeleteFunc(s.Who, func(u string) bool { return !slices.Contains(all, u) }))
+		return map[string]bool{"ok": true}, nil
 	case "POST /api/got":
 		// A page says that a portion of news arrived, or its worker that a notification did.
 		var s struct {

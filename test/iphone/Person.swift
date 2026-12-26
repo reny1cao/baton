@@ -83,7 +83,8 @@ final class Person: XCTestCase {
 
         _ = find(baton, ["结账改版"], 60) // a test Mac takes its time for this as well
         tap(baton, "打开通知", "Turn on notifications", wait: 3); picture("8-may-it", after: 2)
-        tap(board, "允许", "Allow", wait: 4); picture("9-list", after: 1); write("list", baton)
+        // iOS itself asks then. On a test Mac that took a minute, and nothing in Baton answers while it does.
+        tap(board, "允许", "Allow", wait: 120); picture("9-list", after: 1); write("list", baton)
         // Apple does not always give an iPhone that was just made an address. The page says so, and one tries again.
         for _ in 0 ..< 4 {
             Thread.sleep(forTimeInterval: 5)
@@ -91,8 +92,6 @@ final class Person: XCTestCase {
             say("    notifications are not on yet"); if again.isEnabled { again.tap(); picture("9-again", after: 2) }
         }
         picture("9b-list"); write("list2", baton)
-        // What a page does that does not answer, only the Mac can see, see iphone.sh
-        mac("look"); Thread.sleep(forTimeInterval: 3)
         let since = Date(); tap(baton, "结账改版"); picture("10-conversation", after: 2)
         _ = find(baton, ["返回", "Back"], 90); say("    the conversation came after \(Int(Date().timeIntervalSince(since))) s"); picture("10b-conversation")
         write("conversation", baton)

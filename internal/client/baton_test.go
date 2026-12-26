@@ -389,6 +389,7 @@ func TestTellingSomeoneLeavesNothingWaiting(t *testing.T) {
 	same(t, []any{e.Kind, e.To, e.Re}, []any{Note, []string{"dana", "kim"}, h.Env.ID})
 	e = must[*Envelope](t)(b.tell(t.Context(), []string{"Everyone"}, "", "The server moves tonight.", "", From{}))
 	same(t, []any{e.To, e.Mentions}, []any{[]string{"alex", "dana", "kim"}, []string{"alex", "dana", "kim"}}, "meant for each of them")
+	must[string](t)(b.Begin(t.Context(), "Check out", true, nil))
 	e = must[*Envelope](t)(b.tell(t.Context(), []string{"everyone"}, "Check out", "It is live.", "", From{}))
 	same(t, []any{e.Project, e.Mentions}, []any{"check-out", []string{"alex", "dana", "kim"}})
 	board := must[*Board](t)(b.Board(t.Context()))

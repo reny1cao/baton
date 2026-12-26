@@ -29,7 +29,7 @@ const soon = async (f) => { for (let i = 0; i < 60; i++) { const x = await f(); 
   // rung is the push that the hub would send, see push.go.
   const rung = async (more) => {
     const { count, rings } = await api('/api/now?lang=zh'), r = rings.at(-1)
-    await cdp.send('ServiceWorker.deliverPushMessage', { origin: HOST, registrationId, data: JSON.stringify({ web_push: 8030, app_badge: String(count), notification: { title: r.title, body: r.body, navigate: HOST + '/c/' + encodeURIComponent(r.talk), tag: r.talk, lang: 'zh', data: { me: 'lin', talk: r.talk, id: r.id, reply: '回复', failed: '没发出去' } } }) })
+    await cdp.send('ServiceWorker.deliverPushMessage', { origin: HOST, registrationId, data: JSON.stringify({ web_push: 8030, app_badge: String(count), notification: { title: r.title, body: r.body, navigate: HOST + '/c/' + encodeURIComponent(r.talk), tag: r.talk, lang: 'zh', data: { me: 'lin', talk: r.talk, id: r.id, reply: '回复', failed: '没发出去', later: '还没发出去。打开 Baton 时会发。' } } }) })
     return r
   }
   const shown = () => worker.evaluate(async () => (await self.registration.getNotifications()).map((n) => ({ title: n.title, body: n.body, tag: n.tag, actions: n.actions.map((a) => [a.action, a.type, a.title]) })))
@@ -61,12 +61,23 @@ const soon = async (f) => { for (let i = 0; i < 60; i++) { const x = await f(); 
     await page.goto('about:blank'); await page.request.get(HOST + '/demo/more'); await page.goto(HOST); await page.waitForSelector('.home .row'); await rung(); await soon(async () => (await shown()).length); await page.goto('about:blank')
     await worker.evaluate((there) => { const real = self.fetch; self.fetch = async (u, o) => { if (u !== '/api/send') return real(u, o); if (there) await real(u, o); self.fetch = real; throw new TypeError('Failed to fetch') } }, there)
     await press('reply', x)
-    ok('it says that it did not go', (await shown())[0]?.body === '没发出去\n' + x, await shown())
+    ok('it says that it did not go', (await shown())[0]?.body === '还没发出去。打开 Baton 时会发。\n' + x, await shown())
     await page.goto(HOST + '/c/alex')
     ok('opened, it goes', await soon(async () => (await api('/api/chat?id=alex')).msgs?.some((m) => m.x === x)))
     await page.waitForTimeout(800)
     ok('and only once', await page.locator('.log .m', { hasText: x }).count() === 1 && (await api('/api/chat?id=alex')).msgs.filter((m) => m.x === x).length === 1)
   }
+  // The browser stops all this in the middle of it: the answer is kept by then
+  await page.goto('about:blank'); await page.request.get(HOST + '/demo/more'); await page.goto(HOST); await page.waitForSelector('.home .row'); await rung(); await soon(async () => (await shown()).length); await page.goto('about:blank')
+  await worker.evaluate(() => { const real = self.fetch; self.fetch = (u, o) => { if (u !== '/api/send') return real(u, o); self.fetch = real; return new Promise(() => {}) } })
+  press('reply', '还没等到回音').catch(() => {}); await page.waitForTimeout(600); await page.goto(HOST + '/c/alex')
+  ok('stopped in the middle, it goes all the same', await soon(async () => (await api('/api/chat?id=alex')).msgs?.some((m) => m.x === '还没等到回音')))
+  // Of what was answered long ago somebody decides once more
+  await page.evaluate(() => new Promise((yes) => { const r = indexedDB.open('baton', 1); r.onsuccess = () => { const s = r.result.transaction('out', 'readwrite'), id = 'n-old00001'; s.objectStore('out').put({ id, me: 'lin', rung: true, m: { id, c: 'alex', f: 'lin', t: Date.now() - 5e7, x: '马上到！', wait: true } }); s.oncomplete = yes } }))
+  await page.goto('about:blank'); await page.goto(HOST + '/c/alex'); await page.waitForTimeout(1200)
+  ok('an old one waits for a tap', await page.locator('.log .m', { hasText: '马上到！' }).locator('.bad').count() === 1 && !(await api('/api/chat?id=alex')).msgs.some((m) => m.x === '马上到！'))
+  await page.locator('.log .m', { hasText: '马上到！' }).locator('.bad').click()
+  ok('and then it goes', await soon(async () => (await api('/api/chat?id=alex')).msgs.some((m) => m.x === '马上到！')))
   await page.goto(HOST); await page.waitForSelector('.home .row'); await page.locator('.row', { hasText: 'Alex' }).last().click(); await page.waitForTimeout(500)
 
   // On another device it is read, and here it lies among the notifications.

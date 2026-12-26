@@ -58,13 +58,14 @@ func (b *Baton) into(ctx context.Context, board *Board, talk string, env *Envelo
 	return err
 }
 
-// intoGroup addresses a message to everyone in a project's conversation.
-func (b *Baton) intoGroup(ctx context.Context, board *Board, project string, env *Envelope) error {
+// intoGroup addresses a message to everyone in a project's conversation. begins is whether a name
+// that no project has yet may begin one.
+func (b *Baton) intoGroup(ctx context.Context, board *Board, project string, begins bool, env *Envelope) error {
 	t, err := b.Team(ctx)
 	if err != nil {
 		return err
 	}
-	talk, err := board.group(project, b.Me(), t)
+	talk, err := board.group(project, b.Me(), t, begins)
 	if err != nil {
 		return err
 	}
@@ -85,59 +86,120 @@ func (b *Baton) stillHere(ctx context.Context, users []string) ([]string, error)
 	if err != nil {
 		return nil, err
 	}
-	return slices.DeleteFunc(b.notMe(users), func(u string) bool {
-		return !slices.ContainsFunc(t.Members, func(m Member) bool { return m.User == u })
-	}), nil
+	all := b.notMe(users)
+	here := t.here(all)
+	if len(here) < len(all) && b.directory == nil {
+		// Somebody may have come back since this was asked for last
+		if t, err := b.Hub.NewTeam(ctx); err == nil {
+			return t.here(all), nil
+		}
+	}
+	return here, nil
 }
 
-// group is the conversation of a project, by what somebody calls it: one that was opened for a
-// few people, or the whole team's, which need not exist yet. It never guesses between two.
-func (b *Board) group(project, me string, t *Team) (string, error) {
-	if id, ok := strings.CutPrefix(project, "p/"); ok {
-		return "p/" + Slug(id), nil
-	}
-	project = oneLine(project)
-	team := "p/" + Slug(project)
-	var like, same []string
-	found := func(id, name string) {
-		if like = append(like, id); strings.EqualFold(name, project) {
-			same = append(same, id)
-		}
-	}
+// written is a project that this person can write in.
+type written struct {
+	id, name string
+	who      []string // nil: the whole team
+}
+
+func (b *Board) groups(me string) (all []written) {
+	had := map[string]bool{}
 	for _, m := range b.Msgs {
-		if o := m.Env.Opens; o != nil && slices.Contains(b.room(m.Env.ID), me) {
-			if m.Env.ID == project {
-				return project, nil
-			}
-			if Slug(o.Name) == Slug(project) {
-				found(m.Env.ID, o.Name)
-			}
+		if in := b.room(m.Env.ID); slices.Contains(in, me) {
+			all = append(all, written{m.Env.ID, oneLine(m.Env.Opens.Name), in})
+		} else if slug := m.Env.Project; !had[slug] && slug != "" && m.From != "" && public(&m.Env) {
+			had[slug] = true
+			all = append(all, written{"p/" + slug, oneLine(b.Called(slug)), nil})
 		}
 	}
-	if b.ofTeam(Slug(project)) {
-		found(team, b.Called(Slug(project)))
+	return
+}
+
+// group is the conversation of a project, by what somebody calls it. It never guesses: not between
+// two, and not what is meant by a name that is only like another. What was meant for a few would be
+// in front of the whole team then.
+func (b *Board) group(project, me string, t *Team, begins bool) (string, error) {
+	project = oneLine(project)
+	all := b.groups(me)
+	of := func(yes func(g written) bool) []written {
+		return slices.DeleteFunc(slices.Clone(all), func(g written) bool { return !yes(g) })
 	}
-	if len(same) > 0 {
-		like = same
+	listed := func(some []written) string {
+		return strings.Join(each(some, func(g written) string {
+			who := "the whole team"
+			if g.who != nil {
+				who = t.names(t.here(g.who))
+			}
+			return fmt.Sprintf("- %s \"%s\": %s", g.id, unfence(g.name), who)
+		}), "\n")
 	}
-	switch len(like) {
-	case 0:
-		return team, nil
-	case 1:
-		return like[0], nil
+	if len(of(func(g written) bool { return g.id == project })) > 0 {
+		return project, nil
 	}
-	return "", fmt.Errorf("There are %d projects that this could be. Nothing was done. Ask the user which one, and give its id instead of the name:\n%s", len(like), strings.Join(each(like, func(id string) string {
-		who, name := "the whole team", b.Called(strings.TrimPrefix(id, "p/"))
-		if in := b.room(id); in != nil {
-			who, name = t.names(in), b.ByID[id].Env.Opens.Name
+	name, exactly := strings.CutPrefix(project, "p/")
+	slug := Slug(name)
+	if slug == "" {
+		return "", errors.New("Give the project a name.")
+	}
+	id := strings.HasPrefix(name, "n-") && IDFormat.MatchString(name)
+	// Spaces, dashes and capitals are not what tells two names apart. Other signs may be, as in C++ and C#.
+	bare := func(s string) string {
+		body := strings.TrimRight(s, "-") // as in A-
+		return strings.NewReplacer(" ", "", "-", "", "_", "").Replace(strings.ToLower(body)) + s[len(body):]
+	}
+	mine := func(g written) bool { return !exactly || g.who == nil }
+	same := of(func(g written) bool { return mine(g) && strings.EqualFold(g.name, name) })
+	if len(same) == 0 {
+		same = of(func(g written) bool {
+			// One that a share began has no name but its slug, which has no signs
+			return mine(g) && (bare(g.name) == bare(name) || g.id == "p/"+name || g.id == "p/"+slug && g.name == slug)
+		})
+	}
+	switch {
+	case len(same) == 1:
+		return same[0].id, nil
+	case len(same) > 1:
+		return "", fmt.Errorf("There are %d projects that this could be. Nothing was done. Ask the user which one, and give its id instead of the name:\n%s", len(same), listed(same))
+	case id:
+	case exactly && begins:
+		if len(of(func(g written) bool { return g.id == "p/"+slug })) == 0 {
+			return "p/" + slug, nil
 		}
-		return fmt.Sprintf("- %s \"%s\": %s", id, unfence(oneLine(name)), who)
-	}), "\n"))
+		return "", fmt.Errorf("Nothing was done. There is a project called %s already, and %q is too much like it. Take another name.", b.Called(slug), name)
+	default:
+		if like := of(func(g written) bool { return alike(Slug(g.name), slug) }); len(like) > 0 {
+			other := ""
+			if begins {
+				other = fmt.Sprintf("\nIf the user wants a new one that the whole team sees, give \"p/%s\".", name)
+			}
+			return "", fmt.Errorf("No project is called %q. Nothing was done. If the user means one of these, give its id instead of the name:\n%s%s", project, listed(like), other)
+		}
+		if begins {
+			return "p/" + slug, nil
+		}
+	}
+	if len(all) == 0 {
+		return "", fmt.Errorf("No project %q. There are none yet. Nothing was done.", project)
+	}
+	return "", fmt.Errorf("No project %q. Nothing was done. Known projects:\n%s", project, listed(all))
+}
+
+// alike is true for two names of which one is in the other.
+func alike(a, b string) bool {
+	if len(a) < len(b) {
+		a, b = b, a
+	}
+	if b == "" {
+		return false
+	}
+	// Chinese has no spaces between its words
+	return strings.Contains("-"+a+"-", "-"+b+"-") || len(b) > len([]rune(b)) && len([]rune(b)) > 1 && strings.Contains(a, b)
 }
 
 // known is a project that there is, by what somebody calls it.
 func (b *Board) known(project, me string, t *Team) (*Project, error) {
-	id, err := b.group(project, me, t)
+	id, err := b.group(project, me, t, false)
 	if err != nil {
 		return nil, err
 	}
@@ -173,6 +235,15 @@ func (b *Baton) follow(ctx context.Context, board *Board, m *Msg, env *Envelope)
 		to, err := b.stillHere(ctx, board.room(in))
 		env.In, env.To = in, to
 		return true, err
+	case in == "" && !public(&m.Env) && m.From != "" && len(m.Env.Audience()) > 2:
+		// Between a few people. Without one of them the others would get it in another conversation.
+		all := b.notMe(m.Env.Audience())
+		to, err := b.stillHere(ctx, all)
+		if err != nil || len(to) < len(all) || len(to) < 2 {
+			return false, err
+		}
+		env.To = to
+		return true, nil
 	}
 	return false, nil
 }

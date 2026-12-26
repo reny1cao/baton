@@ -32,11 +32,7 @@ ready
 # What Person.swift asks for, because a test inside the iPhone cannot do it
 (while sleep 0.3; do
   [ -e $out/night.ask ] && { rm $out/night.ask; xcrun simctl ui "$id" appearance dark; }
-  [ -e $out/look.ask ] && { rm $out/look.ask; for i in $(seq 100 130); do
-    date +%T; ps -axo pid,pcpu,etime,comm | grep 'WebKit\|webpushd' | grep -v grep | awk '$2 > 1'
-    for p in $(pgrep -f 'com.apple.WebKit.WebContent'); do sample $p 1 10 -mayDie -file $out/look-$i-$p.txt >/dev/null 2>&1 & done; sleep 2.5
-  done; } &
-done) >$out/look.log 2>&1 &
+done) >/dev/null 2>&1 &
 # Safari is left alone before the test. When it was opened to warm up, Xcode did not get to see what is in it, five times of five.
 # When the phone was not ready, nothing of Baton was tried yet (there is no @@), and it begins again after a restart.
 for try in 1 2 3; do

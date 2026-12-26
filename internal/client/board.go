@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	. "github.com/reny1cao/baton/internal/wire"
@@ -89,6 +90,9 @@ type Board struct {
 	unblocked map[string][]*TaskNow
 	// News about tasks whose assignment has not arrived yet.
 	early map[string][]*Msg
+	// When others are first and last heard of, by who is in a conversation, see strangers.
+	mu    sync.Mutex
+	there map[string]map[string][2]string
 }
 
 // pickReviewer picks a reviewer who is not the owner: whoever has the fewest
@@ -107,7 +111,7 @@ func pickReviewer(owner string, people []string, load map[string]int) string {
 }
 
 func newBoard(input []*Msg) *Board {
-	b := &Board{ByID: map[string]*Msg{}, Tasks: map[string]*TaskNow{}, Projects: map[string]*Project{}, answered: map[string]bool{}, taken: map[string]*Msg{}, declined: map[string][]string{}, withdrawn: map[string]*Msg{}, replied: map[string][]string{}, typed: map[string][]string{}, settled: map[string][]string{}, unblocked: map[string][]*TaskNow{}, early: map[string][]*Msg{}}
+	b := &Board{ByID: map[string]*Msg{}, Tasks: map[string]*TaskNow{}, Projects: map[string]*Project{}, answered: map[string]bool{}, taken: map[string]*Msg{}, declined: map[string][]string{}, withdrawn: map[string]*Msg{}, replied: map[string][]string{}, typed: map[string][]string{}, settled: map[string][]string{}, unblocked: map[string][]*TaskNow{}, early: map[string][]*Msg{}, there: map[string]map[string][2]string{}}
 	// The first message to use an id keeps it, so nobody can replace or replay another's.
 	for _, m := range slices.SortedFunc(slices.Values(input), byTime(func(m *Msg) string { return m.ReceivedAt })) {
 		if b.ByID[m.Env.ID] == nil {
@@ -605,6 +609,8 @@ func (b *Board) search(query string, most int) (out []*Msg) {
 	words := strings.Fields(strings.ToLower(query))
 	for _, m := range slices.Backward(b.Msgs) {
 		s := text(m)
+		// Whoever looks for words that are bold in part does not see the signs for that
+		s += "\n" + strings.NewReplacer("*", "", "`", "", "~", "").Replace(s)
 		if len(out) < most && !slices.ContainsFunc(words, func(w string) bool { return !strings.Contains(s, w) }) {
 			out = append(out, m)
 		}

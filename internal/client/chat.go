@@ -128,7 +128,7 @@ func (b *Board) TalkOf(m *Msg, me string, t *Team) string {
 	}
 	slices.Sort(who)
 	if who = slices.Compact(who); len(who) > 2 {
-		if t.allOf(who, m) {
+		if t.allOf(who, m) && !b.strangers(t, who, m) {
 			return projectTalk(e.Project)
 		}
 		return "g/" + strings.Join(who, ",")
@@ -153,6 +153,38 @@ func (t *Team) allOf(who []string, m *Msg) bool {
 	return !slices.ContainsFunc(slices.Concat(t.Members, t.Left), func(p Member) bool {
 		return p.JoinedAt <= m.When() && (p.LeftAt == "" || p.LeftAt >= m.When()) && !slices.Contains(who, p.User)
 	})
+}
+
+// strangers is true when somebody else was there at that time who left before anybody noted that
+// (0.3): from the first to the last that these people know of them. Each of them has the same
+// messages for that, so nobody finds it in another conversation than the others.
+func (b *Board) strangers(t *Team, who []string, m *Msg) bool {
+	key := strings.Join(who, ",")
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	there, found := b.there[key]
+	if !found {
+		there = map[string][2]string{}
+		for _, m := range b.Msgs {
+			all := m.Env.Audience()
+			if m.From == "" || !public(&m.Env) && slices.ContainsFunc(who, func(u string) bool { return !slices.Contains(all, u) }) {
+				continue
+			}
+			for _, u := range all {
+				if !slices.Contains(who, u) {
+					there[u] = [2]string{first(there[u][0], m.When()), m.When()}
+				}
+			}
+		}
+		b.there[key] = there
+	}
+	for u, at := range there {
+		noted := slices.ContainsFunc(slices.Concat(t.Members, t.Left), func(p Member) bool { return p.User == u })
+		if !noted && at[0] <= m.When() && m.When() <= at[1] {
+			return true
+		}
+	}
+	return false
 }
 
 // Unread is true for what this person has not looked at. What they answered by their

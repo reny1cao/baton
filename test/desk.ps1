@@ -69,7 +69,8 @@ Ok 'a click on a notification opens its conversation, and it is seen' ((Hub '/ap
 Ok 'what is written there arrives' ((Hub '/api/chat?id=alex') -match 'At five\.')
 [System.Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 1; [System.Windows.Forms.SendKeys]::SendWait('{ESC}'); Picture '5-closed' 1
 Hub '/demo/more' | Out-Null; Start-Sleep 3
-Press 227 93; Start-Sleep 3; [System.Windows.Forms.SendKeys]::SendWait('Not today.'); Picture '8-writes' 1; Press 57 92; Picture '8-replied' 3
+# Windows puts the cursor back to the front once, soon after the first letter.
+Press 227 93; Start-Sleep 3; [System.Windows.Forms.SendKeys]::SendWait('N'); Start-Sleep 1; [System.Windows.Forms.SendKeys]::SendWait('ot today.'); Picture '8-writes' 1; Press 57 92; Picture '8-replied' 3
 Ok 'an answer is written in the notification' ((Hub '/api/chat?id=alex') -match 'Not today\.')
 
 Step 'night'

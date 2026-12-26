@@ -100,6 +100,33 @@ run(async () => {
   await until('a found message is opened where it was said', () => mei2.locator('.m.look', { hasText: '螺丝刀' }).isVisible())
   ok('with what came after it', await mei2.locator('.page.log .m').count() === 130)
 
+  // ---- A picture that comes late, and one that is taller than any window
+  await mei.evaluate(async () => {
+    const say = (id, more) => fetch('/api/send', { method: 'POST', body: JSON.stringify({ id, c: 'alex', ...more }) })
+    const c = Object.assign(document.createElement('canvas'), { width: 600, height: 2400 }), g = c.getContext('2d'); g.fillStyle = '#ddd'; g.fillRect(0, 0, 600, 2400)
+    const up = await (await fetch('/api/upload?name=' + encodeURIComponent('长截图.png'), { method: 'POST', body: await new Promise((yes) => c.toBlob(yes)) })).json()
+    await say('n-late0001', { x: '停机公告谁来发？' }); await say('n-late0002', { x: '最下面的按钮对吗？', files: [up] }); await say('n-late0003', { x: '今晚八点前要定。' }); await say('n-late0004', { x: '急。' })
+  })
+  // What an AI sent has a size that nobody knows until somebody looks at it
+  const unknown = (c) => c.addInitScript(() => {
+    const strip = (d) => { JSON.stringify(d, (k, v) => { if (v?.files) for (const f of v.files) { delete f.w; delete f.h } return v }); return d }, text = JSON.parse, json = Response.prototype.json
+    JSON.parse = (...a) => strip(text(...a)); Response.prototype.json = async function () { return strip(await json.call(this)) }
+  })
+  const alex2 = await person(null, 'win', [400, 620]); await unknown(alex2)
+  let come; const comes = new Promise((yes) => { come = yes }); await alex2.route('**/m/**', async (r) => { await comes; await r.continue() })
+  await alex2.goto(HOST + '/demo/as/alex'); await row(alex2, 'mei').click(); await alex2.waitForTimeout(600)
+  ok('what stands below a picture on its way was not seen', (await alex2.evaluate(async () => (await (await fetch('/api/open')).json()).news.chats.find((c) => c.id === 'mei').nw)).includes('n-late0004'))
+  come(); await until('the picture is there', () => alex2.evaluate(() => document.querySelector('.log .pic img').naturalHeight > 2000))
+  await alex2.waitForTimeout(300)
+  ok('it still begins with what is new', await alex2.evaluate(() => { const t = (e) => document.querySelector(e).getBoundingClientRect().top, y = t('.log .fresh') - t('.log .scroll'); return y >= 0 && y < 40 }))
+  await alex2.locator('.log .pic').click(); await alex2.waitForTimeout(500)
+  ok('and all of a tall picture is to be seen', await alex2.evaluate(() => { const r = document.querySelector('.photo img').getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight && r.height > 300 && Math.abs(r.width / r.height - .25) < .01 }))
+
+  // ---- Loaded again on another page than a conversation
+  await back(alex2); await back(alex2); await alex2.click('[data-a=more]'); await alex2.click('text=团队和设备'); await alex2.waitForTimeout(500)
+  await alex2.reload(); await alex2.waitForSelector('.home .row'); await alex2.waitForTimeout(300); await row(alex2, 'mei').click(); await alex2.waitForTimeout(500); await alex2.goBack(); await alex2.waitForTimeout(500)
+  ok('back is the list at once', await alex2.locator('.page').count() === 1)
+
   // ---- What used to go wrong
   // A page that was away for long has no gap when it is back
   await row(mei2, 'alex').or(mei2.locator('.home [data-a=clear]')).first().click().catch(() => {})

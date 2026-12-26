@@ -112,7 +112,7 @@ if (start && !('done' in start.dataset)) {
   if (system) {
     const lines = async () => {
       const i = await get(), line = system.value === 'windows' ? i.windows : i.command
-      part('command').textContent = line
+      part('command').textContent = line; all('[data-for]').forEach((e) => show(e, e.dataset.for === system.value))
       part('prompt').textContent = `${part('prompt').dataset.text}\n\n${line}`
       for (const n of ['command', 'prompt']) { const b = part('copy-' + n); b.disabled = false; b.onclick = () => copy(part(n).textContent, b) }
     }

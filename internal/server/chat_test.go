@@ -139,7 +139,7 @@ func (p *page) listen(until func(news) bool) (all news) {
 
 // Whoever did not get a message has not seen it, however far they read after that, and its writer is told.
 func TestNotEverybodyGotIt(t *testing.T) {
-	s, _, hub := harbor(t)
+	s, h, hub := harbor(t)
 	renyi, dana := at(t, hub, "renyi", "/"), at(t, hub, "dana", "/")
 	s.mu.Lock()
 	s.full = map[string]bool{"dana": true}
@@ -170,6 +170,27 @@ func TestNotEverybodyGotIt(t *testing.T) {
 	}
 	if got, seen := who("n-bbbbbbbb"); !got || !seen {
 		t.Error("this one is", got, seen)
+	}
+	// Somebody's AI sends by itself, so the hub does not know of it until it says so. Nobody can say
+	// that of what another one wrote.
+	s.mu.Lock()
+	s.full = map[string]bool{"dana": true}
+	s.mu.Unlock()
+	renyi.ask("/api/send", map[string]any{"id": "n-cccccccc", "c": "@team", "x": "By an AI"})
+	h.live.reached("n-cccccccc", "dana", true)
+	s.mu.Lock()
+	s.full = nil
+	s.mu.Unlock()
+	renyi.ask("/api/send", map[string]any{"id": "n-dddddddd", "c": "@team", "x": "Later"})
+	dana.ask("/api/seen", map[string]any{"c": "@team", "ids": []string{"n-dddddddd"}})
+	if code, _ := dana.ask("/api/missed", map[string]any{"id": "n-cccccccc", "who": []string{"alex"}}); code != 404 {
+		t.Error(code)
+	}
+	if code, text := renyi.ask("/api/missed", map[string]any{"id": "n-cccccccc", "who": []string{"dana", "nobody"}}); code != 200 {
+		t.Error(code, text)
+	}
+	if got, seen := who("n-cccccccc"); got || seen {
+		t.Error("it is not with Dana", got, seen)
 	}
 	// `baton resend` brings it after all.
 	s.mu.Lock()

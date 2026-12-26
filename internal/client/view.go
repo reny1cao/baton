@@ -50,13 +50,15 @@ func (t *Team) along(b *Board, m *Msg) string {
 		return ""
 	}
 	if o := b.ByID[e.In]; e.In != Everyone && o != nil && o.Env.Opens != nil {
-		return fmt.Sprintf(" [in the group \"%s\": %s read it, and any answer to it]", unfence(oneLine(o.Env.Opens.Name)), t.names(b.room(e.In)))
+		return fmt.Sprintf(" [in the group \"%s\": %s read it, and any answer to it]", unfence(oneLine(o.Env.Opens.Name)), t.names(t.here(b.room(e.In))))
 	}
 	switch all := e.Audience(); {
 	case e.In == Everyone && e.Project != "":
 		return fmt.Sprintf(" [in the group \"%s\": the whole team reads it, and any answer to it]", unfence(oneLine(b.Called(e.Project))))
 	case e.In == Everyone:
 		return " [to the whole team, which also reads any answer to it]"
+	case len(all) > 2 && e.In == "" && !public(e) && len(t.here(all)) == len(all): // see follow
+		return " [between " + t.names(all) + ", who all read any answer to it]"
 	case len(all) > 2 && e.In == "":
 		return " [between " + t.names(all) + "]"
 	}
@@ -369,7 +371,7 @@ func (t *Team) project(b *Board, p *Project, me string) (string, []*Msg) {
 	}
 	only := ""
 	if in != nil {
-		only = fmt.Sprintf("Only these see it: %s. Its id is %s.", t.names(in), p.ID)
+		only = fmt.Sprintf("Only these see it: %s. Its id is %s.", t.names(t.here(in)), p.ID)
 	}
 	return Join("\n\n",
 		"# Project "+unfence(p.Name), only,

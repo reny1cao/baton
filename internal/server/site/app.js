@@ -6,7 +6,7 @@
 const Baton = (root, host) => {
   const { os, me, t } = host, phone = os === 'ios' || os === 'android'
   const people = {}, chats = new Map(), msgs = new Map(), log = new Map(), found = new Map(), write = {}
-  let stack = [], off = false, wide = false, mark = null, pin = true, wrote = 0, typedAt = -1e9
+  let stack = [], off = false, wide = false, mark = null, pin = true, put = null, wrote = 0, typedAt = -1e9
 
   // ---- Small things
   const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
@@ -213,7 +213,7 @@ const Baton = (root, host) => {
     const id = c.nw.find((id) => msgs.has(id)), e = id && !mine(last(c)) && $(`.m[data-id="${CSS.escape(id)}"]`)
     if (!e || e.getBoundingClientRect().top >= scroller().getBoundingClientRect().top + roof()) return false
     pin = false; if (c.nw.length > 1 && mark !== id) { mark = id; talk(c, true) }
-    begin($('.fresh') ?? $(`.m[data-id="${CSS.escape(id)}"]`)); see(); return true
+    put = () => begin($('.fresh') ?? $(`.m[data-id="${CSS.escape(id)}"]`)); put(); see(); return true
   }
   // How much of a conversation lies under its header, and how it is moved so that something stands right below that
   const roof = () => os === 'ios' ? $('.log .bar').offsetHeight + 10 : 12
@@ -237,6 +237,8 @@ const Baton = (root, host) => {
     todo.forEach((x, i) => { const [w, was] = widths[i]; if (w > 0 && w < was - 1) x.style.width = Math.ceil(w) + 1 + 'px' })
   }
   const conversation = (c) => `<section class="page log" aria-label="${esc(c.n)}"><header class="bar"><button class="ib glass" data-a="back" aria-label="${t('Back')}">${icon.back}<span class="cnt"></span></button><button class="who glass" data-a="page" data-id="info" data-of="${esc(c.id)}">${face(c)}<span><b class="cut">${esc(c.n)}</b>${c.k === 'group' ? `<small class="cut">${esc(c.who.filter((u) => u !== me).map(nm).concat(t('You')).join(t(', ')))}</small>` : ''}</span></button></header><p class="net" role="status" hidden>${icon.off}<span></span></p><div class="scroll" tabindex="-1"><div class="msgs" role="log" aria-label="${t('Messages')}"></div></div><footer class="say"${c.shut ? ' hidden' : ''}><button class="low" data-a="low" aria-label="${t('To the newest')}" hidden>${icon.down}<span class="n" hidden></span></button><div class="over2"></div><form><button type="button" class="ib add ${os === 'ios' ? 'glass' : ''}" data-a="attach" aria-label="${t('Add a photo or file')}">${icon.add}</button><div class="tx ${os === 'ios' ? 'glass' : ''}" data-a="write"><div class="with"></div><textarea rows="1" placeholder="${t('Message')}" aria-label="${t('Message')}" enterkeyhint="${phone ? 'enter' : 'send'}"></textarea></div><button class="send" aria-label="${t('Send')}" disabled>${icon.send}</button></form><input type="file" multiple hidden></footer></section>`
+  // Who is in it may change while it is open
+  const head = (c) => { const e = $('.log .who'), now = $('.who', make(conversation(c))); if (e.innerHTML !== now.innerHTML) e.innerHTML = now.innerHTML }
   const cur = () => { const p = stack.at(-1); return p?.kind === 'c' ? chats.get(p.arg) : null }
   const scroller = () => stack.at(-1)?.kind === 'c' ? $('.scroll', stack.at(-1).el) : null
   const bottom = (smooth) => { const s = scroller(); s?.scrollTo({ top: s.scrollHeight, behavior: smooth ? 'smooth' : 'instant' }) }
@@ -250,7 +252,9 @@ const Baton = (root, host) => {
     const low = $('.low'), n = $('.n', low), say = () => { low.hidden = rest < (c.nw.length ? 30 : 160); n.hidden = !c.nw.length; n.textContent = c.named?.length ? '@' : c.nw.length > 99 ? '99+' : c.nw.length }; say()
     if (!c.nw.length || !host.awake()) return
     const end = s.getBoundingClientRect().bottom - ($('.say').offsetHeight * (os === 'ios')), was = c.nw.length
-    const now = c.nw.filter((id) => { const e = $(`.m[data-id="${CSS.escape(id)}"] .b`); return e && e.getBoundingClientRect().top + Math.min(e.offsetHeight, 60) <= end + 1 })
+    // What stands below a picture that is still on its way is about to be pushed out of sight
+    const late = all('.pic img:not([width])', s).find((i) => !i.complete && i.getBoundingClientRect().bottom >= s.getBoundingClientRect().top)
+    const now = c.nw.filter((id) => { const e = $(`.m[data-id="${CSS.escape(id)}"] .b`); return e && e.getBoundingClientRect().top + Math.min(e.offsetHeight, 60) <= end + 1 && !(late && late.compareDocumentPosition(e) & 4) })
     if (!now.length) return
     for (const k of ['nw', 'hits', 'named']) c[k] = (c[k] ?? []).filter((id) => !now.includes(id))
     host.seen(c.id, now); if (c.nw.length !== was) list()
@@ -258,7 +262,7 @@ const Baton = (root, host) => {
   }
   // A date that floats over the messages is only there while they move, as in WhatsApp
   let still = 0, moved = -1e9
-  for (const e of ['wheel', 'touchmove', 'keydown']) root.addEventListener(e, (ev) => { if (!ev.key || /^(Page|Home|End|Arrow)/.test(ev.key) && !ev.target.matches('textarea,input')) moved = performance.now() }, { passive: true })
+  for (const e of ['wheel', 'touchmove', 'keydown']) root.addEventListener(e, (ev) => { if (!ev.key || /^(Page|Home|End|Arrow)/.test(ev.key) && !ev.target.matches('textarea,input')) { moved = performance.now(); put = null } }, { passive: true })
   function stick(s) {
     const top = s.getBoundingClientRect().top
     all('.day', s).forEach((d) => { const y = d.getBoundingClientRect().top; d.classList.toggle('stuck', d.parentNode.getBoundingClientRect().top + 14 < y - 1 && y - top < 160) })
@@ -269,7 +273,7 @@ const Baton = (root, host) => {
     const c = cur()
     if (!msgs.has(id)) { if (!await reach(c, id) || cur() !== c) return; talk(c) }
     const e = $(`.m[data-id="${CSS.escape(id)}"]`), s = scroller(); if (!e) return
-    pin = false
+    pin = false; put = null
     s.scrollTo({ top: s.scrollTop + e.getBoundingClientRect().top - s.getBoundingClientRect().top - Math.max(90, (s.clientHeight - e.offsetHeight) / 3), behavior: 'smooth' })
     e.classList.remove('look'); void e.offsetWidth; e.classList.add('look')
   }
@@ -306,7 +310,7 @@ const Baton = (root, host) => {
   function send(c, x, o = {}) {
     const m = { id: host.id(), c: c.id, f: me, t: Math.max(host.now(), at(c) + 1), x, wait: true, ...o }
     if (c.k === 'group') { const at = [...new Set(marks(x, c.who.filter((u) => u !== me && people[u])).map((k) => k.u).filter(Boolean))]; if (at.length) m.at = at }
-    pin = true; mark = null
+    pin = true; mark = null; put = null
     take({ msgs: [m] }); $(`.m[data-id="${CSS.escape(m.id)}"]`)?.classList.add('sent')
     host.send(m)
   }
@@ -388,7 +392,7 @@ const Baton = (root, host) => {
 
   // ---- Going from page to page
   const quiet = () => wide || calm()
-  const leave = () => { const c = cur(); if (c) { mark = null; asked++ } }
+  const leave = () => { const c = cur(); put = null; if (c) { mark = null; asked++ } }
   function go(kind, arg, o = {}) {
     shut?.(true)
     if (kind === 'c' && cur()?.id === arg) { if (o.m) jump(o.m); return }
@@ -423,7 +427,7 @@ const Baton = (root, host) => {
     mark = c.nw.length > 1 ? c.nw[0] : null; pin = !mark && !o.m
     // Until all of it is there, nothing counts as seen
     c.waiting = away || first && (!log.get(c.id)?.length || c.nw.some((id) => !msgs.has(id))); talk(c, true)
-    const place = () => { const f = $('.fresh'); if (o.m && msgs.has(o.m)) jump(o.m); else if (f) begin(f); else bottom(); see() }
+    const place = () => { const f = $('.fresh'); put = f && !o.m ? () => { const f = $('.fresh'); if (f) begin(f) } : null; if (o.m && msgs.has(o.m)) jump(o.m); else if (f) begin(f); else bottom(); see() }
     place()
     if (!phone) el.focus({ preventScroll: true })
     if (!first && !away) return
@@ -437,7 +441,7 @@ const Baton = (root, host) => {
   const reach = async (c, id) => { await c.filling; return msgs.has(id) || await fill(c, id) && msgs.has(id) }
   async function older(c) {
     const s = scroller(), h = s.scrollHeight, y = s.scrollTop
-    if (await fill(c) && cur() === c) { pin = false; talk(c); s.scrollTop = y + s.scrollHeight - h }
+    if (await fill(c) && cur() === c) { pin = false; put = null; talk(c); s.scrollTop = y + s.scrollHeight - h }
   }
 
   // ---- What comes in. Messages are never taken away by it, only changed.
@@ -463,9 +467,9 @@ const Baton = (root, host) => {
     if (still) return
     const c = cur(), s = scroller()
     // Whoever is almost at the end stays at the end
-    if (c && s && s.scrollHeight - s.scrollTop - s.clientHeight < 120 && fresh.some((id) => msgs.get(id)?.c === c.id)) pin = true
+    if (c && s && s.scrollHeight - s.scrollTop - s.clientHeight < 120 && fresh.some((id) => msgs.get(id)?.c === c.id)) { pin = true; put = null }
     if (c && msgs.get(draft().re)?.gone) { delete draft().re; delete draft().q; jot() }
-    if (c && touched.has(c.id)) { above(); talk(c); fresh.forEach((id) => { const m = msgs.get(id); if (!mine(m)) $(`.m[data-id="${CSS.escape(id)}"]`)?.classList.add('came') }) }
+    if (c && touched.has(c.id)) { above(); head(c); talk(c); fresh.forEach((id) => { const m = msgs.get(id); if (!mine(m)) $(`.m[data-id="${CSS.escape(id)}"]`)?.classList.add('came') }) }
     list()
   }
   // The hub does not know any more what this page has, and gives it the end of everything once more.
@@ -502,12 +506,12 @@ const Baton = (root, host) => {
       e.style.width = big ? `${Math.max(e.naturalWidth / devicePixelRatio, r.width * 2.5)}px` : ''
       const n = e.getBoundingClientRect(), b = box.getBoundingClientRect(); if (big) { box.scrollLeft += n.left + x * n.width - (b.left + b.width / 2); box.scrollTop += n.top + y * n.height - (b.top + b.height / 2) }
     },
-    low: () => { const to = cur().named?.[0]; if (to) return jump(to); pin = true; mark = null; bottom(true) },
+    low: () => { const to = cur().named?.[0]; if (to) return jump(to); pin = true; mark = null; put = null; bottom(true) },
     more: (e) => menu([...(Object.keys(people).length > 1 ? [['page', icon.group, t('New project'), 'project']] : []), ...(host.invites === false ? [] : [['page', icon.invite, t('Invite someone'), 'invite']]), ['page', phone ? icon.desk : icon.phone, phone ? t('Add a computer') : t('Add a phone'), 'device'], ...(host.start ? [['start', icon.star, t('Connect the AI on this computer')]] : []), ...(host.about ? [['page', icon.team, t('Team and devices'), 'team']] : [])], e),
     page: (e) => { shut?.(true); go(e.dataset.id, e.dataset.of) }, start: () => host.start(), later: () => { host.hello().later(); list() }, hello: async (e) => { e.disabled = true; await host.hello().go(); e.disabled = false },
     clear: () => { const i = $('.home input'); i.value = ''; i.focus(); search() },
     jump: (e) => jump(e.dataset.id), menu: (e) => about(e.dataset.id, os === 'mac' || os === 'win' ? e : $('.b', e.parentNode)),
-    unfold: (e) => { pin = false; msgs.get(e.dataset.id).wide = true; talk(cur()) },
+    unfold: (e) => { pin = false; put = null; msgs.get(e.dataset.id).wide = true; talk(cur()) },
     reply: (e) => { shut(true); cite(e.dataset.id) }, nore: () => { delete draft().re; delete draft().q; jot(); above(); $('.say textarea').focus() },
     copy: (e) => { const m = msgs.get(e.dataset.id); shut(); host.copy(m.x) },
     seenby: (e) => { shut(true); go('seenby', e.dataset.id) },
@@ -533,7 +537,9 @@ const Baton = (root, host) => {
   root.addEventListener('dragleave', (ev) => { if (!ev.relatedTarget || !root.contains(ev.relatedTarget)) $('.over')?.remove() })
   root.addEventListener('drop', (ev) => { $('.over')?.remove(); if (!cur() || !ev.dataTransfer.files.length) return; ev.preventDefault(); add(ev.dataTransfer.files) })
   root.addEventListener('scroll', (ev) => { const s = ev.target; if (s.parentNode === stack[0].el && os === 'ios') $('.top').classList.toggle('slid', s.scrollTop > 34); if (s !== scroller()) return; see(); const c = cur(); if (s.scrollTop < 300 && c.more && c.asked && !c.filling) older(c) }, true)
-  root.addEventListener('load', () => { if (pin) bottom() }, true)
+  // A picture has come that nobody knew the size of. Until somebody moves, a conversation stays where it was opened.
+  for (const e of ['load', 'error']) root.addEventListener(e, (ev) => { if (!ev.target.closest?.('.msgs')) return; if (put) put(); else if (pin) bottom(); see() }, true)
+  root.addEventListener('pointerdown', () => { put = null }, true)
   root.addEventListener('keydown', (ev) => {
     if (ev.isComposing || ev.keyCode === 229) return
     const k = shut && ev.key === 'Tab' ? (ev.shiftKey ? 'ArrowUp' : 'ArrowDown') : ev.key, e = ev.target, box = e.closest('.menu,.rows'), names = $('.up [role=option]')

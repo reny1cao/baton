@@ -145,14 +145,14 @@ func (t *Team) Calls(m *Msg, say Say) []string {
 	if e.Origin == nil || len(all) < 3 || len(who) == 0 {
 		return nil
 	}
+	own := *e
+	own.Passed = nil
 	if len(who) >= len(all)-1 {
-		if e.In == "" {
+		if e.In == "" || atAll.MatchString(own.Render()) {
 			return nil // among a few, all are meant anyway
 		}
 		return []string{say("everyone")}
 	}
-	own := *e
-	own.Passed = nil
 	called := t.calledIn(own.Render(), who)
 	return each(slices.DeleteFunc(slices.Clone(who), func(u string) bool { return slices.Contains(called, u) }), t.Named)
 }
@@ -198,7 +198,7 @@ func (b *Board) Heard(m *Msg, t *Team, me string, say Say) (title, body string) 
 // Called is a project's name as its people write it.
 func (b *Board) Called(project string) string {
 	for _, m := range slices.Backward(b.Msgs) {
-		if o := m.Env.Opens; o != nil && m.Env.In == Everyone && Slug(o.Name) == project && m.From != "" {
+		if o := m.Env.Opens; o != nil && m.Env.In == Everyone && m.Env.Project == project && m.From != "" {
 			return o.Name
 		}
 	}

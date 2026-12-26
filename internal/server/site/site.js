@@ -156,11 +156,14 @@
   // What was written here before, or in another window that is closed by now, goes out from this one.
   // What was answered in a notification (sw.js) has no window, and goes out at once.
   const adopt = (now) => store((s) => s.getAll()).then((all) => {
-    for (const { m, me, fail, off, rung } of (all ?? []).sort((a, b) => a.m.t - b.m.t)) {
+    for (let { m, me, fail, off, rung } of (all ?? []).sort((a, b) => a.m.t - b.m.t)) {
       if (me !== at.me || now && !rung || out.some((x) => x.id === m.id)) continue
       const had = app.msg(m.id)
       if (had?.fail && !off) continue
       if (had && !off) { store((s) => s.delete(m.id)); continue } // it did arrive
+      // What was answered so long ago may not be meant any more. It is there to be sent with a tap.
+      const old = rung && Date.now() - m.t > 432e5; fail ||= old
+      if (old) keep(m, { fail })
       if (!fail) out.push(Object.assign(m, { tried: true, off, kept: true }))
       if (off) app.take(m.sent ? { msgs: [{ ...m, gone: true }] } : { drop: [m.id] })
       else { pictures(m); app.take({ msgs: [{ ...m, wait: fail ? undefined : true, fail }] }) }
@@ -309,6 +312,8 @@
     at.tab = ''; app.line(false)
   }
   const again2 = history.state?.n === 1 && history.state.kind === 'c' && at.open.c === history.state.arg // loaded once more: the list lies under it already
+  // So it does under any other page, which is not there any more
+  if (history.state?.n && !again2) await new Promise((yes) => { then = yes; history.go(-history.state.n); setTimeout(() => { then = null; yes() }, 1000) })
   if (location.pathname !== '/' && !again2) history.replaceState(null, '', '/')
   if (at.open.p) { app.go(at.open.p, undefined, { still: true }); push(at.open.p) }
   if (at.open.c) { app.go('c', at.open.c, { m: at.open.m, still: true }); if (again2) deep = 1; else push('c', at.open.c) }
