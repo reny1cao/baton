@@ -14,7 +14,7 @@ import (
 	. "github.com/reny1cao/baton/internal/wire"
 )
 
-// What people do, against a team server that keeps messages in memory.
+// What people do, against a Baton server that keeps messages in memory.
 
 type fakeServer struct {
 	mu          sync.Mutex

@@ -95,7 +95,7 @@ func (p *person) popups() []string {
 }
 func (p *person) join(line string) {
 	p.t.Helper()
-	if out, ok := p.run(nil, "sh", "-c", line); !ok || !strings.Contains(out, "You're on Rocket, ") {
+	if out, ok := p.run(nil, "sh", "-c", line); !ok || !strings.Contains(out, "You're in, ") {
 		p.t.Fatal(out)
 	}
 }
@@ -173,7 +173,7 @@ func TestTeam(t *testing.T) {
 		if s := read(a.home, ".claude", "settings.json"); s != claudeSettings || there(a.home, ".codex", "hooks.json") {
 			t.Error("a hook was added:", s)
 		}
-		want(t, a.popups()[0], "You will see this when a teammate")
+		want(t, a.popups()[0], "You will see this when somebody")
 		for _, s := range []string{".cursor/skills", ".agents/skills", ".gemini/skills", ".claude/skills"} {
 			if !there(a.home, s, "baton", "SKILL.md") {
 				t.Error(s)
@@ -193,7 +193,7 @@ func TestTeam(t *testing.T) {
 		bin := filepath.Join(a.home, ".baton", "bin", "baton")
 		for _, args := range [][]string{{"invite", "mallory"}, {"invite", "alex", "--admin"}} {
 			out, _ := a.run(nil, bin, args...)
-			want(t, out, "Only a team admin")
+			want(t, out, "Only an admin")
 		}
 		// A second Alex must not get the first one's mail.
 		out, _ = r.run(nil, filepath.Join(r.home, ".baton", "bin", "baton"), "invite", "alex", "--name", "Alex Two")
@@ -714,7 +714,7 @@ func TestTeam(t *testing.T) {
 		if err == nil {
 			t.Error("it went on")
 		}
-		want(t, string(out), "already has a team server, set up in "+dir)
+		want(t, string(out), "already has a Baton server, set up in "+dir)
 		want(t, renyi.ok(t, "team", nil), "Rocket\n")
 	})
 

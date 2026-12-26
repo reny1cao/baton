@@ -58,7 +58,7 @@ type handoffInput struct {
 	DoneWhen string  `json:"done_when,omitempty" jsonschema:"How to tell it is finished."`
 	NeededBy string  `json:"needed_by,omitempty" jsonschema:"Only a date or time the user gave."`
 	details
-	Continues string   `json:"continues,omitempty" jsonschema:"When this work, or part of it, came to the user from a teammate: the id of that handoff. What it said, its limits and its files go along by themselves, and so does what the user and its sender wrote to each other about it."`
+	Continues string   `json:"continues,omitempty" jsonschema:"When this work, or part of it, came to the user from somebody: the id of that handoff. What it said, its limits and its files go along by themselves, and so does what the user and its sender wrote to each other about it."`
 	Outside   bool     `json:"outside_project,omitempty" jsonschema:"Only after this tool asked, and the user said yes to it: whoever gets this may see what came from a project they are not in."`
 	Project   string   `json:"project,omitempty"`
 	Group     bool     `json:"in_group,omitempty" jsonschema:"Say it in the project's group, where everyone in the project reads along. Only when the user wants that: otherwise it stays between the two."`
@@ -576,7 +576,7 @@ func ServeMCP(version string) error {
 	if b, err := s.get(); err == nil {
 		soon, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
 		if t, err := b.Team(soon); err == nil && newer(t.Version, version) {
-			say += "\n\nThe team server has a newer Baton. When it suits the user, offer to run: " + CommandName() + " update"
+			say += "\n\nThe Baton server has a newer Baton. When it suits the user, offer to run: " + CommandName() + " update"
 		}
 		cancel()
 		if from != nil {

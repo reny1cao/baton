@@ -15,7 +15,7 @@ import (
 )
 
 // A Mailbox reads mail into messages and sends new ones. Besides those of people there is
-// the record of what was said in all projects, which only the team server reads.
+// the record of what was said in all projects, which only the Baton server reads.
 
 const cacheVersion = 5
 
@@ -337,7 +337,7 @@ type attachment struct {
 	blob       string // instead of data: a file that is on the server already
 }
 
-// Send puts a message in Sent and hands it to the server in one request. The team server
+// Send puts a message in Sent and hands it to the server in one request. The Baton server
 // adds the record to what is said in a project, and refuses what is for somebody unknown.
 func (b *Mailbox) Send(ctx context.Context, env *Envelope, files []attachment) error {
 	b.mu.Lock()
@@ -429,7 +429,7 @@ func (b *Mailbox) Send(ctx context.Context, env *Envelope, files []attachment) e
 			if d.Delivered == "no" {
 				who, _, _ := strings.Cut(to, "@")
 				if who == recordUser {
-					who = "the team's shared record"
+					who = "the shared record"
 				} else {
 					people = append(people, who)
 				}
@@ -585,8 +585,8 @@ func (b *Mailbox) mark(ctx context.Context, msgs []*Msg, keyword string, on bool
 	return nil
 }
 
-// merge puts a person's own mail and what the team server has of their projects together. For
-// that the team server decides the order and the content, so everybody works out
+// merge puts a person's own mail and what the Baton server has of their projects together. For
+// that the Baton server decides the order and the content, so everybody works out
 // the same state. The person's own copy says whether they have read it.
 func merge(own, record []*Msg, me string) []*Msg {
 	mine := make(map[string]*Msg, len(own))

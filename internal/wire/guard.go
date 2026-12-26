@@ -24,7 +24,7 @@ var patterns = []struct {
 	{"a Slack token", regexp.MustCompile(`\bxox[abeoprs]-[A-Za-z0-9-]{10,}`)},
 	{"a Google API key", regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{35}\b`)},
 	{"an npm token", regexp.MustCompile(`\bnpm_[A-Za-z0-9]{36}\b`)},
-	{"a team server password", regexp.MustCompile(`\bapp_[a-z0-9]{30,}\b`)},
+	{"a Baton server password", regexp.MustCompile(`\bapp_[a-z0-9]{30,}\b`)},
 	{"a signed token (JWT)", regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}`)},
 }
 var (

@@ -125,7 +125,7 @@ func (b *Baton) link(ctx context.Context, use string) (*Link, error) {
 		return nil, err
 	}
 	if l.QR == "" {
-		return nil, errors.New("Your team server is from before Baton had pages. Ask an admin to update it: they run the new version's deploy again.")
+		return nil, errors.New("Your Baton server is from before Baton had pages. Ask an admin to update it: they run the new version's deploy again.")
 	}
 	return &l, nil
 }
@@ -178,7 +178,7 @@ func browse(link string) error {
 // Phone shows a code for the phone's camera, and says when the phone is in.
 func (b *Baton) Phone(ctx context.Context, say Printer) error {
 	if IsLoopback(b.Config.URL) {
-		return fmt.Errorf("Only this computer can reach the team server at %s, so a phone cannot open it. Whoever runs it can let phones in: deploy again with --domain or --url.", b.Config.URL)
+		return fmt.Errorf("Only this computer can reach the Baton server at %s, so a phone cannot open it. Whoever runs it can let phones in: deploy again with --domain or --url.", b.Config.URL)
 	}
 	l, err := b.link(ctx, "phone")
 	if err != nil {
@@ -209,7 +209,7 @@ func (b *Baton) Phone(ctx context.Context, say Printer) error {
 		}
 		for _, d := range now {
 			if !slices.ContainsFunc(before, func(x Device) bool { return x.ID == d.ID }) {
-				say("%s\n\nTurn on notifications there, and you know when a teammate needs you.", Headline(strings.TrimSuffix(d.Name, " (browser)")+" is connected."))
+				say("%s\n\nTurn on notifications there, and you know when somebody needs you.", Headline(strings.TrimSuffix(d.Name, " (browser)")+" is connected."))
 				return nil
 			}
 		}

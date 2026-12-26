@@ -23,7 +23,7 @@ type follower struct {
 func follows(t *testing.T) *follower {
 	t.Helper()
 	if windows {
-		t.Skip("a team server runs on Linux")
+		t.Skip("a Baton server runs on Linux")
 	}
 	dir := t.TempDir()
 	f := &follower{t: t, dir: dir, builds: filepath.Join(dir, "builds"), server: filepath.Join(dir, "my server"), auto: filepath.Join(dir, "auto"), docker: filepath.Join(dir, "docker.log")}

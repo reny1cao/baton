@@ -54,7 +54,7 @@ type Baton struct {
 	directory func() *Team
 	claims    func(id, holder string, back bool) error
 	begins    func(r Room) error
-	// What was said in this person's projects, as the team server has it, and a file that came with it.
+	// What was said in this person's projects, as the Baton server has it, and a file that came with it.
 	past func(ctx context.Context) ([]*Msg, error)
 	kept func(ctx context.Context, m *Msg, f File) ([]byte, error)
 
@@ -335,7 +335,7 @@ func (b *Baton) send(ctx context.Context, env Envelope, f From) (*Envelope, erro
 		total += x.Size
 		file := attachment{name: x.Name, kind: x.Type, blob: x.BlobID}
 		if x.m.Shared {
-			// The team server has it, and only what is in one's own mailbox can be attached.
+			// The Baton server has it, and only what is in one's own mailbox can be attached.
 			if file.data, err = b.File(ctx, x.m, x.File); err != nil {
 				return nil, err
 			}
@@ -1088,7 +1088,7 @@ func (b *Baton) review(ctx context.Context, id, verdict, body string, f From) (*
 		}
 	}
 	if t == nil && about.msg.Mine && verdict != "comment" {
-		return nil, errors.New("That is your own work. A teammate has to review it.")
+		return nil, errors.New("That is your own work. Somebody else has to review it.")
 	}
 	to := b.between(about.Board, id)
 	if t != nil {
@@ -1165,7 +1165,7 @@ func (b *Baton) after(ctx context.Context, env *Envelope) (*Board, error) {
 		if err != nil {
 			return nil, fmt.Errorf("This went out as %s, so do not send it again. What changed cannot be shown: %w", env.ID, err)
 		}
-		// The order in a project is that of the team server, which is the same for everyone.
+		// The order in a project is that of the Baton server, which is the same for everyone.
 		if board.past[env.ID] || RoomOf(env) == "" && board.ByID[env.ID] != nil || i > 20 {
 			return board, nil
 		}

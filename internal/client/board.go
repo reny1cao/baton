@@ -95,7 +95,7 @@ type Board struct {
 	there map[string]map[string][2]string
 	// The projects that this person is in, by the id of their conversation.
 	rooms map[string]*Room
-	// What the team server has of them, by the id of the message.
+	// What the Baton server has of them, by the id of the message.
 	past map[string]bool
 }
 

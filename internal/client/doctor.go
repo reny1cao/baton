@@ -54,7 +54,7 @@ func Doctor(ctx context.Context, version string, say Printer) (bad int, err erro
 			return "", errors.New("missing. Run the line from a new invite again")
 		}
 		if t, err := b.Team(ctx); err == nil && newer(t.Version, version) {
-			return "", fmt.Errorf("this is version %s, and your team server has %s. Get it with: %s update", version, t.Version, CommandName())
+			return "", fmt.Errorf("this is version %s, and your Baton server has %s. Get it with: %s update", version, t.Version, CommandName())
 		}
 		return version + " in " + program(), nil
 	})

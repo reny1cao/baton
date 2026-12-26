@@ -372,7 +372,7 @@ func (h *Hub) Invite(ctx context.Context, r inviteRequest) (string, error) {
 		// Anyone may add a device of their own, and bring somebody new. Whoever gets a link with a
 		// username on it says nothing any more about who they are, so that takes an admin.
 		if !me.Admin && (user != me.User && !r.Open || r.Admin != nil && *r.Admin) {
-			return "", refuse(403, "Only a team admin can choose a username for somebody.")
+			return "", refuse(403, "Only an admin can choose a username for somebody.")
 		}
 		if r.Room != "" && (!r.Open || !h.room(r.Room).Has(me.User)) {
 			return "", refuse(404, notInIt)
@@ -726,7 +726,7 @@ func (h *Hub) api(w http.ResponseWriter, r *http.Request) (any, error) {
 	case "GET /api/members":
 		// Whoever runs the server can remove anybody, and has to know what they are called for that.
 		if !me.Admin {
-			return nil, refuse(403, "Only a team admin can manage other people.")
+			return nil, refuse(403, "Only an admin can manage other people.")
 		}
 		h.mu.Lock()
 		defer h.mu.Unlock()
@@ -840,7 +840,7 @@ func (h *Hub) api(w http.ResponseWriter, r *http.Request) (any, error) {
 	if parts := strings.Split(path, "/"); len(parts) >= 4 && parts[2] == "members" && parts[3] != "" {
 		user := parts[3]
 		if !me.Admin && user != me.User {
-			return nil, refuse(403, "Only a team admin can manage other people.")
+			return nil, refuse(403, "Only an admin can manage other people.")
 		}
 		devices := len(parts) >= 5 && parts[4] == "devices"
 		switch {

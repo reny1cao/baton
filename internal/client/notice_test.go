@@ -230,7 +230,7 @@ func TestTheTeamServerIsReachedThroughThisComputersProxy(t *testing.T) {
 	proxy.find = nil
 	defer func() { proxy.find = nil }()
 	err = (&Hub{url: "https://team.invalid"}).Call(t.Context(), "GET", "/api/team", nil, nil)
-	if err == nil || !strings.Contains(err.Error(), "Cannot reach the team server") {
+	if err == nil || !strings.Contains(err.Error(), "Cannot reach the Baton server") {
 		t.Error(err)
 	}
 	same(t, <-asked, "CONNECT team.invalid:443 HTTP/1.1")

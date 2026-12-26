@@ -11,7 +11,7 @@ import (
 // follows from who can see it. What was said in a project is there, what two
 // people wrote each other is between those two, and so on. So nothing that was
 // private can turn up in front of others, whichever version wrote it. Who is in
-// a project the team server knows, because that changes.
+// a project the Baton server knows, because that changes.
 
 type TalkKind string
 

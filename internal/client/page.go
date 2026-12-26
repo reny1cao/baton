@@ -44,7 +44,7 @@ func Visiting(v Visit) *Baton {
 	return b
 }
 
-// Record is the mailbox that has a copy of everything said in any project. Only the team server reads it.
+// Record is the mailbox that has a copy of everything said in any project. Only the Baton server reads it.
 func Record(c *jmap.Client, address string) *Mailbox { return newMailbox(c, address, "", true) }
 
 // Mail is somebody's own mailbox.

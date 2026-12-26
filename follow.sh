@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Keeps a team server on the newest build of main that passed every test. Copy it into
+# Keeps a Baton server on the newest build of main that passed every test. Copy it into
 # a folder of its own on the server, and run it every minute as the user who deployed:
 #
 #   * * * * * ~/baton-auto/follow.sh ~/baton-server

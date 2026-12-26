@@ -235,7 +235,7 @@ func put(path string, data []byte, mode os.FileMode) error {
 
 var domainName = regexp.MustCompile(`(?i)^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$`)
 
-// Deployed is the team server. Link and Unix, the line for a terminal, are for
+// Deployed is the Baton server. Link and Unix, the line for a terminal, are for
 // its first member, and empty when the team has people already.
 type Deployed struct{ Team, URL, Link, Unix string }
 
@@ -271,7 +271,7 @@ func Deploy(ctx context.Context, o DeployOptions, say client.Printer) (*Deployed
 	envPath := filepath.Join(dir, ".env")
 	keys, env, err := readEnv(envPath)
 	if err != nil {
-		return nil, fmt.Errorf("The settings of this team server cannot be read. Run this as the user who set it up. (%w)", err)
+		return nil, fmt.Errorf("The settings of this Baton server cannot be read. Run this as the user who set it up. (%w)", err)
 	}
 	known := len(keys) > 0
 	if !known {
@@ -280,7 +280,7 @@ func Deploy(ctx context.Context, o DeployOptions, say client.Printer) (*Deployed
 		}
 		// The name is on every page and in every invite.
 		if o.Team == "" && o.Ask != nil {
-			o.Team = o.Ask("This starts a team server on this computer. What is your team called?")
+			o.Team = o.Ask("This starts a Baton server on this computer. What is your team called?")
 		}
 	}
 	url := o.URL
@@ -333,7 +333,7 @@ func Deploy(ctx context.Context, o DeployOptions, say client.Printer) (*Deployed
 	set("RUN_AS", firstOf(env["RUN_AS"], runAs))
 	set("TRUST_PROXY", map[bool]string{true: "1", false: "0"}[o.Domain == "" && !client.IsLoopback(url)])
 	set("PUBLIC_DOMAIN", o.Domain)
-	text := "# Secrets for this team server. Keep private and back up with the volumes.\n"
+	text := "# Secrets for this Baton server. Keep private and back up with the volumes.\n"
 	for _, k := range keys {
 		text += k + "='" + env[k] + "'\n"
 	}
@@ -434,7 +434,7 @@ func alreadyHere(dir string) error {
 	if first, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n"); first != "" && first != dir {
 		where = first
 	}
-	return fmt.Errorf("This computer already has a team server, set up in %s. To update it, run this again with --dir and that folder. Nothing was changed. (Its mail is in the Docker volume %s.)", where, volume)
+	return fmt.Errorf("This computer already has a Baton server, set up in %s. To update it, run this again with --dir and that folder. Nothing was changed. (Its mail is in the Docker volume %s.)", where, volume)
 }
 
 func firstOf(s ...string) string {
@@ -490,6 +490,9 @@ func Run(version string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if err := h.split(ctx); err != nil { // Setup did it, unless the hub was started without that
+		return err
+	}
 	h.push.start(ctx)
 	plain := &http.Server{Addr: ":8080", Handler: h, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
 	servers := []*http.Server{plain}

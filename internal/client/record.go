@@ -17,7 +17,7 @@ import (
 // What was said in a person's projects, also before they came to them. The team
 // server keeps it, and gives each person only what is theirs to read.
 
-// Past is some of that, in the order in which the team server got it.
+// Past is some of that, in the order in which the Baton server got it.
 type Past struct {
 	// How many messages come before these, which whoever asked has already.
 	From int    `json:"from"`

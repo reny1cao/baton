@@ -34,7 +34,7 @@ type Member struct {
 	LeftAt string `json:"leftAt,omitempty"`
 }
 
-// Room is a project: a conversation of several people. The team server says who is in it.
+// Room is a project: a conversation of several people. The Baton server says who is in it.
 type Room struct {
 	// "p/" and its Slug, or the id of the message that opened it. TeamTalk is one too.
 	ID   string   `json:"id"`
@@ -202,7 +202,7 @@ func (t *Team) list() string {
 	return strings.Join(each(t.Members, func(m Member) string { return "- " + m.String() }), "\n")
 }
 
-// HubError is a refusal by the team server.
+// HubError is a refusal by the Baton server.
 type HubError struct {
 	Status  int
 	Message string
@@ -212,7 +212,7 @@ func (e *HubError) Error() string { return e.Message }
 
 type Hub struct{ url, auth string }
 
-// Call makes one request to the team server. out may be nil.
+// Call makes one request to the Baton server. out may be nil.
 func (h *Hub) Call(ctx context.Context, method, path string, body, out any) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -262,7 +262,7 @@ func answered(req *http.Request, base string) ([]byte, error) {
 	if res.StatusCode/100 != 2 {
 		var e struct{ Error string }
 		if json.Unmarshal(data, &e) != nil || e.Error == "" {
-			e.Error = fmt.Sprintf("The team server answered %d.", res.StatusCode)
+			e.Error = fmt.Sprintf("The Baton server answered %d.", res.StatusCode)
 		}
 		return nil, &HubError{res.StatusCode, e.Error}
 	}
@@ -270,7 +270,7 @@ func answered(req *http.Request, base string) ([]byte, error) {
 }
 
 var teamMu sync.Mutex
-var teamDown time.Time // when the team server last did not answer
+var teamDown time.Time // when the Baton server last did not answer
 
 type savedTeam struct {
 	At   int64 `json:"at"`

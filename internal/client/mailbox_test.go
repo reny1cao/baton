@@ -23,8 +23,8 @@ func TestNobodyIsSaidToHaveWhatTheyDidNotGet(t *testing.T) {
 		undone bool
 	}{
 		{`{"alex@t.i":` + ok + `,"dana@t.i":` + ok + `,"team@t.i":` + ok + `}`, "", nil, false},
-		{`{"alex@t.i":` + ok + `,"dana@t.i":` + full + `,"team@t.i":` + gone + `}`, "partly", []string{"dana (too many messages", "the team's shared record (no mailbox)", "Do not send it to everyone again"}, false},
-		{`{"alex@t.i":` + full + `,"dana@t.i":` + full + `,"team@t.i":` + full + `}`, "refused", []string{"Not sent: alex, dana, the team's shared record (too many messages"}, true},
+		{`{"alex@t.i":` + ok + `,"dana@t.i":` + full + `,"team@t.i":` + gone + `}`, "partly", []string{"dana (too many messages", "the shared record (no mailbox)", "Do not send it to everyone again"}, false},
+		{`{"alex@t.i":` + full + `,"dana@t.i":` + full + `,"team@t.i":` + full + `}`, "refused", []string{"Not sent: alex, dana, the shared record (too many messages"}, true},
 	} {
 		undone, busy := false, c.kind == ""
 		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

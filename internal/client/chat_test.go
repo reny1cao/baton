@@ -112,7 +112,7 @@ func TestSayingSomething(t *testing.T) {
 	// Everyone in a project, with one who is meant.
 	e = say(Said{Talk: "p/p", Text: "@Dana look", Names: []string{"dana", "eve"}})
 	same(t, []any{e.In, e.Project, e.To, e.Mentions}, []any{Everyone, "p", []string{"alex", "dana", "kim"}, []string{"dana"}})
-	same(t, last(), e.To, "the record is the business of the team server")
+	same(t, last(), e.To, "the record is the business of the Baton server")
 
 	// A few people, and nobody else.
 	e = say(Said{Talk: open.Env.ID, Text: "x"})

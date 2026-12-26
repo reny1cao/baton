@@ -96,7 +96,7 @@ func (s *stalwart) bootstrap(ctx context.Context, hostname, domain string) (bool
 	return err == nil, err
 }
 
-// configure makes it a private team server. Safe to repeat; the server must restart after.
+// configure makes it a private Baton server. Safe to repeat; the server must restart after.
 func (s *stalwart) configure(ctx context.Context) error {
 	for _, x := range []struct {
 		kind   string
