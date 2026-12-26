@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"regexp"
 	"slices"
@@ -18,7 +19,7 @@ import (
 	"github.com/reny1cao/baton/internal/jmap"
 )
 
-// The directory: who is on the team and what they know.
+// The directory: the people somebody knows, what they know about, and who is in which project.
 
 type Member struct {
 	User     string   `json:"user"`
@@ -32,14 +33,33 @@ type Member struct {
 	// Only of somebody who is not on the team any more.
 	LeftAt string `json:"leftAt,omitempty"`
 }
+
+// Room is a project: a conversation of several people. The team server says who is in it.
+type Room struct {
+	// "p/" and its Slug, or the id of the message that opened it. TeamTalk is one too.
+	ID   string   `json:"id"`
+	Name string   `json:"name"`
+	Who  []string `json:"who"`
+	// Who is not in it any more. What they said there stays.
+	Was []string `json:"was,omitempty"`
+}
+
+func (r *Room) Has(user string) bool { return r != nil && slices.Contains(r.Who, user) }
+
+// Had is true also for who left it.
+func (r *Room) Had(user string) bool { return r.Has(user) || r != nil && slices.Contains(r.Was, user) }
+
+// Team is what one person sees of a server: who they know there, and the projects they are in.
 type Team struct {
 	Name    string   `json:"team"`
 	Domain  string   `json:"domain"`
 	Members []Member `json:"members"`
-	// Who was here before. What was said among some of the team then stays among them.
-	Left []Member `json:"left,omitempty"`
-	// Where the shared project record can be read, on servers that keep one.
-	Record string `json:"record,omitempty"`
+	// Who is not here any more, or only wrote in a project before.
+	Left  []Member `json:"left,omitempty"`
+	Rooms []Room   `json:"rooms"`
+	// Until then a server was one team, in which everybody saw everybody. What somebody wrote
+	// to all of them was for the team, also when it does not say so.
+	Whole string `json:"whole,omitempty"`
 	// The version of Baton this server hands out.
 	Version string `json:"version,omitempty"`
 }
@@ -55,6 +75,14 @@ func (m Member) String() string {
 	return s
 }
 
+// room is a project that this person is in, or nil.
+func (t *Team) room(id string) *Room {
+	if i := slices.IndexFunc(t.Rooms, func(r Room) bool { return r.ID == id }); i >= 0 {
+		return &t.Rooms[i]
+	}
+	return nil
+}
+
 // Named gives a person's name for a username. An unverified sender has none.
 func (t *Team) Named(user string) string {
 	for _, m := range t.Members {
@@ -68,12 +96,12 @@ func (t *Team) Named(user string) string {
 		}
 	}
 	if user == "" {
-		return "someone outside the team"
+		return "someone outside Baton"
 	}
 	return user
 }
 
-// here is who of these is on the team now.
+// here is who of these this person can write to.
 func (t *Team) here(users []string) []string {
 	return slices.DeleteFunc(slices.Clone(users), func(u string) bool {
 		return !slices.ContainsFunc(t.Members, func(m Member) bool { return m.User == u })
@@ -102,7 +130,7 @@ func (t *Team) Find(who string) (*Member, error) {
 		// Somebody who left is not mistaken for another one whose name begins like theirs, nor for
 		// one who is called what their username was.
 		if gone := t.gone(q); gone != nil && (i == 1 && gone.User == q || i == 3) {
-			return nil, fmt.Errorf("%s is not on the team any more (username %s). If the user means somebody else, give the username. The team:\n%s", gone.Name, gone.User, t.list())
+			return nil, fmt.Errorf("%s is not here any more (username %s). If the user means somebody else, give the username. Who the user knows:\n%s", gone.Name, gone.User, t.list())
 		}
 		var hits []*Member
 		for i := range t.Members {
@@ -121,7 +149,7 @@ func (t *Team) Find(who string) (*Member, error) {
 			return nil, fmt.Errorf("%q could be %s. Ask which one.", who, strings.Join(names, " or "))
 		}
 	}
-	return nil, fmt.Errorf("Nobody called %q is on the team. The team:\n%s", who, t.list())
+	return nil, fmt.Errorf("The user knows nobody called %q here. Who they know:\n%s", who, t.list())
 }
 
 // What stands in code is a package or an address, and calls nobody.
@@ -158,7 +186,7 @@ func (t *Team) calledIn(text string, who []string) (called []string) {
 	return
 }
 
-// gone is who left the team and did not come back, by username or full name.
+// gone is who left and did not come back, by username or full name.
 func (t *Team) gone(who string) *Member {
 	for _, by := range []func(m Member) string{func(m Member) string { return m.User }, func(m Member) string { return m.Name }} {
 		for _, m := range slices.Backward(t.Left) {
@@ -202,22 +230,43 @@ func (h *Hub) Call(ctx context.Context, method, path string, body, out any) erro
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	data, err = answered(req, h.url)
+	if err != nil || out == nil {
+		return err
+	}
+	return json.Unmarshal(data, out)
+}
+
+// get is a file.
+func (h *Hub) get(ctx context.Context, path string, limit time.Duration) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, "GET", h.url+path, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", h.auth)
+	return answered(req, h.url)
+}
+
+func answered(req *http.Request, base string) ([]byte, error) {
 	res, err := web.Do(req)
 	if err != nil {
-		return jmap.Unreachable(h.url, err)
+		return nil, jmap.Unreachable(base, err)
 	}
 	defer res.Body.Close()
+	data, err := io.ReadAll(res.Body)
+	if err != nil {
+		return nil, jmap.Unreachable(base, err)
+	}
 	if res.StatusCode/100 != 2 {
 		var e struct{ Error string }
-		if json.NewDecoder(res.Body).Decode(&e) != nil || e.Error == "" {
+		if json.Unmarshal(data, &e) != nil || e.Error == "" {
 			e.Error = fmt.Sprintf("The team server answered %d.", res.StatusCode)
 		}
-		return &HubError{res.StatusCode, e.Error}
+		return nil, &HubError{res.StatusCode, e.Error}
 	}
-	if out == nil {
-		return nil
-	}
-	return json.NewDecoder(res.Body).Decode(out)
+	return data, nil
 }
 
 var teamMu sync.Mutex

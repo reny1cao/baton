@@ -31,22 +31,15 @@ func Doctor(ctx context.Context, version string, say Printer) (bad int, err erro
 		if err != nil {
 			return "", err
 		}
-		return fmt.Sprintf("%d people on %s", len(t.Members), b.Config.Team), nil
+		return fmt.Sprintf("you know %d people there", len(t.Members)-1), nil
 	})
 	check("Mailbox", func() (string, error) {
 		m, err := b.mailbox.Sync(ctx)
 		return fmt.Sprintf("%d messages for %s", len(m), b.Config.Address), err
 	})
-	check("Shared record", func() (string, error) {
-		r, err := b.shared(ctx)
-		if err != nil {
-			return "", err
-		}
-		if r == nil {
-			return "none on this server yet. Deploying it again adds one", nil
-		}
-		m, err := r.Sync(ctx)
-		return fmt.Sprintf("%d project messages, the same for everyone", len(m)), err
+	check("Projects", func() (string, error) {
+		m, err := b.past(ctx)
+		return fmt.Sprintf("%d messages, the same for everyone in them", len(m)), err
 	})
 	check("Delivery", func() (string, error) {
 		m, err := b.mailbox.Missed(ctx)

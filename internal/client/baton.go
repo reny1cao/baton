@@ -53,9 +53,12 @@ type Baton struct {
 	// Who is on the team, and who takes work first, when the hub itself asks. Otherwise the hub is asked.
 	directory func() *Team
 	claims    func(id, holder string, back bool) error
+	begins    func(r Room) error
+	// What was said in this person's projects, as the team server has it, and a file that came with it.
+	past func(ctx context.Context) ([]*Msg, error)
+	kept func(ctx context.Context, m *Msg, f File) ([]byte, error)
 
 	mu     sync.Mutex
-	record *Mailbox
 	recent map[string]sent
 	// Handoffs that the agent was asked about when it passed work on.
 	offered map[string]bool
@@ -86,10 +89,11 @@ func Connect(c *Config, password string) (*Baton, error) {
 	b.Hub = &Hub{c.URL, b.auth}
 	b.mailbox = newMailbox(b.mail(c.URL), c.Address, mailPath(), false)
 	b.mailbox.pages = c.URL
+	r := &record{hub: b.Hub, address: c.Address, path: Home("cache", "record.json")}
+	b.past, b.kept = r.sync, r.file
 	return b, nil
 }
-func mailPath() string   { return Home("cache", "mail.json") }
-func recordPath() string { return Home("cache", "record.json") }
+func mailPath() string { return Home("cache", "mail.json") }
 func (b *Baton) mail(base string) *jmap.Client {
 	return &jmap.Client{Base: base, Auth: b.auth, Using: jmap.MailUsing, HTTP: web}
 }
@@ -114,21 +118,8 @@ func (b *Baton) WaitAfter(ctx context.Context, d time.Duration, found *Board) bo
 	})
 }
 
-// shared is the team's record of project messages, or nil on a server that has none yet.
-func (b *Baton) shared(ctx context.Context) (*Mailbox, error) {
-	t, err := b.Team(ctx)
-	if err != nil {
-		return nil, err
-	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.record == nil && t.Record != "" && b.directory == nil {
-		b.record = newMailbox(b.mail(b.Config.URL+t.Record), b.Config.Address, recordPath(), true)
-	}
-	return b.record, nil
-}
-
-// Board is the current team state. Messages from people who have left still count: they are history.
+// Board is what this person has, and what was said in their projects before they came.
+// Messages from people who have left still count: they are history.
 func (b *Baton) Board(ctx context.Context) (*Board, error) {
 	type result struct {
 		msgs []*Msg
@@ -136,22 +127,44 @@ func (b *Baton) Board(ctx context.Context) (*Board, error) {
 	}
 	c := make(chan result, 1)
 	go func() {
-		r, err := b.shared(ctx)
-		if err != nil || r == nil {
-			c <- result{nil, err}
-			return
-		}
-		msgs, err := r.Sync(ctx)
+		msgs, err := b.past(ctx)
 		c <- result{msgs, err}
 	}()
 	own, at, err := b.mailbox.look(ctx)
 	r := <-c
-	if err = errors.Join(err, r.err); err != nil {
+	t, e := b.Team(ctx)
+	if err = errors.Join(err, r.err, e); err != nil {
 		return nil, firstError(err)
 	}
-	board := newBoard(merge(own, r.msgs, b.Me()))
-	board.At = at
+	all := merge(own, r.msgs, b.Me())
+	msgs, early := t.sift(all, b.Me())
+	if early && b.directory == nil {
+		// Somebody may have added them a moment ago
+		if t, err = b.Hub.NewTeam(ctx); err != nil {
+			return nil, err
+		}
+		msgs, _ = t.sift(all, b.Me())
+	}
+	board := newBoard(msgs, t.Rooms...)
+	board.At, board.past = at, map[string]bool{}
+	for _, m := range r.msgs {
+		board.past[m.Env.ID] = true
+	}
 	return board, nil
+}
+
+// sift leaves out what was said in projects that this person is not in, or by somebody who never
+// was. early is true when some of that is so new that the directory may be older.
+func (t *Team) sift(all []*Msg, me string) (msgs []*Msg, early bool) {
+	msgs = slices.DeleteFunc(slices.Clone(all), func(m *Msg) bool {
+		id := RoomOf(&m.Env)
+		if r := t.room(id); id == "" || r.Has(me) && r.Had(m.From) {
+			return false
+		}
+		early = early || age(m) < 2*time.Minute
+		return true
+	})
+	return
 }
 
 // firstError: both mailboxes usually fail for one reason. Say it once.
@@ -204,27 +217,9 @@ func (b *Baton) author(ctx context.Context, user string) (*Member, error) {
 		if err != nil {
 			return nil, err
 		}
-		return nil, fmt.Errorf("%s is not on the team any more. Nothing was sent. If somebody else should be asked, give their username. The team:\n%s", t.Named(user), t.list())
+		return nil, fmt.Errorf("%s is not here any more. Nothing was sent. If somebody else should be asked, give their username. Who the user knows:\n%s", t.Named(user), t.list())
 	}
 	return m, err
-}
-
-func (b *Baton) everyoneElse(ctx context.Context) ([]string, error) {
-	t, err := b.Team(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var others []string
-	for _, m := range t.Members {
-		if m.User != b.Me() {
-			others = append(others, m.User)
-		}
-	}
-	if others == nil {
-		// A team of one still keeps its projects: mail them to yourself.
-		others = []string{b.Me()}
-	}
-	return others, nil
 }
 
 // From says where a message was written: in which session, with which files.
@@ -339,9 +334,9 @@ func (b *Baton) send(ctx context.Context, env Envelope, f From) (*Envelope, erro
 		}
 		total += x.Size
 		file := attachment{name: x.Name, kind: x.Type, blob: x.BlobID}
-		if x.box != b.mailbox {
-			// It is in the team's record, and only what is in one's own mailbox can be attached.
-			if file.data, err = x.box.Download(ctx, x.BlobID, x.Type); err != nil {
+		if x.m.Shared {
+			// The team server has it, and only what is in one's own mailbox can be attached.
+			if file.data, err = b.File(ctx, x.m, x.File); err != nil {
 				return nil, err
 			}
 			file.blob = ""
@@ -361,10 +356,6 @@ func (b *Baton) send(ctx context.Context, env Envelope, f From) (*Envelope, erro
 	tasks := slices.Clone(env.Tasks)
 	for i := range tasks {
 		tasks[i].ID, tasks[i].DependsOn = "", nil
-	}
-	record, err := b.shared(ctx)
-	if err != nil {
-		return nil, err
 	}
 	data, _ := json.Marshal([]any{env.Kind, env.To, env.In, env.Re, env.Project, env.Body, env.Packet, env.Status, env.Verdict, env.Share, tasks, f.Files, env.Passed, env.Closes})
 	b.mu.Lock()
@@ -386,11 +377,7 @@ func (b *Baton) send(ctx context.Context, env Envelope, f From) (*Envelope, erro
 		env = *old.env // under the same id, so that nobody sees it twice
 		env.At = at
 	}
-	var also []string
-	if record != nil && public(&env) && env.In+env.Project+env.Re != "" {
-		also = []string{recordUser}
-	}
-	err = b.mailbox.Send(ctx, &env, files, also...)
+	err = b.mailbox.Send(ctx, &env, files)
 	if jmap.Is(err, "unreachable") || jmap.Is(err, "http-502") || jmap.Is(err, "http-504") {
 		b.recent[string(data)] = sent{time.Now(), &env, true}
 		return nil, fmt.Errorf("%w It is not certain whether this was sent. Trying again with the same words is safe: nobody gets it twice.", err)
@@ -411,15 +398,15 @@ func (b *Baton) send(ctx context.Context, env Envelope, f From) (*Envelope, erro
 	return &env, err
 }
 
-// forEveryone: these change what the whole team sees, so they go in the shared record.
-func forEveryone(k Kind) bool {
+// work is what changes something for everyone in a project.
+func work(k Kind) bool {
 	return k == Share || k == Assign || k == TaskUpdate || k == Review || k == Claim
 }
 
-// version is 2 for work in a conversation of a few people. Versions before 0.3 would answer it
-// in front of the whole team, so to them it is a text and nothing to act on.
+// version is 2 for work in a project that has an id. Versions before 0.3 would answer it
+// in front of others, so to them it is a text and nothing to act on.
 func version(e *Envelope) int {
-	if e.In != "" && e.In != Everyone && forEveryone(e.Kind) {
+	if e.In != "" && e.In != Everyone && work(e.Kind) {
 		return 2
 	}
 	return 1
@@ -433,12 +420,9 @@ func private(ids ...string) bool {
 	})
 }
 
-// public is true for a message that belongs in the shared record.
-func public(e *Envelope) bool {
-	if e.In != "" {
-		return e.In == Everyone
-	}
-	return forEveryone(e.Kind) && !private(e.Re, e.Thread)
+// forAll is true for work from before 0.3, which was for the whole team without saying so.
+func forAll(e *Envelope) bool {
+	return e.In == "" && work(e.Kind) && !private(e.Re, e.Thread)
 }
 
 type found struct {
@@ -462,7 +446,7 @@ func (b *Baton) find(ctx context.Context, id string) (*found, error) {
 	return f, nil
 }
 
-func (b *Baton) handoff(ctx context.Context, to string, p Packet, project string, group bool, continues string, f From) (*Envelope, *Member, error) {
+func (b *Baton) handoff(ctx context.Context, to string, p Packet, project string, group bool, continues string, outside bool, f From) (*Envelope, *Member, error) {
 	m, err := b.Person(ctx, to)
 	if err != nil {
 		return nil, nil, err
@@ -472,7 +456,7 @@ func (b *Baton) handoff(ctx context.Context, to string, p Packet, project string
 	}
 	f.Code = true
 	env := Envelope{Kind: Handoff, To: []string{m.User}, Packet: &p, Project: Slug(strings.TrimPrefix(project, "p/"))}
-	if env.Passed, f.Passed, err = b.passOn(ctx, continues, m); err != nil {
+	if env.Passed, f.Passed, err = b.passOn(ctx, continues, m, outside); err != nil {
 		return nil, nil, err
 	}
 	if group {
@@ -484,7 +468,7 @@ func (b *Baton) handoff(ctx context.Context, to string, p Packet, project string
 		}
 	} else if board, err := b.Board(ctx); err != nil {
 		return nil, nil, err
-	} else if board.few(project, b.Me()) {
+	} else if !board.rooms["p/"+env.Project].Has(m.User) {
 		env.Project = "" // whoever is not in it does not hear its name
 	}
 	e, err := b.send(ctx, env, f)
@@ -494,13 +478,14 @@ func (b *Baton) handoff(ctx context.Context, to string, p Packet, project string
 type passedFile struct {
 	File
 	from string
-	box  *Mailbox // where it is
+	m    *Msg // which it came with
 }
 
 // passOn collects what came with work that is now passed on: the messages as
 // they were written, and their files. Asked to retell a handoff, agents drop
-// most of it, so this does not depend on them.
-func (b *Baton) passOn(ctx context.Context, id string, to *Member) ([]Envelope, []passedFile, error) {
+// most of it, so this does not depend on them. outside is that the user said yes
+// to showing it to somebody who is not in the project that it is from.
+func (b *Baton) passOn(ctx context.Context, id string, to *Member, outside bool) ([]Envelope, []passedFile, error) {
 	t, err := b.Team(ctx)
 	if err != nil {
 		return nil, nil, err
@@ -538,7 +523,7 @@ func (b *Baton) passOn(ctx context.Context, id string, to *Member) ([]Envelope, 
 	var with []string
 	if !f.msg.Mine {
 		with = []string{f.msg.From}
-	} else if !public(&f.msg.Env) {
+	} else if RoomOf(&f.msg.Env) == "" {
 		with = f.msg.Env.To
 	}
 	var out []Envelope
@@ -547,7 +532,7 @@ func (b *Baton) passOn(ctx context.Context, id string, to *Member) ([]Envelope, 
 		if m.From == "" {
 			continue // no teammate wrote it
 		}
-		if m != f.msg && !public(&m.Env) && !(f.task != nil && f.task.toldAll(m, t)) && !slices.ContainsFunc(with, func(u string) bool { return m.From == u || slices.Contains(m.Env.To, u) }) {
+		if m != f.msg && RoomOf(&m.Env) == "" && !(f.task != nil && f.task.toldAll(m, t)) && !slices.ContainsFunc(with, func(u string) bool { return m.From == u || slices.Contains(m.Env.To, u) }) {
 			continue
 		}
 		e := m.Env
@@ -564,8 +549,24 @@ func (b *Baton) passOn(ctx context.Context, id string, to *Member) ([]Envelope, 
 		}
 		for _, x := range m.Files {
 			if !slices.ContainsFunc(files, func(y passedFile) bool { return x.Name == y.Name && x.Size == y.Size }) {
-				files = append(files, passedFile{x, m.From, b.box(m)})
+				files = append(files, passedFile{x, m.From, m})
 			}
+		}
+	}
+	if !outside {
+		var from []string
+		for _, e := range out {
+			id, name := RoomOf(&e), "another project"
+			r := f.rooms[id]
+			if r != nil {
+				name = r.Name
+			}
+			if id != "" && !r.Has(to.User) && !slices.Contains(from, name) {
+				from = append(from, name)
+			}
+		}
+		if from != nil {
+			return nil, nil, fmt.Errorf("Nothing was sent yet. This work comes from %s, and %s is not in it. %d message(s) and %d file(s) of it would go along, word for word. Ask the user whether %s may have all of that. If they say yes, call this again with outside_project: true. If not, leave out continues, and write only what %s may know.", unfence(strings.Join(from, " and ")), to.Name, len(out), len(files), to.Name, to.Name)
 		}
 	}
 	// Far more than any real conversation has. What must not be done goes last.
@@ -574,14 +575,6 @@ func (b *Baton) passOn(ctx context.Context, id string, to *Member) ([]Envelope, 
 		out = slices.Delete(out, max(0, i), max(0, i)+1)
 	}
 	return out, files, nil
-}
-
-// box is where a message and its files are.
-func (b *Baton) box(m *Msg) *Mailbox {
-	if m.Shared {
-		return b.record
-	}
-	return b.mailbox
 }
 
 type question struct {
@@ -635,7 +628,7 @@ func (b *Baton) inGroup(ctx context.Context, project, user string, env *Envelope
 	if err != nil {
 		return err
 	}
-	if err := b.intoGroup(ctx, board, project, false, env); err != nil {
+	if err := b.intoGroup(ctx, board, project, env); err != nil {
 		return err
 	}
 	if !slices.Contains(env.To, user) {
@@ -679,14 +672,14 @@ func (b *Baton) reply(ctx context.Context, id, body string, p *Packet, f From) (
 		return nil, err
 	}
 	if about.task == nil && about.msg.From == "" {
-		return nil, errors.New("This came from outside the team. Answer it from your mail app.")
+		return nil, errors.New("This came from outside Baton. Answer it from your mail app.")
 	}
 	to, err := b.Hears(ctx, about.Board, id)
 	if err != nil {
 		return nil, err
 	}
 	if len(to) == 0 {
-		return nil, errors.New("Nobody else has to do with this yet. Say who should hear it: to one person or to everyone, use tell.")
+		return nil, errors.New("Nobody else has to do with this yet. Say who should hear it, and use tell.")
 	}
 	here, err := b.stillHere(ctx, to)
 	if err != nil {
@@ -697,7 +690,7 @@ func (b *Baton) reply(ctx context.Context, id, body string, p *Packet, f From) (
 		if err != nil {
 			return nil, err
 		}
-		return nil, fmt.Errorf("Not on the team any more: %s. Nothing was sent. If somebody else should hear it, use tell.", t.names(to))
+		return nil, fmt.Errorf("Not here any more: %s. Nothing was sent. If somebody else should hear it, use tell.", t.names(to))
 	}
 	to = here
 	env := Envelope{Kind: Note, To: to, Re: id, Thread: about.msg.Env.Thread, Project: about.msg.Env.Project, Body: body, Packet: p}
@@ -729,8 +722,6 @@ func (b *Baton) Hears(ctx context.Context, board *Board, id string) ([]string, e
 		return nil, nil
 	case !m.Mine:
 		return b.notMe([]string{m.From}), nil
-	case public(&m.Env):
-		return b.everyoneElse(ctx)
 	}
 	return b.between(board, id), nil
 }
@@ -741,6 +732,9 @@ func (b *Baton) Hears(ctx context.Context, board *Board, id string) ([]string, e
 // that, and so are the questions of everybody else.
 func (b *Baton) between(board *Board, id string) []string {
 	m := board.ByID[id]
+	if m == nil { // a task, which is in one
+		return nil
+	}
 	return b.notMe(slices.Concat([]string{m.From}, m.Env.To, board.replied[id]))
 }
 
@@ -753,7 +747,7 @@ func (b *Baton) notMe(users []string) (out []string) {
 	return
 }
 
-// everyone is what the user says for the whole team.
+// everyone is what the user says for all of a project, or of what was one team.
 const everyone = "everyone"
 
 // tell says something that needs no answer, so nobody is seen as owing one.
@@ -788,7 +782,7 @@ func (b *Baton) tell(ctx context.Context, to []string, group, text, id string, f
 			}
 			named = append(named, m)
 		}
-		if err := b.intoGroup(ctx, board, group, false, &env); err != nil {
+		if err := b.intoGroup(ctx, board, group, &env); err != nil {
 			return nil, err
 		}
 		for _, m := range named {
@@ -804,14 +798,19 @@ func (b *Baton) tell(ctx context.Context, to []string, group, text, id string, f
 	}
 	for _, who := range to {
 		if strings.EqualFold(strings.TrimSpace(who), everyone) {
-			all, err := b.everyoneElse(ctx)
+			board, err := b.Board(ctx)
 			if err != nil {
 				return nil, err
 			}
+			if len(to) > 1 || !board.rooms[TeamTalk].Has(b.Me()) {
+				return nil, errors.New("Nothing was sent. There is no group with everyone in it. Ask the user whom they mean: name these people, or give a project in group.")
+			}
+			if err := b.into(ctx, board, TeamTalk, &env); err != nil {
+				return nil, err
+			}
 			// The user named them all, so it is meant for each of them.
-			env.In, env.Mentions = Everyone, all
-			env.To = append(env.To, all...)
-			continue
+			env.Mentions = b.notMe(env.To)
+			return b.send(ctx, env, f)
 		}
 		m, err := b.Person(ctx, who)
 		if err != nil {
@@ -825,8 +824,30 @@ func (b *Baton) tell(ctx context.Context, to []string, group, text, id string, f
 	if env.To = b.notMe(env.To); len(env.To) == 0 {
 		return nil, errors.New("There is nobody to tell yet.")
 	}
-	return b.send(ctx, env, f)
+	e, err := b.send(ctx, env, f)
+	if !jmap.Is(err, Strangers) {
+		return e, err
+	}
+	// They do not all know each other, so nobody hears of the others.
+	var ids []string
+	for _, u := range env.To {
+		one := env
+		one.To = []string{u}
+		if e, err = b.send(ctx, one, f); err != nil {
+			if len(ids) > 0 {
+				err = fmt.Errorf("%w Only these got it: %s.", err, strings.Join(env.To[:len(ids)], ", "))
+			}
+			return nil, err
+		}
+		ids = append(ids, e.ID)
+	}
+	all := *e
+	all.To, all.ID = env.To, strings.Join(ids, ", ")
+	return &all, nil
 }
+
+// Strangers is the type of the refusal when a message would show people to each other who do not know each other.
+const Strangers = "strangers"
 
 // decline says that I will not take a handoff. It leaves my list, and its sender sees that it needs someone else.
 func (b *Baton) decline(ctx context.Context, id, why string, p *Packet, f From) (*Envelope, error) {
@@ -884,8 +905,8 @@ func (b *Baton) withdraw(ctx context.Context, id, why string, f From) (*Envelope
 // takenBack goes to everyone who has what it takes back.
 func takenBack(m *Msg, why string) Envelope {
 	env := Envelope{Kind: Note, Closes: Withdrawn, In: m.Env.In, To: m.Env.To, Cc: m.Env.Cc, Re: m.Env.ID, Thread: m.Env.Thread, Project: m.Env.Project, Body: why}
-	if public(&m.Env) {
-		env.In = Everyone // versions before it was said, too
+	if forAll(&m.Env) {
+		env.In = Everyone
 	}
 	return env
 }
@@ -903,40 +924,37 @@ func (b *Baton) settle(ctx context.Context, id, holder string, back bool) error 
 	return err
 }
 
-func (b *Baton) share(ctx context.Context, project string, s ShareInfo, p Packet, f From) (*Envelope, error) {
+func (b *Baton) share(ctx context.Context, project string, people []string, s ShareInfo, p Packet, f From) (*Envelope, error) {
 	board, err := b.Board(ctx)
 	if err != nil {
 		return nil, err
 	}
 	env := Envelope{Kind: Share, Share: &s, Packet: &p}
-	if err := b.intoGroup(ctx, board, project, true, &env); err != nil {
+	who, err := b.people(ctx, people)
+	if err != nil {
+		return nil, err
+	}
+	if err := NoSecret((&env).Render()+"\n"+env.Subject(), "the message", b.allow); err != nil {
+		return nil, err // before there is a new project with nothing in it
+	}
+	if err := b.intoProject(ctx, board, project, who, len(who) > 0, &env); err != nil {
 		return nil, err
 	}
 	f.Code = s.Type == "checkpoint"
 	return b.send(ctx, env, f)
 }
 
-func (b *Baton) assign(ctx context.Context, project string, plan []Task, f From) (*Envelope, error) {
+func (b *Baton) assign(ctx context.Context, project string, people []string, plan []Task, f From) (*Envelope, error) {
 	board, err := b.Board(ctx)
 	if err != nil {
 		return nil, err
 	}
 	env := Envelope{Kind: Assign}
-	// Looking them up first also finds someone who joined just now.
-	for _, x := range plan {
-		for _, who := range []string{x.Owner, x.Reviewer} {
-			if who == "" {
-				continue
-			}
-			if _, err := b.Person(ctx, who); err != nil {
-				return nil, err
-			}
-		}
-	}
-	if err := b.intoGroup(ctx, board, project, true, &env); err != nil {
+	who, err := b.people(ctx, people)
+	if err != nil {
 		return nil, err
 	}
-	inside := append(slices.Clone(env.To), b.Me())
+	named := len(who) > 0
 	tasks, load := slices.Clone(plan), map[string]int{}
 	for i := range tasks {
 		x := &tasks[i]
@@ -945,34 +963,23 @@ func (b *Baton) assign(ctx context.Context, project string, plan []Task, f From)
 		if err != nil {
 			return nil, err
 		}
-		if x.Owner = owner.User; !slices.Contains(inside, x.Owner) {
-			return nil, fmt.Errorf("%s is not in the conversation about %s. Nothing was sent.", owner.Name, project)
-		}
+		x.Owner = owner.User
+		who = append(who, x.Owner)
 		// Settle named reviewers first, so automatic picks balance around them.
 		if x.Reviewer != "" {
 			r, err := b.Person(ctx, x.Reviewer)
 			if err != nil {
 				return nil, err
 			}
-			if !slices.Contains(inside, r.User) {
-				return nil, fmt.Errorf("%s is not in the conversation about %s. Nothing was sent.", r.Name, project)
-			}
 			if x.Reviewer = r.User; r.User == x.Owner {
 				return nil, fmt.Errorf("%q: %s cannot review their own work. Pick someone else, or leave the reviewer out. Nothing was sent.", x.Title, x.Owner)
 			}
+			who = append(who, x.Reviewer)
 			load[r.User]++
 		}
 	}
-	t, err := b.Team(ctx)
-	if err != nil {
-		return nil, err
-	}
-	people := slices.DeleteFunc(each(t.Members, func(m Member) string { return m.User }), func(u string) bool { return !slices.Contains(inside, u) })
 	for i := range tasks {
 		x := &tasks[i]
-		if x.Reviewer == "" {
-			x.Reviewer = pickReviewer(x.Owner, people, load)
-		}
 		after := x.DependsOn
 		x.DependsOn = nil
 		for _, d := range after {
@@ -991,6 +998,22 @@ func (b *Baton) assign(ctx context.Context, project string, plan []Task, f From)
 		return nil, fmt.Errorf("These tasks wait for each other, so none could ever start: %s. Nothing was sent.", circle)
 	}
 	env.Tasks = tasks
+	if err := NoSecret(env.Render(), "the message", b.allow); err != nil {
+		return nil, err // before there is a new project with nothing in it
+	}
+	if err := b.intoProject(ctx, board, project, who, named, &env); err != nil {
+		return nil, err
+	}
+	t, err := b.Team(ctx)
+	if err != nil {
+		return nil, err
+	}
+	inside := slices.DeleteFunc(each(t.Members, func(m Member) string { return m.User }), func(u string) bool { return u != b.Me() && !slices.Contains(env.To, u) })
+	for i := range tasks {
+		if x := &tasks[i]; x.Reviewer == "" {
+			x.Reviewer = pickReviewer(x.Owner, inside, load)
+		}
+	}
 	return b.send(ctx, env, f)
 }
 
@@ -1038,12 +1061,8 @@ func (b *Baton) updateTask(ctx context.Context, id, status, summary string, f Fr
 	if !t.IsOpen() {
 		return nil, fmt.Errorf("%s is already %s.", t.Title, t.State)
 	}
-	to, err := b.everyoneElse(ctx)
-	if err != nil {
-		return nil, err
-	}
 	f.Code = status == "ready_for_review" || status == "done"
-	say := Envelope{Kind: TaskUpdate, To: to, Re: id, Thread: about.msg.Env.Thread, Project: about.msg.Env.Project, Status: status, Body: summary}
+	say := Envelope{Kind: TaskUpdate, To: b.notMe(t.involved()), Re: id, Thread: about.msg.Env.Thread, Project: about.msg.Env.Project, Status: status, Body: summary}
 	if _, err := b.follow(ctx, about.Board, about.msg, &say); err != nil {
 		return nil, err
 	}
@@ -1071,12 +1090,9 @@ func (b *Baton) review(ctx context.Context, id, verdict, body string, f From) (*
 	if t == nil && about.msg.Mine && verdict != "comment" {
 		return nil, errors.New("That is your own work. A teammate has to review it.")
 	}
-	to, err := b.everyoneElse(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if t == nil && private(id, about.msg.Env.Thread) {
-		to = b.between(about.Board, id)
+	to := b.between(about.Board, id)
+	if t != nil {
+		to = b.notMe(t.involved())
 	}
 	say := Envelope{Kind: Review, To: to, Re: id, Thread: about.msg.Env.Thread, Project: about.msg.Env.Project, Verdict: verdict, Body: body}
 	if _, err := b.follow(ctx, about.Board, about.msg, &say); err != nil {
@@ -1123,12 +1139,9 @@ func (b *Baton) claim(ctx context.Context, id, from, plan string, f From) (*Boar
 	if err := b.settle(ctx, id, holder, false); err != nil {
 		return nil, nil, err
 	}
-	to, err := b.everyoneElse(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
-	if t == nil && private(id, m.Env.Thread) {
-		to = b.between(about.Board, id)
+	to := b.between(about.Board, id)
+	if t != nil {
+		to = b.notMe(t.involved())
 	}
 	say := Envelope{Kind: Claim, To: to, Re: id, Thread: m.Env.Thread, Project: m.Env.Project, Body: plan}
 	if _, err := b.follow(ctx, about.Board, m, &say); err != nil {
@@ -1152,11 +1165,8 @@ func (b *Baton) after(ctx context.Context, env *Envelope) (*Board, error) {
 		if err != nil {
 			return nil, fmt.Errorf("This went out as %s, so do not send it again. What changed cannot be shown: %w", env.ID, err)
 		}
-		_, inRecord := board.ByID[env.ID]
-		if b.record != nil && public(env) {
-			inRecord = b.record.has(env.ID)
-		}
-		if inRecord || i > 20 {
+		// The order in a project is that of the team server, which is the same for everyone.
+		if board.past[env.ID] || RoomOf(env) == "" && board.ByID[env.ID] != nil || i > 20 {
 			return board, nil
 		}
 		time.Sleep(50 * time.Millisecond)
@@ -1206,7 +1216,7 @@ func (b *Baton) saveFiles(ctx context.Context, m *Msg) ([]string, error) {
 		if exists(path) {
 			continue
 		}
-		data, err := b.box(m).Download(ctx, f.BlobID, f.Type)
+		data, err := b.File(ctx, m, f)
 		if err != nil {
 			return nil, err
 		}

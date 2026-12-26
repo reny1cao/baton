@@ -54,7 +54,7 @@ func TestNobodyIsSaidToHaveWhatTheyDidNotGet(t *testing.T) {
 			fmt.Fprintf(w, `{"methodResponses":[%s]}`, strings.Join(out, ","))
 		}))
 		b := newMailbox(&jmap.Client{Base: s.URL, Using: jmap.MailUsing, HTTP: s.Client()}, "renyi@t.i", filepath.Join(t.TempDir(), "x.json"), false)
-		err := b.Send(t.Context(), &Envelope{V: 1, ID: "s-aaaaaaaa", Kind: Share, From: "renyi", To: []string{"alex", "dana"}, Thread: "s-aaaaaaaa"}, nil, recordUser)
+		err := b.Send(t.Context(), &Envelope{V: 1, ID: "s-aaaaaaaa", Kind: Share, From: "renyi", To: []string{"alex", "dana"}, Thread: "s-aaaaaaaa"}, nil)
 		s.Close()
 		if (c.kind == "" && err != nil) || (c.kind != "" && !jmap.Is(err, c.kind)) {
 			t.Errorf("%s: %v", c.status, err)

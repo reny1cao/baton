@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -18,6 +19,7 @@ import (
 type fakeServer struct {
 	mu          sync.Mutex
 	own, record []map[string]any
+	rooms       []Room // and everybody is in what the messages speak of
 	sent        []Envelope
 	to          [][]string
 	// What happens to the next message: "" arrives; "lost answer" arrives, but nobody
@@ -40,12 +42,34 @@ func stored(e *Envelope, box string, files ...File) map[string]any {
 func (f *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	path := strings.TrimPrefix(r.URL.Path, "/team")
+	path := r.URL.Path
 	switch {
 	case f.gone:
 		w.WriteHeader(502)
-	case path == "/api/team" || r.URL.Path == "/api/team":
-		fmt.Fprint(w, `{"team":"T","domain":"t.i","record":"/team","members":[{"user":"alex","name":"Alex"},{"user":"renyi","name":"Renyi"},{"user":"dana","name":"Dana"},{"user":"kim","name":"Kim"}]}`)
+	case path == "/api/team":
+		all := &Team{Name: "T", Domain: "t.i", Members: []Member{{User: "alex", Name: "Alex"}, {User: "renyi", Name: "Renyi"}, {User: "dana", Name: "Dana"}, {User: "kim", Name: "Kim"}}, Rooms: append(slices.Clone(f.rooms), Room{ID: TeamTalk, Name: "T", Who: []string{"alex", "dana", "kim", "renyi"}})}
+		for _, m := range messages(slices.Concat(f.record, f.own)) {
+			if id := RoomOf(&m.Env); (strings.HasPrefix(id, "p/") || m.Env.Opens != nil) && all.room(id) == nil {
+				r := Room{ID: id, Name: strings.TrimPrefix(id, "p/"), Who: []string{"alex", "dana", "kim", "renyi"}}
+				if o := m.Env.Opens; o != nil {
+					r.Name, r.Who = o.Name, o.People
+				}
+				all.Rooms = append(all.Rooms, r)
+			}
+		}
+		_ = json.NewEncoder(w).Encode(all)
+	case path == "/api/past":
+		_ = json.NewEncoder(w).Encode(Past{Msgs: messages(f.record)})
+	case path == "/api/rooms":
+		var room Room
+		_ = json.NewDecoder(r.Body).Decode(&room)
+		if !room.Has("renyi") {
+			room.Who = append(room.Who, "renyi")
+		}
+		f.rooms = append(f.rooms, room)
+		fmt.Fprint(w, `{}`)
+	case path == "/api/past/file":
+		fmt.Fprint(w, "content")
 	case path == "/api/claims":
 		fmt.Fprint(w, `{}`)
 	case path == "/jmap/session":
@@ -56,19 +80,26 @@ func (f *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case path == "/dl/theirs/file":
 		fmt.Fprint(w, "content")
 	case path == "/jmap/":
-		f.jmap(w, r, path != r.URL.Path)
+		f.jmap(w, r)
 	default:
 		w.WriteHeader(404)
 	}
 }
 
-func (f *fakeServer) jmap(w http.ResponseWriter, r *http.Request, shared bool) {
+func messages(mail []map[string]any) (all []*Msg) {
+	for _, x := range mail {
+		var e email
+		data, _ := json.Marshal(x)
+		_ = json.Unmarshal(data, &e)
+		all = append(all, toMsg(&e, "", "team@t.i"))
+	}
+	return
+}
+
+func (f *fakeServer) jmap(w http.ResponseWriter, r *http.Request) {
 	var in struct{ MethodCalls [][3]json.RawMessage }
 	_ = json.NewDecoder(r.Body).Decode(&in)
 	box := &f.own
-	if shared {
-		box = &f.record
-	}
 	var out []any
 	sent := false
 	for i, m := range in.MethodCalls {
@@ -116,7 +147,7 @@ func (f *fakeServer) jmap(w http.ResponseWriter, r *http.Request, shared bool) {
 			if m, ok := a.Create["m"]; ok && f.next != "down" {
 				e := Parse([]byte(m.BodyValues["data"].Value))
 				f.sent, f.own = append(f.sent, *e), append(f.own, stored(e, "s"))
-				if public(e) {
+				if RoomOf(e) != "" {
 					f.record = append(f.record, stored(e, "i"))
 				}
 				sent = true
@@ -181,12 +212,12 @@ func TestPassingOnACheckpointOrATaskKeepsItsLimits(t *testing.T) {
 	quiet := msg("alex", Note, Envelope{Re: "t-aaaaaaaa", To: []string{"renyi"}, Body: "Dana is slow, I think."})
 	f := &fakeServer{record: []map[string]any{stored(&checkpoint.Env, "i", File{Name: "trace.txt", Size: 7, BlobID: "theirs"}), stored(&plan.Env, "i")}, own: []map[string]any{stored(&note.Env, "i"), stored(&quiet.Env, "i")}}
 	b := renyi(t, f)
-	e, _, err := b.handoff(t.Context(), "dana", rest, "", false, checkpoint.Env.ID, From{})
+	e, _, err := b.handoff(t.Context(), "dana", rest, "", false, checkpoint.Env.ID, false, From{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	has(t, e.Render(), "migrate.sh must not run (said by alex)", "Until: Dana approves", "retry-v2", "Half done")
-	e, _, err = b.handoff(t.Context(), "dana", rest, "", false, "t-aaaaaaaa", From{})
+	e, _, err = b.handoff(t.Context(), "dana", rest, "", false, "t-aaaaaaaa", false, From{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,7 +248,7 @@ func TestPassingOnDoesNotTellWhatOthersWereAsked(t *testing.T) {
 		for _, m := range []*Msg{work, q1, a1, q2, a2} {
 			f.own = append(f.own, stored(&m.Env, box[m.From == "renyi"]))
 		}
-		e, _, err := renyi(t, f).handoff(t.Context(), "kim", rest, "", false, id, From{})
+		e, _, err := renyi(t, f).handoff(t.Context(), "kim", rest, "", false, id, false, From{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -239,7 +270,7 @@ func TestWhatWasTakenBackCanBeAskedAgain(t *testing.T) {
 			t.Fatal(err)
 		}
 		must[*Envelope](t)(b.withdraw(t.Context(), q.ID, "", From{}))
-		h, _, err := b.handoff(t.Context(), "alex", rest, "", false, "none", From{})
+		h, _, err := b.handoff(t.Context(), "alex", rest, "", false, "none", false, From{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -268,13 +299,13 @@ func TestNobodySaysThatWorkIsNewWithoutLooking(t *testing.T) {
 	b := renyi(t, f)
 	for _, first := range []string{"none", ""} {
 		b.offered = map[string]bool{}
-		_, _, err := b.handoff(t.Context(), "dana", rest, "", false, first, From{})
+		_, _, err := b.handoff(t.Context(), "dana", rest, "", false, first, false, From{})
 		has(t, fmt.Sprint(err), "Nothing was sent yet", h.Env.ID)
-		if _, _, err := b.handoff(t.Context(), "dana", rest, "", false, "none", From{}); err != nil {
+		if _, _, err := b.handoff(t.Context(), "dana", rest, "", false, "none", false, From{}); err != nil {
 			t.Error("the second time it is an answer:", err)
 		}
 	}
-	if _, _, err := b.handoff(t.Context(), "dana", Packet{Title: "Other", Intent: "i", Context: "c"}, "", false, "none", From{}); err != nil {
+	if _, _, err := b.handoff(t.Context(), "dana", Packet{Title: "Other", Intent: "i", Context: "c"}, "", false, "none", false, From{}); err != nil {
 		t.Error("and it need not be repeated:", err)
 	}
 }
@@ -282,7 +313,7 @@ func TestNobodySaysThatWorkIsNewWithoutLooking(t *testing.T) {
 func TestFilesThatDoNotFitAreNamed(t *testing.T) {
 	h := msg("alex", Handoff, Envelope{To: []string{"renyi"}, Packet: &Packet{Title: "Retry", Stops: []Stop{{Stop: "Do not restart it"}}}})
 	f := &fakeServer{own: []map[string]any{stored(&h.Env, "i", File{Name: "a.zip", Size: 12 << 20, BlobID: "a"}, File{Name: "b.zip", Size: 12 << 20, BlobID: "b"})}}
-	e, _, err := renyi(t, f).handoff(t.Context(), "dana", rest, "", false, h.Env.ID, From{})
+	e, _, err := renyi(t, f).handoff(t.Context(), "dana", rest, "", false, h.Env.ID, false, From{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -312,7 +343,7 @@ func TestWhatIsBetweenTwoPeopleStaysThere(t *testing.T) {
 	}
 	same(t, f.to, [][]string{{"dana"}, {"alex"}, {"alex"}})
 	// And what the two of them said does not go along when the work is passed on.
-	e, _, err := b.handoff(t.Context(), "kim", rest, "", false, h2.Env.ID, From{})
+	e, _, err := b.handoff(t.Context(), "kim", rest, "", false, h2.Env.ID, false, From{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -341,7 +372,7 @@ func TestWhatIsAddedGoesOnlyToWhoItWasBetween(t *testing.T) {
 	}
 	same(t, to(answered.Env.ID), []string{"alex"}, "added to an answer")
 	same(t, to(mine.Env.ID), []string{"alex", "dana", "kim"}, "what I shared with everyone")
-	same(t, to(api), []string{"kim", "dana", "alex"}, "a task: its reviewer, who gave it out, and its owner")
+	same(t, to(api), []string{"alex", "dana", "kim"}, "a task, in front of its project")
 }
 
 func TestANoAndAnythingTakenBackIsTold(t *testing.T) {
@@ -361,7 +392,7 @@ func TestANoAndAnythingTakenBackIsTold(t *testing.T) {
 	same(t, []any{no.Kind, no.Closes, no.Body, no.To[0]}, []any{Note, Declined, "I cannot take this.", "alex"})
 	has(t, fails(b.decline(t.Context(), h.Env.ID, "Again", nil, From{})), "does not wait for you")
 
-	mine, _, err := b.handoff(t.Context(), "dana", rest, "", false, "none", From{})
+	mine, _, err := b.handoff(t.Context(), "dana", rest, "", false, "none", false, From{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -371,7 +402,7 @@ func TestANoAndAnythingTakenBackIsTold(t *testing.T) {
 	same(t, len(must[*Board](t)(b.Board(t.Context())).waiting("renyi").Sent), 0)
 
 	// Too late: Dana has it, and Alex answered.
-	mine2, _, _ := b.handoff(t.Context(), "dana", Packet{Title: "Second", Intent: "i", Context: "c"}, "", false, "none", From{})
+	mine2, _, _ := b.handoff(t.Context(), "dana", Packet{Title: "Second", Intent: "i", Context: "c"}, "", false, "none", false, From{})
 	ask, _, _ := b.ask(t.Context(), question{to: "alex", text: "Which port?"}, From{})
 	took, said := msg("dana", Claim, Envelope{To: []string{"renyi"}, Re: mine2.ID}), msg("alex", Answer, Envelope{To: []string{"renyi"}, Re: ask.ID, Body: "7460"})
 	f.mu.Lock()
@@ -389,9 +420,9 @@ func TestTellingSomeoneLeavesNothingWaiting(t *testing.T) {
 	same(t, []any{e.Kind, e.To, e.Re}, []any{Note, []string{"dana", "kim"}, h.Env.ID})
 	e = must[*Envelope](t)(b.tell(t.Context(), []string{"Everyone"}, "", "The server moves tonight.", "", From{}))
 	same(t, []any{e.To, e.Mentions}, []any{[]string{"alex", "dana", "kim"}, []string{"alex", "dana", "kim"}}, "meant for each of them")
-	must[string](t)(b.Begin(t.Context(), "Check out", true, nil))
+	must[string](t)(b.Begin(t.Context(), "Check out", []string{"alex", "dana", "kim"}))
 	e = must[*Envelope](t)(b.tell(t.Context(), []string{"everyone"}, "Check out", "It is live.", "", From{}))
-	same(t, []any{e.Project, e.Mentions}, []any{"check-out", []string{"alex", "dana", "kim"}})
+	same(t, []any{e.In, e.Mentions}, []any{f.rooms[0].ID, []string{"alex", "dana", "kim"}})
 	board := must[*Board](t)(b.Board(t.Context()))
 	same(t, []int{len(board.waiting("renyi").Sent), len(board.waiting("renyi").Handoffs)}, []int{0, 1})
 	for _, who := range [][]string{{"renyi"}, {}, {"nobody"}} {

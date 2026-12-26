@@ -177,12 +177,8 @@ func (b *Board) Heard(m *Msg, t *Team, me string, say Say) (title, body string) 
 		who = say("%s’s AI", who)
 	}
 	switch talk := b.TalkOf(m, me, t); {
-	case talk == TeamTalk:
-		who += " · " + t.Name
-	case strings.HasPrefix(talk, "p/"):
-		who += " · " + b.Called(m.Env.Project)
-	case b.room(talk) != nil:
-		who += " · " + b.ByID[talk].Env.Opens.Name
+	case b.rooms[talk] != nil:
+		who += " · " + b.rooms[talk].Name
 	case strings.HasPrefix(talk, "g/"): // it has no name, and this is not said to one person only
 		others := slices.DeleteFunc(m.Env.Audience(), func(u string) bool { return u == me || u == m.From })
 		who += " · " + strings.Join(append(each(others, t.Named), say("you")), say(", "))
@@ -193,16 +189,6 @@ func (b *Board) Heard(m *Msg, t *Team, me string, say Say) (title, body string) 
 		words = m.Files[0].Name
 	}
 	return Cut(who, 100), Join("\n", Cut(line, 200), Cut(words, 200))
-}
-
-// Called is a project's name as its people write it.
-func (b *Board) Called(project string) string {
-	for _, m := range slices.Backward(b.Msgs) {
-		if o := m.Env.Opens; o != nil && m.Env.In == Everyone && m.Env.Project == project && m.From != "" {
-			return o.Name
-		}
-	}
-	return project
 }
 
 // ---- Listening --------------------------------------------------------------
@@ -267,7 +253,7 @@ func showAll(b *Board, t *Team, me string) {
 	// Whoever invited someone wants to know that they came.
 	for _, m := range t.Members {
 		if at, err := time.Parse(time.RFC3339, m.JoinedAt); err == nil && m.By == me && m.User != me && time.Since(at) < 24*time.Hour {
-			show(fmt.Sprintf("%s joined %s", m.Name, t.Name), "You can write to them now, or tell your AI: “Send this to "+m.Name+".”", unshown("joined:"+m.User+m.JoinedAt))
+			show(m.Name+" is on Baton now", "You can write to them now, or tell your AI: “Send this to "+m.Name+".”", unshown("joined:"+m.User+m.JoinedAt))
 		}
 	}
 	rings := b.Rings(me, t)

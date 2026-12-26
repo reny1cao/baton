@@ -66,7 +66,7 @@ func TestEveryPageSaysWhatToDoNext(t *testing.T) {
 		code int
 		says string
 	}{
-		{"/", 200, "open the link from your invite"}, {"/join", 200, "R&lt;b&gt;&amp;D"}, {"/m/h-abcdefgh", 401, "scan the code with this phone"}, {"/nowhere", 404, "private or gone"}, {"/offline", 200, "Nothing is lost"},
+		{"/", 200, "open the link from your invite"}, {"/join", 200, "You’re invited to talk on Baton"}, {"/m/h-abcdefgh", 401, "scan the code with this phone"}, {"/nowhere", 404, "private or gone"}, {"/offline", 200, "Nothing is lost"},
 	} {
 		code, page, head := surf(t, "GET", hub.URL+c.path, "", "")
 		if code != c.code || !strings.Contains(page, c.says) || !next.MatchString(page) {
@@ -109,15 +109,15 @@ func TestAnInviteOpensInABrowser(t *testing.T) {
 		return s
 	}
 	token := invitation(t, hub.URL, "renyi", `{"user":"sam","name":"Sam O'Neil"}`)
-	if s := look(token, ""); s.State != "open" || s.Name != "Sam O'Neil" || s.Ask || s.By != "Renyi" || s.Own || s.Here || len(s.People) != 3 || s.Left != "48 hours" {
+	if s := look(token, ""); s.State != "open" || s.Name != "Sam O'Neil" || s.Ask || s.By != "Renyi" || s.Own || s.Here || s.Keeper != "Renyi" || s.Left != "48 hours" {
 		t.Errorf("%+v", s)
 	}
-	if s := look("nonsense", ""); s.State != "gone" || s.Name != "" || s.People != nil {
+	if s := look("nonsense", ""); s.State != "gone" || s.Name != "" || s.Keeper != "" {
 		t.Errorf("a stranger learns nothing: %+v", s)
 	}
 	code, text, head := surf(t, "POST", hub.URL+"/in", "", `{"token":"`+token+`"}`)
 	set := head.Get("Set-Cookie")
-	if code != 200 || !strings.Contains(text, `"next":"/"`) {
+	if code != 200 || !strings.Contains(text, `"next":"/c/renyi"`) {
 		t.Fatal(code, text)
 	}
 	for _, want := range []string{"HttpOnly", "Secure", "SameSite=Lax", "Path=/"} {
@@ -145,11 +145,14 @@ func TestAnInviteOpensInABrowser(t *testing.T) {
 	if code, text, _ := surf(t, "POST", hub.URL+"/in", "", `{"token":"`+link[strings.Index(link, "#")+1:]+`"}`); code != 200 || !strings.Contains(text, `"next":"/start"`) {
 		t.Error(link, code, text)
 	}
-	if code, text, _ := surf(t, "POST", hub.URL+"/api/invites", cookie, `{"user":"mallory"}`); code != 403 {
+	if code, text, _ := surf(t, "POST", hub.URL+"/api/invites", cookie, `{"user":"mallory","admin":true}`); code != 403 {
 		t.Error(code, text)
 	}
-	// The team knows who brought them.
-	if _, text := ask(t, "GET", hub.URL+"/api/team", "alex@t.i", ""); !strings.Contains(text, `"by":"renyi"`) {
+	// Whoever brought them knows them now, and nobody else does.
+	if _, text := ask(t, "GET", hub.URL+"/api/team", "renyi@t.i", ""); !strings.Contains(text, `"by":"renyi"`) {
+		t.Error(text)
+	}
+	if _, text := ask(t, "GET", hub.URL+"/api/team", "alex@t.i", ""); strings.Contains(text, `sam`) {
 		t.Error(text)
 	}
 	// Signing in again with an invite of one's own changes nothing about oneself.
@@ -189,8 +192,8 @@ func TestAnInviteWithoutAName(t *testing.T) {
 	enter := func(token, name string) (int, string, http.Header) {
 		return surf(t, "POST", hub.URL+"/in", "", `{"token":"`+token+`","name":"`+name+`"}`)
 	}
-	if code, text, _ := surf(t, "POST", hub.URL+"/api/invites", signedIn(t, hub, "alex"), `{"open":true}`, "Sec-Fetch-Site", "same-origin"); code != 403 {
-		t.Error("only an admin may:", code, text)
+	if code, text, _ := surf(t, "POST", hub.URL+"/api/invites", signedIn(t, hub, "alex"), `{"open":true,"shown":true}`, "Sec-Fetch-Site", "same-origin"); code != 200 {
+		t.Error("anybody may:", code, text)
 	}
 	one, two, three := link(), link(), link()
 	var s seen
@@ -199,8 +202,11 @@ func TestAnInviteWithoutAName(t *testing.T) {
 		t.Error(text)
 	}
 	// Whoever is in already only looks at the link they made.
-	if _, text, _ = surf(t, "POST", hub.URL+"/api/look", renyi, `{"token":"`+one+`"}`); !strings.Contains(text, `"here":true`) {
+	if _, text, _ = surf(t, "POST", hub.URL+"/api/look", renyi, `{"token":"`+one+`"}`); !strings.Contains(text, `"mine":true`) {
 		t.Error(text)
+	}
+	if code, text, _ := surf(t, "POST", hub.URL+"/in", renyi, `{"token":"`+one+`"}`, "Sec-Fetch-Site", "same-origin"); code != 200 || !strings.Contains(text, `"next":"/"`) {
+		t.Error(code, text)
 	}
 	// A program cannot ask for the name.
 	if code, text := ask(t, "POST", hub.URL+"/api/join", "", `{"token":"`+one+`","device":"x"}`); code != 400 || !strings.Contains(text, "in a browser first") {
@@ -228,7 +234,7 @@ func TestAnInviteWithoutAName(t *testing.T) {
 	if !strings.Contains(team(), "Open invite") {
 		t.Error("nobody sees that a link is still open")
 	}
-	user := h.pending()[0].User
+	user := h.pending(h.is("renyi"))[0].User
 	submit(t, hub.URL+"/team/invites/"+user, renyi, "")
 	if code, _, _ := enter(three, "Mei"); code != 403 {
 		t.Error("it was taken back, and works:", code)
@@ -460,11 +466,11 @@ func TestAnInviteCanBeTakenBack(t *testing.T) {
 	hub, _ := stand(t, false)
 	h := hub.Config.Handler.(*Hub)
 	token := invitation(t, hub.URL, "renyi", `{"user":"mei","name":"Mei Chen"}`)
-	if code, _ := ask(t, "DELETE", hub.URL+"/api/invites/mei", "alex@t.i", ""); code != 403 {
-		t.Error("only an admin may", code)
+	if code, _ := ask(t, "DELETE", hub.URL+"/api/invites/mei", "alex@t.i", ""); code != 404 {
+		t.Error("only who made it may, or an admin", code)
 	}
-	if code, _ := ask(t, "GET", hub.URL+"/api/invites", "alex@t.i", ""); code != 403 {
-		t.Error("only an admin sees who is invited", code)
+	if _, text := ask(t, "GET", hub.URL+"/api/invites", "alex@t.i", ""); strings.Contains(text, "Mei") {
+		t.Error("somebody else sees who is invited", text)
 	}
 	if _, text := ask(t, "GET", hub.URL+"/api/invites", "renyi@t.i", ""); strings.TrimSpace(text) != `{"invites":[{"late":false,"name":"Mei Chen","user":"mei"}]}` {
 		t.Error("who is invited, and nothing that opens the invite:", text)
@@ -481,13 +487,5 @@ func TestAnInviteCanBeTakenBack(t *testing.T) {
 	// It is for invites only. People who are in are removed another way.
 	if code, _ := ask(t, "DELETE", hub.URL+"/api/invites/alex", "renyi@t.i", ""); code != 404 {
 		t.Error(code)
-	}
-}
-
-func TestATeamIsCalledATeamOnce(t *testing.T) {
-	for name, want := range map[string]string{"Harbor": "the Harbor team", "My team": "My team", "The Lab": "The Lab", "设计组": "设计组"} {
-		if v := (&view{Team: name, Lang: "en"}); v.TheTeam() != want {
-			t.Errorf("%q", v.TheTeam())
-		}
 	}
 }

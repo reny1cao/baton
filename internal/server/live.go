@@ -110,6 +110,14 @@ func (l *live) changed() {
 	l.save()
 }
 
+// wake is for what changed elsewhere.
+func (l *live) wake() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	close(l.stir)
+	l.stir = make(chan struct{})
+}
+
 // save needs l.mu.
 func (l *live) save() {
 	if l.saving == nil {

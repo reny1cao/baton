@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"html"
 	"html/template"
+	"io"
 	"io/fs"
 	"log"
 	"mime"
@@ -149,17 +150,29 @@ type view struct {
 	WeChat                 bool   // its own browser shares no sign-in with the phone's
 	Push                   string // the key a browser needs to ask for notifications
 	Data                   any
-	people                 []client.Member
+	people                 []client.Member // whom this person knows
+	hues                   map[string]int  // see color
 }
 
 func (v *view) say(s string, args ...any) string { return translate(v.Lang, s, args...) }
 
 // Color is the person's number, the same for everyone who looks.
 func (v *view) color(user string) int {
-	if i := slices.IndexFunc(v.people, func(m client.Member) bool { return m.User == user }); i >= 0 {
-		return i % 8
+	if slices.ContainsFunc(v.people, func(m client.Member) bool { return m.User == user }) {
+		return v.hues[user] % 8
 	}
 	return 8
+}
+
+// hues are the numbers of all people here.
+func (h *Hub) hues() map[string]int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	all := map[string]int{}
+	for i, m := range h.state.Members {
+		all[m.User] = i
+	}
+	return all
 }
 
 type face struct {
@@ -174,7 +187,7 @@ func (v *view) face(user string) face {
 		name = v.people[i].Name
 	}
 	if user == "" {
-		name = v.say("Someone outside the team")
+		name = v.say("Someone outside Baton")
 	}
 	f := face{Name: name, Initials: initials(name), Hue: v.color(user) % 7, Me: v.Me != nil && v.Me.User == user}
 	f.Two = len([]rune(f.Initials)) > 1
@@ -199,7 +212,7 @@ func (v *view) mate() *client.Member {
 func (v *view) tries() []string {
 	m := v.mate()
 	if m == nil {
-		return []string{v.say("Who is on my team?")}
+		return []string{v.say("Who do I know here?")}
 	}
 	name, ask := firstName(m.Name), ""
 	for _, x := range append([]client.Member{*m}, v.people...) {
@@ -212,7 +225,7 @@ func (v *view) tries() []string {
 			break
 		}
 	}
-	return []string{v.say("Send this to %s.", name), firstOf(ask, v.say("Ask %s what is still open.", name)), v.say("What is my team working on?")}
+	return []string{v.say("Send this to %s.", name), firstOf(ask, v.say("Ask %s what is still open.", name)), v.say("What are my projects about?")}
 }
 
 // firstName is what people say, in a language that puts it first.
@@ -306,6 +319,11 @@ func system(agent string) string {
 var phoneAgent = regexp.MustCompile(`iPhone|iPad|Android|Mobile`)
 
 func (h *Hub) view(r *http.Request, me *client.Member) *view {
+	var people []client.Member
+	if me != nil {
+		people = h.circle(me.User).Members
+	}
+	hues := h.hues()
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	path := "/"
@@ -314,7 +332,7 @@ func (h *Hub) view(r *http.Request, me *client.Member) *view {
 	}
 	return &view{
 		OS: system(r.UserAgent()), Lang: language(r), Name: "Baton", Team: h.state.Team, Home: h.o.PublicURL, Me: me, Path: path, Phone: phoneAgent.MatchString(r.UserAgent()), WeChat: strings.Contains(r.UserAgent(), "MicroMessenger"), Desk: strings.Contains(r.UserAgent(), "BatonDesk"),
-		Push: h.push.key(), people: slices.Clone(h.state.Members),
+		Push: h.push.key(), people: people, hues: hues,
 	}
 }
 
@@ -373,7 +391,7 @@ func (h *Hub) sorry(w http.ResponseWriter, r *http.Request, no *refusal) {
 		_ = h.render(w, 401, "welcome", h.stranger(v, r))
 		return
 	case status >= 500:
-		d.Title, d.Text, d.Again = v.say("Baton is catching its breath"), v.say("The team server is starting or has a problem. Your messages are safe. This page tries again by itself."), true
+		d.Title, d.Text, d.Again = v.say("Baton is catching its breath"), v.say("The server is starting or has a problem. Your messages are safe. This page tries again by itself."), true
 	}
 	v.Title, v.Data = d.Title, d
 	if err := h.render(w, status, "trouble", v); err != nil {
@@ -415,16 +433,33 @@ func (h *Hub) cookie(value string, age time.Duration) *http.Cookie {
 }
 
 // asking puts the reader's own address on requests to the mail server, which
-// locks out an address that brings a wrong password too often.
+// locks out an address that brings a wrong password too often. What a page
+// sends goes through the same gate as what a program does.
 type asking struct {
-	ip   string
-	then http.RoundTripper
+	h        *Hub
+	user, ip string
 }
 
 func (a asking) RoundTrip(r *http.Request) (*http.Response, error) {
 	r = r.Clone(r.Context())
 	r.Header.Set("X-Forwarded-For", a.ip)
-	return a.then.RoundTrip(r)
+	if asksMail(r) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			return nil, err
+		}
+		r.Body.Close()
+		body, no, err := a.h.gate(r.Context(), a.user, r.Header.Get("Authorization"), body)
+		if err != nil {
+			return nil, err
+		}
+		if no != nil {
+			return &http.Response{StatusCode: 200, Status: "200 OK", Proto: "HTTP/1.1", ProtoMajor: 1, ProtoMinor: 1, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(no.answered())), Request: r}, nil
+		}
+		r.Body, r.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
+		r.GetBody = nil
+	}
+	return http.DefaultTransport.RoundTrip(r)
 }
 
 type visit struct {
@@ -458,26 +493,18 @@ func (h *Hub) visit(user, auth, ip string) (*client.Baton, error) {
 		return nil, refuse(401, "Not signed in.")
 	}
 	c := client.Visit{
-		URL: h.o.StalwartURL, Pages: h.o.PublicURL, HTTP: &http.Client{Transport: asking{ip, http.DefaultTransport}, CheckRedirect: jmap.NoRedirects},
-		User: user, Address: address, Password: password, Team: h.team,
-		Claim: func(id, holder string, back bool) error { return h.claim(user, id, holder, back) },
-	}
-	if h.state.Record != "" {
-		c.Record = h.recordAuth()
+		URL: h.o.StalwartURL, Pages: h.o.PublicURL, HTTP: &http.Client{Transport: asking{h, user, ip}, CheckRedirect: jmap.NoRedirects},
+		User: user, Address: address, Password: password, Team: func() *client.Team { return h.circle(user) },
+		Past: func(ctx context.Context) ([]*wire.Msg, error) { return h.past(ctx, user) },
+		Kept: func(ctx context.Context, m *wire.Msg, f wire.File) ([]byte, error) {
+			return h.kept(ctx, user, m.EID, f.BlobID)
+		},
+		Begins: func(r client.Room) error { return h.begin(user, r) },
+		Claim:  func(id, holder string, back bool) error { return h.claim(user, id, holder, back) },
 	}
 	v := &visit{client.Visiting(c), user, time.Now()}
 	h.visits[key] = v
 	return v.Baton, nil
-}
-
-func (h *Hub) team() *client.Team {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	t := &client.Team{Name: h.state.Team, Domain: h.o.Domain, Members: slices.Clone(h.state.Members), Left: slices.Clone(h.state.Left), Version: h.o.Version}
-	if h.state.Record != "" {
-		t.Record = "/team"
-	}
-	return t
 }
 
 // ---- Addresses --------------------------------------------------------------------
@@ -534,7 +561,7 @@ func (h *Hub) page(w http.ResponseWriter, r *http.Request) error {
 	// What needs no sign-in.
 	switch route {
 	case "GET /join":
-		v.Title = v.say("Join %s", v.Team)
+		v.Title = v.say("Talk on Baton")
 		return h.render(w, 200, "join", v)
 	case "POST /in":
 		return h.signIn(w, r, v)
@@ -577,7 +604,7 @@ func inside(to string) string {
 func (h *Hub) stranger(v *view, r *http.Request) *view {
 	_, had := r.Cookie(cookieName)
 	out := had == nil
-	v.Title = v.say("%s on Baton", v.Team)
+	v.Title = "Baton"
 	v.Me = nil
 	v.Data = map[string]any{"Out": out}
 	return v
@@ -625,9 +652,12 @@ func (h *Hub) signIn(w http.ResponseWriter, r *http.Request, v *view) error {
 	if json.NewDecoder(r.Body).Decode(&b) != nil || b.Token == "" {
 		return refuse(400, "That is not the JSON this expects.")
 	}
-	// One comes to the conversations. Connecting an AI is what the one with it offers, for whoever
-	// has one. Only a link that was sent to a computer for that leads there.
-	next := func(user string, i *invite) (string, error) {
+	// One comes to the conversation with whoever invited them. Connecting an AI is what the page with
+	// it offers, for whoever has one. Only a link that was sent to a computer for that leads there.
+	next := func(user string, i *invite, new bool) (string, error) {
+		if i != nil && new {
+			return h.leads(*i), nil
+		}
 		if i == nil || i.Use != "computer" {
 			return "/", nil
 		}
@@ -640,17 +670,29 @@ func (h *Hub) signIn(w http.ResponseWriter, r *http.Request, v *view) error {
 	i, _ := h.look(b.Token)
 	// Someone who is here already keeps the invite for the device that needs it.
 	if i != nil && !expired(*i) && v.Me != nil && i.User == v.Me.User {
-		to, err := next(i.User, i)
+		to, err := next(i.User, i, false)
 		if err == nil {
 			answer(w, 200, map[string]string{"next": to})
 		}
 		return err
 	}
+	if i != nil && !expired(*i) && v.Me != nil && i.open() {
+		to := "/" // one's own link stays for whom it is for
+		if i.By != v.Me.User {
+			if err := h.accept(b.Token, v.Me); err != nil {
+				return err
+			}
+			to = h.leads(*i)
+		}
+		answer(w, 200, map[string]string{"next": to})
+		return nil
+	}
+	new := i != nil && h.is(i.User) == nil
 	j, err := h.join(r.Context(), b.Token, browserName(r.UserAgent()), b.Name)
 	if err != nil {
 		return err
 	}
-	to, err := next(j["user"], i)
+	to, err := next(j["user"], i, new)
 	if err != nil {
 		return err
 	}
@@ -664,13 +706,14 @@ type seen struct {
 	State string `json:"state"` // open, used or gone
 	Name  string `json:"name,omitempty"`
 	By    string `json:"by,omitempty"`
-	// The person is on the team already: this adds a device.
+	// The person is here already: this adds a device.
 	Own bool `json:"own,omitempty"`
 	// It is for whoever has it, and they say who they are.
 	Ask    bool   `json:"ask,omitempty"`
 	Here   bool   `json:"here,omitempty"` // and signed in, in this browser
+	Mine   bool   `json:"mine,omitempty"` // whoever made it looks at it
 	Left   string `json:"left,omitempty"`
-	People []face `json:"people,omitempty"`
+	Keeper string `json:"keeper,omitempty"` // who runs this server
 }
 
 // peek answers POST /api/look. It needs no login: the token is the key.
@@ -680,21 +723,17 @@ func (h *Hub) peek(r *http.Request, token string) seen {
 	i, used := h.look(token)
 	if i == nil {
 		if used != nil {
-			return seen{State: "used", By: v.name(used.By), Here: me != nil && me.User == used.User}
+			return seen{State: "used", By: h.called(used.By), Here: me != nil && me.User == used.User}
 		}
 		return seen{State: "gone", Here: me != nil}
 	}
 	if expired(*i) {
-		return seen{State: "gone", By: v.name(i.By), Here: me != nil}
+		return seen{State: "gone", By: h.called(i.By), Here: me != nil}
 	}
-	s := seen{State: "open", Name: i.Name, By: v.name(i.By), Left: v.left(i.ExpiresAt), Own: v.color(i.User) < 8, Here: me != nil && me.User == i.User}
+	s := seen{State: "open", Name: i.Name, By: h.called(i.By), Left: v.left(i.ExpiresAt), Own: h.is(i.User) != nil, Keeper: h.keeper(), Here: me != nil && me.User == i.User}
 	if i.open() {
-		s.Ask, s.Own, s.Here = true, false, me != nil
-	}
-	for _, m := range v.people {
-		if m.User != i.User && len(s.People) < 6 {
-			s.People = append(s.People, v.face(m.User))
-		}
+		s.Ask, s.Own, s.Here = me == nil, false, me != nil
+		s.Mine = me != nil && me.User == i.By
 	}
 	return s
 }
@@ -723,7 +762,7 @@ func (h *Hub) manifest(w http.ResponseWriter, r *http.Request, v *view) error {
 	w.Header().Set("Content-Type", "application/manifest+json")
 	w.Header().Set("Cache-Control", "no-store")
 	return json.NewEncoder(w).Encode(map[string]any{
-		"name": "Baton", "short_name": "Baton", "description": v.say("The conversations of %s", v.Team), "id": "/", "start_url": start, "scope": "/", "display": "standalone",
+		"name": "Baton", "short_name": "Baton", "description": v.say("Write to each other and hand work over."), "id": "/", "start_url": start, "scope": "/", "display": "standalone",
 		"background_color": "#ffffff", "theme_color": "#cc3a22", "lang": v.Lang,
 		"icons": []any{icon("icon-192.png", "192x192", "any"), icon("icon-512.png", "512x512", "any"), icon("icon-mask.png", "512x512", "maskable")},
 	})
@@ -747,14 +786,6 @@ func square(text string) (string, int, error) {
 }
 
 // ---- What a member sees ----------------------------------------------------------------
-
-// TheTeam is the team's name in a sentence, for readers who have never heard of it: "the Harbor team", but "My team".
-func (v *view) TheTeam() string {
-	if name := strings.ToLower(v.Team); strings.Contains(name, "team") || strings.HasPrefix(name, "the ") || strings.ContainsAny(name, "队组部") {
-		return v.Team
-	}
-	return v.say("the %s team", v.Team)
-}
 
 func each[T, R any](items []T, f func(T) R) []R {
 	out := make([]R, len(items))
@@ -823,10 +854,7 @@ func (h *Hub) members(w http.ResponseWriter, r *http.Request, route string, v *v
 		return back("/team")
 	}
 	if user, ok := strings.CutPrefix(route, "POST /team/invites/"); ok {
-		if !me.Admin {
-			return refuse(403, "Only a team admin can manage other people.")
-		}
-		if _, err := h.cancel(user); err != nil {
+		if _, err := h.cancel(me, user); err != nil {
 			return err
 		}
 		return back("/team")
@@ -932,7 +960,6 @@ type teamView struct {
 	Devices []deviceView
 	Invites []openInvite
 	Local   string // why others cannot come yet
-	Admins  string // who can invite them
 	Leaving string // what signing out here means
 }
 type personView struct {
@@ -959,7 +986,6 @@ func (h *Hub) teamPage(w http.ResponseWriter, r *http.Request, v *view) error {
 	d.People = each(v.people, func(m client.Member) personView {
 		return personView{m, v.face(m.User), wire.Join(" · ", m.Role, strings.Join(m.Knows, v.say(", ")))}
 	})
-	d.Admins = strings.Join(each(slices.DeleteFunc(slices.Clone(v.people), func(m client.Member) bool { return !m.Admin }), func(m client.Member) string { return m.Name }), v.say(", "))
 	all, err := h.mail.devices(r.Context(), v.Me.User, h.o.Domain)
 	if err != nil {
 		return err
@@ -972,13 +998,13 @@ func (h *Hub) teamPage(w http.ResponseWriter, r *http.Request, v *view) error {
 		}
 		d.Devices = append(d.Devices, deviceView{x, label, web, x.ID == this})
 	}
-	if v.Me.Admin {
-		d.Invites = h.pending()
-	}
+	d.Invites = h.pending(v.Me)
 	d.Leaving = v.say("Sign out here?")
 	if len(d.Devices) == 1 && d.Devices[0].This {
-		d.Leaving = v.say("You are signed in nowhere else. To come back you need the computer that runs the team server. Sign out?")
-		if who := each(slices.DeleteFunc(slices.Clone(v.people), func(m client.Member) bool { return !m.Admin || m.User == v.Me.User }), func(m client.Member) string { return m.Name }); len(who) > 0 {
+		d.Leaving = v.say("You are signed in nowhere else. To come back you need the computer that runs the server. Sign out?")
+		if name := h.keeper(); !v.Me.Admin && name != "" {
+			d.Leaving = v.say("You are signed in nowhere else. To come back you need a new link from %s. Sign out?", name)
+		} else if who := each(slices.DeleteFunc(slices.Clone(v.people), func(m client.Member) bool { return !m.Admin || m.User == v.Me.User }), func(m client.Member) string { return m.Name }); len(who) > 0 {
 			d.Leaving = v.say("You are signed in nowhere else. To come back you need a new link from %s. Sign out?", strings.Join(who, v.say(" or ")))
 		}
 	}
@@ -999,7 +1025,7 @@ func usernamesFor(name string) (out []string) {
 
 // inviteText is what the invited person reads, in whatever app it is sent with.
 func (h *Hub) inviteText(say client.Say, by, link string) string {
-	return say("%s invites you to %s on Baton, where our AI tools hand each other work.", by, h.state.Team) + "\n" + link
+	return say("%s invites you to Baton. We write to each other there, and our AI tools hand each other work.", by) + "\n" + link
 }
 
 // arrivalsOf tells the page that waits for a computer that one came.
@@ -1022,7 +1048,7 @@ func (h *Hub) problem(w http.ResponseWriter, r *http.Request, err error) {
 		if r.Context().Err() == nil {
 			log.Printf("%s %s: %v", r.Method, r.URL.Path, err)
 		}
-		no = refuse(500, "Something went wrong on the team server.").(*refusal)
+		no = refuse(500, "Something went wrong on the server.").(*refusal)
 	}
 	if wantsPage(r) {
 		h.sorry(w, r, no)

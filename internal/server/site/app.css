@@ -254,7 +254,6 @@ font:400 var(--t)/var(--lh) var(--font);color:var(--ink);background:var(--bg);po
 .app .sheet [data-state],.app .sheet form,.app .sheet [data-pane]{display:grid;gap:14px}.app .sheet .btn{width:100%;margin-top:4px}
 .alone label{display:block;text-align:left;font-size:var(--s);color:var(--soft)}.alone label .line{font-size:var(--t);color:var(--ink);margin:6px 0 14px}.app .sheet label .line{margin-bottom:0}
 .app .sheet .box{text-align:left;list-style:none;margin:4px 0}.app .li b{font-weight:600}.app .sheet .li:before{left:14px!important}
-.app .crew{display:flex;justify-content:center;gap:6px}.app .crew .av{--av:38px}
 .app .fine{font-size:var(--s)}.app a.btn{text-decoration:none}.app .fine a,.app .link{color:var(--tint);text-decoration:none}.app .link{padding:6px 4px;font-weight:500;white-space:nowrap}.app .link.red{color:var(--warn)}
 .app .wrong{color:var(--warn)!important;font-size:var(--s)}
 .app .tabs{display:flex;padding:3px;border-radius:11px;background:var(--fill)}.app .tabs button{flex:1;padding:7px 8px;border-radius:8px;text-align:center;font-weight:500;color:var(--soft)}.app .tabs [aria-pressed=true]{background:var(--raise);color:var(--ink);box-shadow:0 1px 3px #0000001f}

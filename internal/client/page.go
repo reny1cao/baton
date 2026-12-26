@@ -23,9 +23,13 @@ type Visit struct {
 	Pages string
 	// The person, and the password of the device they look with.
 	User, Address, Password string
-	// The login for the team's shared record, or empty.
-	Record string
-	Team   func() *Team
+	// Who they know, and the projects they are in.
+	Team func() *Team
+	// What was said in these, and a file that came with it.
+	Past func(ctx context.Context) ([]*Msg, error)
+	Kept func(ctx context.Context, m *Msg, f File) ([]byte, error)
+	// Begins a project.
+	Begins func(r Room) error
 	// Lets only one person take work, or take it back.
 	Claim func(id, holder string, back bool) error
 }
@@ -33,25 +37,28 @@ type Visit struct {
 func Visiting(v Visit) *Baton {
 	b := &Baton{
 		Config: &Config{URL: v.URL, User: v.User, Address: v.Address}, auth: jmap.Basic(v.Address, v.Password),
-		recent: map[string]sent{}, offered: map[string]bool{}, directory: v.Team, claims: v.Claim,
+		recent: map[string]sent{}, offered: map[string]bool{}, directory: v.Team, claims: v.Claim, begins: v.Begins, past: v.Past, kept: v.Kept,
 	}
-	box := func(auth string, shared bool) *Mailbox {
-		return newMailbox(&jmap.Client{Base: v.URL, Auth: auth, Using: jmap.MailUsing, HTTP: v.HTTP}, v.Address, "", shared)
-	}
-	b.mailbox = box(b.auth, false)
+	b.mailbox = newMailbox(&jmap.Client{Base: v.URL, Auth: b.auth, Using: jmap.MailUsing, HTTP: v.HTTP}, v.Address, "", false)
 	b.mailbox.pages = v.Pages
-	if v.Record != "" {
-		b.record = box(v.Record, true)
-	}
 	return b
 }
+
+// Record is the mailbox that has a copy of everything said in any project. Only the team server reads it.
+func Record(c *jmap.Client, address string) *Mailbox { return newMailbox(c, address, "", true) }
+
+// Mail is somebody's own mailbox.
+func Mail(c *jmap.Client, address string) *Mailbox { return newMailbox(c, address, "", false) }
 
 func (b *Board) Search(words string) []*Msg { return b.search(words, 300) }
 func (b *Board) TakenBack(id string) *Msg   { return b.withdrawn[id] }
 
 // File is the content of a file that came with a message.
 func (b *Baton) File(ctx context.Context, m *Msg, f File) ([]byte, error) {
-	return b.box(m).Download(ctx, f.BlobID, f.Type)
+	if m.Shared {
+		return b.kept(ctx, m, f)
+	}
+	return b.mailbox.Download(ctx, f.BlobID, f.Type)
 }
 
 // Upload puts a file on the mail server, to go with a message that is still being

@@ -183,7 +183,7 @@ func (p *pusher) listen(ctx context.Context, user string) {
 			continue
 		}
 		wait := time.Minute
-		if fresh := p.untold(user, board.Rings(user, p.h.team())); len(fresh) > 0 {
+		if fresh := p.untold(user, board.Rings(user, p.h.circle(user))); len(fresh) > 0 {
 			hold := time.Duration(0)
 			if p.h.live.watching(user) {
 				hold = glance
@@ -263,13 +263,13 @@ func (p *pusher) note(lang, title, body, to, tag string, badge int) notification
 }
 
 func (p *pusher) send(ctx context.Context, user string, board *client.Board, rings []*wire.Msg) {
-	team := p.h.team()
+	team := p.h.circle(user)
 	at := slices.IndexFunc(team.Members, func(m client.Member) bool { return m.User == user })
 	if at < 0 {
 		return
 	}
 	for _, s := range p.of(user) {
-		l := p.h.conversations(&view{Lang: s.Lang, Me: &team.Members[at], people: team.Members}, board)
+		l := p.h.conversations(&view{Lang: s.Lang, Me: &team.Members[at], people: team.Members, hues: p.h.hues()}, board)
 		title, body := board.HeardAll(rings, team, user, l.v.say)
 		to, tag, data := "/", "many", answering{}
 		last := rings[len(rings)-1]
@@ -286,14 +286,14 @@ func (p *pusher) send(ctx context.Context, user string, board *client.Board, rin
 // joined tells whoever invited someone that they came.
 func (p *pusher) joined(by, user, name string) {
 	for _, s := range p.of(by) {
-		go p.deliver(context.Background(), s, p.note(s.Lang, translate(s.Lang, "%s joined %s", name, p.h.team().Name), translate(s.Lang, "You can write to them now."), place(user), "joined-"+user, 0))
+		go p.deliver(context.Background(), s, p.note(s.Lang, translate(s.Lang, "%s is on Baton now", name), translate(s.Lang, "You can write to them now."), place(user), "joined-"+user, 0))
 	}
 }
 
 // device tells someone that one more device can read their mail.
 func (p *pusher) device(user, name string) {
 	for _, s := range p.of(user) {
-		go p.deliver(context.Background(), s, p.note(s.Lang, translate(s.Lang, "%s can now open %s as you", name, p.h.team().Name), translate(s.Lang, "Not you? Remove it under Team."), "/team", "device-"+name, 0))
+		go p.deliver(context.Background(), s, p.note(s.Lang, translate(s.Lang, "%s can now open Baton as you", name), translate(s.Lang, "Not you? Remove it under People and devices."), "/team", "device-"+name, 0))
 	}
 }
 
@@ -390,7 +390,7 @@ func (h *Hub) subscribe(w http.ResponseWriter, r *http.Request, v *view, auth st
 		time.Sleep(wait)
 	}
 	if len(p.of(s.User)) == 0 {
-		p.tell(s.User, board.Rings(s.User, h.team())) // what is there already is on the page
+		p.tell(s.User, board.Rings(s.User, h.circle(s.User))) // what is there already is on the page
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()

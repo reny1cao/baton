@@ -576,6 +576,9 @@ func Setup(ctx context.Context, version, step string, args ...string) (string, e
 	if err := h.setUpRecord(ctx); err != nil {
 		return "", err
 	}
+	if err := h.split(ctx); err != nil {
+		return "", err
+	}
 	if step == "first-invite" && !h.Empty() {
 		return "", nil
 	}

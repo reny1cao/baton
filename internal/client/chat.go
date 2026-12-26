@@ -8,9 +8,10 @@ import (
 )
 
 // Conversations. Nobody keeps a list of them: which one a message belongs to
-// follows from who can see it. What the whole team can see is in its project,
-// what two people wrote each other is between those two, and so on. So nothing
-// that was private can turn up in front of others, whichever version wrote it.
+// follows from who can see it. What was said in a project is there, what two
+// people wrote each other is between those two, and so on. So nothing that was
+// private can turn up in front of others, whichever version wrote it. Who is in
+// a project the team server knows, because that changes.
 
 type TalkKind string
 
@@ -19,7 +20,7 @@ const (
 	Person TalkKind = "person" // between this person and one other
 )
 
-// TeamTalk is the conversation that everybody is in. No one can be called that.
+// TeamTalk is the conversation of what was one team before 0.4. No one can be called that.
 const TeamTalk = "@team"
 
 // Talk is one conversation, as this person sees it.
@@ -31,7 +32,7 @@ type Talk struct {
 	// What it is called, or "" when it goes by the people in it.
 	Name    string
 	Project string
-	// Everyone in it, this person included. Nil: the whole team, whoever that is.
+	// Everyone in it, this person included.
 	Who []string
 	// What was said, oldest first.
 	Msgs []*Msg
@@ -57,28 +58,26 @@ func (b *Board) Talks(me string, t *Team) (out []*Talk) {
 		switch id := b.TalkOf(m, me, t); {
 		case id == "":
 			continue
-		case id == TeamTalk:
-			x = at(id, Group, t.Name, "", nil)
-		case strings.HasPrefix(id, "p/"):
-			x = at(id, Group, id[2:], id[2:], nil)
+		case b.rooms[id] != nil:
+			x = at(id, Group, b.rooms[id].Name, projectOf(id), b.rooms[id].Who)
 		case strings.HasPrefix(id, "g/"):
 			x = at(id, Group, "", "", strings.Split(id[2:], ","))
-		case e.In == id: // in the one that this message opened
-			o := &b.ByID[id].Env
-			x = at(id, Group, o.Opens.Name, Slug(o.Opens.Name), b.room(id))
 		default:
 			x = at(id, Person, "", "", []string{id, me})
 		}
 		if e.Opens != nil {
-			if x.Opened = m.When(); e.Opens.Name != "" {
-				x.Name = e.Opens.Name
-			}
+			x.Opened = m.When()
 			continue
 		}
 		if e.Closes == Withdrawn {
 			continue // what it takes back says so itself
 		}
 		x.Msgs = append(x.Msgs, m)
+	}
+	for _, r := range t.Rooms { // nothing was said there yet
+		if r.ID != TeamTalk {
+			at(r.ID, Group, r.Name, projectOf(r.ID), r.Who)
+		}
 	}
 	return out
 }
@@ -95,41 +94,25 @@ func (x *Talk) Title(t *Team, me string, say Say) string {
 	return strings.Join(each(others, t.Named), say(", "))
 }
 
-// room is who is in a conversation that somebody opened for a few people, or nil.
-func (b *Board) room(id string) []string {
-	m := b.ByID[id]
-	if m == nil || m.Env.Opens == nil || m.Env.Opens.People == nil || m.From == "" {
-		return nil
-	}
-	who := append(slices.Clone(m.Env.Opens.People), m.From)
-	slices.Sort(who)
-	return slices.Compact(who)
-}
-
 // TalkOf is the id of the conversation that a message is in.
 func (b *Board) TalkOf(m *Msg, me string, t *Team) string {
 	e := &m.Env
 	if m.From == "" {
 		return m.Address // not from this team, or not certainly. It is not mixed with what is.
 	}
+	// Only someone who is or was in it can have said something there.
+	if id := RoomOf(e); b.rooms[id].Has(me) && b.rooms[id].Had(m.From) {
+		return id
+	}
 	who := e.Audience()
 	who[slices.Index(who, e.From)] = m.From // e.From is only what the message says
-	switch {
-	case e.In == Everyone || e.In == "" && public(e):
-		return projectTalk(e.Project)
-	case e.In != "":
-		// Only someone who is in it can say something there.
-		if in := b.room(e.In); slices.Contains(in, m.From) && slices.Contains(in, me) {
-			return e.In
-		}
-	}
 	if !slices.Contains(who, me) {
 		return m.From // it came to this person all the same, whatever it says
 	}
 	slices.Sort(who)
 	if who = slices.Compact(who); len(who) > 2 {
-		if t.allOf(who, m) && !b.strangers(t, who, m) {
-			return projectTalk(e.Project)
+		if id := projectTalk(e.Project); b.rooms[id].Has(me) && t.allOf(who, m) && !b.strangers(t, who, m) {
+			return id
 		}
 		return "g/" + strings.Join(who, ",")
 	}
@@ -141,6 +124,20 @@ func (b *Board) TalkOf(m *Msg, me string, t *Team) string {
 	return "" // a note to oneself: a conversation has two in it
 }
 
+// RoomOf is the project that a message says it is for, or "" when it is only for those it was sent to.
+func RoomOf(e *Envelope) string {
+	switch {
+	case e.In != "" && e.In != Everyone:
+		return e.In
+	case e.In == Everyone || forAll(e):
+		return projectTalk(e.Project)
+	}
+	return ""
+}
+
+// projectOf is what a project goes by on the board: its Slug, or the message that opened it.
+func projectOf(id string) string { return strings.TrimPrefix(id, "p/") }
+
 func projectTalk(name string) string {
 	if name == "" {
 		return TeamTalk
@@ -148,9 +145,9 @@ func projectTalk(name string) string {
 	return "p/" + name
 }
 
-// allOf is true when these are all who were on the team at that time.
+// allOf is true when these are all who were on the team at that time, when a server was one team.
 func (t *Team) allOf(who []string, m *Msg) bool {
-	return !slices.ContainsFunc(slices.Concat(t.Members, t.Left), func(p Member) bool {
+	return m.When() < t.Whole && !slices.ContainsFunc(slices.Concat(t.Members, t.Left), func(p Member) bool {
 		return p.JoinedAt <= m.When() && (p.LeftAt == "" || p.LeftAt >= m.When()) && !slices.Contains(who, p.User)
 	})
 }
@@ -167,7 +164,7 @@ func (b *Board) strangers(t *Team, who []string, m *Msg) bool {
 		there = map[string][2]string{}
 		for _, m := range b.Msgs {
 			all := m.Env.Audience()
-			if m.From == "" || !public(&m.Env) && slices.ContainsFunc(who, func(u string) bool { return !slices.Contains(all, u) }) {
+			if m.From == "" || RoomOf(&m.Env) == "" && slices.ContainsFunc(who, func(u string) bool { return !slices.Contains(all, u) }) {
 				continue
 			}
 			for _, u := range all {
@@ -238,7 +235,7 @@ func (b *Board) Rings(me string, t *Team) (out []*Msg) {
 		if m.Heard || !b.Unread(m, me) || m.From == "" {
 			continue
 		}
-		if id := b.TalkOf(m, me, t); id == "" || (id == TeamTalk || strings.HasPrefix(id, "p/") || id == m.Env.In) && !b.Calls(m, me) {
+		if id := b.TalkOf(m, me, t); id == "" || b.rooms[id] != nil && !b.Calls(m, me) {
 			continue
 		}
 		out = append(out, m)

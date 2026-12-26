@@ -75,6 +75,7 @@ func stand(t *testing.T, proxied bool) (hub *httptest.Server, asked func() []str
 	if err != nil {
 		t.Fatal(err)
 	}
+	acquainted(h)
 	hub = httptest.NewServer(h)
 	t.Cleanup(hub.Close)
 	return hub, func() []string {
@@ -139,13 +140,13 @@ func TestWhatIsKeptIn(t *testing.T) {
 		{"GET", "/jmap/x..y", "alex@t.i", 200}, {"GET", "/jmap/../admin", "alex@t.i", 400}, {"GET", "/jmap/..", "alex@t.i", 400}, {"GET", "/jmap/session", "team@t.i", 401},
 		{"GET", "/admin", "", 404}, {"GET", "/account", "", 404}, {"GET", "/dav/cal", "", 404}, {"GET", "/api/%2e%2e/admin", "", 400}, {"GET", "/jmap/%2e%2e/admin", "alex@t.i", 400}, {"GET", "/jmap//x", "alex@t.i", 400},
 		{"GET", "/api/team", "", 401}, {"GET", "/api/team", "alex@t.i:wrong", 401}, {"GET", "/api/team", "eve@t.i", 403}, {"GET", "/api/team", "alex@other.i", 401}, {"GET", "/api/team", "alex@t.i", 200},
-		{"GET", "/team/jmap/session", "", 401}, {"GET", "/team/jmap/session", "eve@t.i", 403}, {"GET", "/team/jmap/session", "alex@t.i", 200}, {"GET", "/team/admin", "alex@t.i", 404}, {"GET", "/teamjmap", "alex@t.i", 404},
-		{"GET", "/api/members/dana/devices", "alex@t.i", 403}, {"DELETE", "/api/members/dana", "alex@t.i", 403}, {"DELETE", "/api/members/team", "renyi@t.i", 404},
-		{"POST", "/api/invites", "alex@t.i", 403}, {"POST", "/join", "", 405}, {"GET", "/dl/baton-linux-amd64", "", 200}, {"GET", "/dl/hub.json", "", 404}, {"GET", "/dl/", "", 404},
+		{"GET", "/team/jmap/session", "", 410}, {"GET", "/team/jmap/session", "alex@t.i", 410}, {"POST", "/team/jmap", "alex@t.i", 410}, {"GET", "/jmap/ws", "alex@t.i", 404}, {"GET", "/team/admin", "alex@t.i", 404}, {"GET", "/teamjmap", "alex@t.i", 404},
+		{"GET", "/api/members/dana/devices", "alex@t.i", 403}, {"DELETE", "/api/members/dana", "alex@t.i", 403}, {"DELETE", "/api/members/team", "renyi@t.i", 404}, {"GET", "/api/members", "alex@t.i", 403}, {"GET", "/api/members", "renyi@t.i", 200},
+		{"POST", "/api/invites", "alex@t.i", 403}, {"GET", "/api/past", "", 401}, {"GET", "/api/past", "eve@t.i", 403}, {"GET", "/api/past/file?id=x&blob=y", "", 401}, {"GET", "/api/past/file?id=x&blob=y", "alex@t.i", 404}, {"POST", "/join", "", 405}, {"GET", "/dl/baton-linux-amd64", "", 200}, {"GET", "/dl/hub.json", "", 404}, {"GET", "/dl/", "", 404},
 	} {
 		body := ""
 		if c.path == "/api/invites" {
-			body = `{"user":"mallory"}`
+			body = `{"user":"mallory","admin":true}`
 		}
 		if got, text := ask(t, c.method, hub.URL+c.path, c.user, body); got != c.want {
 			t.Errorf("%s %s as %q: %d, not %d: %s", c.method, c.path, c.user, got, c.want, text)
@@ -153,11 +154,11 @@ func TestWhatIsKeptIn(t *testing.T) {
 	}
 	// The record is read with its own login, which nobody ever sees.
 	asked()
-	ask(t, "GET", hub.URL+"/team/jmap/session", "alex@t.i", "")
-	if got := asked(); !slices.Contains(got, "127.0.0.1 team@t.i /jmap/session") {
+	ask(t, "GET", hub.URL+"/api/past", "alex@t.i", "")
+	if got := asked(); !slices.ContainsFunc(got, func(x string) bool { return strings.HasSuffix(x, " team@t.i /jmap/") }) {
 		t.Error(got)
 	}
-	if _, text := ask(t, "GET", hub.URL+"/api/team", "alex@t.i", ""); strings.Contains(text, "secret") || !strings.Contains(text, `"record":"/team"`) || !strings.Contains(text, `"version":"9.9.9"`) {
+	if _, text := ask(t, "GET", hub.URL+"/api/team", "alex@t.i", ""); strings.Contains(text, "secret") || !strings.Contains(text, `"version":"9.9.9"`) {
 		t.Error(text)
 	}
 }
@@ -230,7 +231,7 @@ func TestInvitesAndPages(t *testing.T) {
 		t.Error(code)
 	}
 	_, page := ask(t, "GET", hub.URL+"/join", "", "")
-	if !strings.Contains(page, "R&lt;b&gt;&amp;D") || strings.Contains(page, "@NONCE@") {
+	if strings.Contains(page, "R&lt;b") || strings.Contains(page, "@NONCE@") {
 		t.Error(page)
 	}
 	for _, f := range []string{"/install.sh", "/install.ps1"} {

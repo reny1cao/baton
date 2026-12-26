@@ -87,7 +87,7 @@ func talkPath(talk string) string {
 // Path is where a click on it leads: to what calls this person among what else was said in a
 // group, and otherwise to where they stopped reading.
 func (r DeskRing) Path() string {
-	if r.Talk == TeamTalk || strings.HasPrefix(r.Talk, "p/") || strings.HasPrefix(r.Talk, "n-") && IDFormat.MatchString(r.Talk) {
+	if isProject(r.Talk) {
 		if !strings.HasPrefix(r.ID, "not-") {
 			return "/m/" + url.PathEscape(r.ID)
 		}

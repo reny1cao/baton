@@ -69,9 +69,27 @@ func harbor(t *testing.T) (*mailServer, *Hub, *httptest.Server) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	acquainted(h, "p/p", "p/check-out")
 	hub := httptest.NewServer(h)
 	t.Cleanup(func() { hub.CloseClientConnections(); hub.Close() })
 	return s, h, hub
+}
+
+// acquainted are people who all know each other, and are in these projects together.
+func acquainted(h *Hub, projects ...string) {
+	var all []string
+	for _, m := range h.state.Members {
+		for _, u := range all {
+			h.tie(u, m.User)
+		}
+		all = append(all, m.User)
+	}
+	slices.Sort(all)
+	h.state.Rooms = []client.Room{{ID: client.TeamTalk, Name: h.state.Team, Who: all}}
+	for _, id := range projects {
+		h.state.Rooms = append(h.state.Rooms, client.Room{ID: id, Name: id[2:], Who: slices.Clone(all)})
+	}
+	h.state.Whole = "2020-01-01T00:00:00Z"
 }
 
 // signedIn is a person's browser: its cookie.
@@ -101,7 +119,11 @@ func (s *mailServer) deliver(e wire.Envelope) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.put(e.From, &post{box: "sent", from: e.From, data: string(data)})
-	for _, to := range append(slices.Clone(e.To), e.Cc...) {
+	to := append(slices.Clone(e.To), e.Cc...)
+	if client.RoomOf(&e) != "" {
+		to = append(to, recordUser)
+	}
+	for _, to := range to {
 		s.put(to, &post{box: "inbox", from: e.From, data: string(data), arrived: true})
 	}
 }

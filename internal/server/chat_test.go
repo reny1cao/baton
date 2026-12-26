@@ -126,6 +126,10 @@ func (p *page) listen(until func(news) bool) (all news) {
 				at, _ := strconv.Atoi(id)
 				p.ask("/api/got", map[string]any{"tab": p.tab, "n": at})
 				all.Chats, all.Msgs, all.People = append(n.Chats, all.Chats...), append(n.Msgs, all.Msgs...), append(all.People, n.People...)
+				all.Gone = append(all.Gone, n.Gone...)
+				if n.People != nil { // that is all of them
+					all.People = n.People
+				}
 			}
 		} else if s == "" {
 			if kind = ""; until(all) {
@@ -311,12 +315,12 @@ func TestWhatWasLostOnTheWayIsToldAgain(t *testing.T) {
 func TestAProjectWithEveryone(t *testing.T) {
 	mail, _, hub := harbor(t)
 	renyi, dana := at(t, hub, "renyi", "/"), at(t, hub, "dana", "/")
-	code, text := renyi.ask("/api/project", map[string]any{"name": "Check out", "all": true})
+	code, text := renyi.ask("/api/project", map[string]any{"name": "Check out", "who": []string{"alex", "dana"}})
 	made := into[struct {
 		ID    string
 		Chats []chat
 	}](t, text)
-	if code != 200 || made.ID != "p/check-out" || made.Chats[0].N != "Check out" || len(made.Chats[0].Who) != 3 {
+	if code != 200 || !strings.HasPrefix(made.ID, "n-") || made.Chats[0].N != "Check out" || len(made.Chats[0].Who) != 3 {
 		t.Fatal(code, text)
 	}
 	if code, text := renyi.ask("/api/project", map[string]any{"name": "check out", "who": []string{"alex"}}); code != 400 || !strings.Contains(text, "already") {
@@ -335,7 +339,7 @@ func TestAProjectWithEveryone(t *testing.T) {
 		t.Errorf("%+v", c)
 	}
 	// Work for Dana, in front of the others.
-	mail.deliver(wire.Envelope{ID: "h-aaaaaaaa", Kind: wire.Handoff, In: wire.Everyone, Project: "check-out", From: "renyi", To: []string{"dana"}, Cc: []string{"alex"},
+	mail.deliver(wire.Envelope{ID: "h-aaaaaaaa", Kind: wire.Handoff, In: made.ID, From: "renyi", To: []string{"dana"}, Cc: []string{"alex"},
 		Packet: &wire.Packet{Title: "Export", Intent: "One file a month", NextSteps: []string{"Split it", "Test <it>"}, Stops: []wire.Stop{{Stop: "No launch", Until: "Alex agrees"}}}, Repo: &wire.Repo{Remote: "https://github.com/a/b", Changed: 3}})
 	hand := func(p *page) *line {
 		_, text := p.get("/api/chat?id=" + url.QueryEscape(made.ID))
@@ -598,11 +602,11 @@ func TestWritingToSomebodyWhoLeft(t *testing.T) {
 	mail.boxes["alexa"] = &postbox{}
 	before := len(mail.boxes["alex"].mail)
 	mail.mu.Unlock()
-	if code, text := renyi.ask("/api/send", map[string]any{"id": "n-aaaaaaaa", "c": "alex", "x": "Only for you"}); code != 400 || !strings.Contains(text, "not on the team any more") {
+	if code, text := renyi.ask("/api/send", map[string]any{"id": "n-aaaaaaaa", "c": "alex", "x": "Only for you"}); code != 400 || !strings.Contains(text, "not here any more") {
 		t.Error(code, text)
 	}
-	if code, text := renyi.ask("/api/send", map[string]any{"id": "n-bbbbbbbb", "c": room, "x": "Now without Alex"}); code == 200 {
-		t.Error("there is nobody left in it:", text)
+	if code, text := renyi.ask("/api/send", map[string]any{"id": "n-bbbbbbbb", "c": room, "x": "Now without Alex"}); code != 200 {
+		t.Error("whoever is alone in it can go on:", code, text)
 	}
 	mail.mu.Lock()
 	if len(mail.boxes["alexa"].mail) != 0 || len(mail.boxes["alex"].mail) != before {
@@ -622,6 +626,7 @@ func TestSomebodyOfAFewLeft(t *testing.T) {
 	mail, h, hub := harbor(t)
 	h.mu.Lock() // with Kim, three are not the whole team
 	h.state.Members = append(h.state.Members, client.Member{User: "kim", Name: "Kim", JoinedAt: time.Now().UTC().Format(time.RFC3339)})
+	h.tie("kim", "renyi")
 	h.mu.Unlock()
 	mail.mu.Lock()
 	mail.boxes["kim"] = &postbox{}
@@ -636,7 +641,7 @@ func TestSomebodyOfAFewLeft(t *testing.T) {
 	mail.mu.Lock()
 	before := len(mail.boxes["dana"].mail)
 	mail.mu.Unlock()
-	if code, text := renyi.ask("/api/send", map[string]any{"id": "n-bbbbbbbb", "c": few, "x": "Now two"}); code != 400 || !strings.Contains(text, "not on the team any more") {
+	if code, text := renyi.ask("/api/send", map[string]any{"id": "n-bbbbbbbb", "c": few, "x": "Now two"}); code != 400 || !strings.Contains(text, "not here any more") {
 		t.Error(code, text)
 	}
 	mail.mu.Lock()
@@ -741,8 +746,9 @@ func TestAPageGoesOnAfterTheHubStarted(t *testing.T) {
 }
 
 func TestTwoProjectsWithOneName(t *testing.T) {
-	mail, _, hub := harbor(t)
+	mail, h, hub := harbor(t)
 	mail.deliver(wire.Envelope{ID: "n-opening1", Kind: wire.Note, In: wire.Everyone, Project: "website", From: "alex", To: []string{"renyi", "dana"}, Opens: &wire.Opening{Name: "官网"}})
+	h.state.Rooms = append(h.state.Rooms, client.Room{ID: "p/website", Name: "官网", Who: []string{"alex", "dana", "renyi"}})
 	renyi := at(t, hub, "renyi", "/")
 	if code, text := renyi.ask("/api/project", map[string]any{"name": "官网", "who": []string{"alex"}}); code != 400 || !strings.Contains(text, "already") {
 		t.Error(code, text)

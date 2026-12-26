@@ -9,7 +9,7 @@
   const old = 'kept' in document.documentElement.dataset // from the last time, because there is no connection now (sw.js)
   let app, skew = old ? 0 : at.now - Date.now()
   const t = (s, ...a) => put(at.words[s] ?? s, / ?%[sd] ?/, a)
-  const failed = async (r) => { const d = await r.json().catch(() => ({})); if (!r.ok) throw Object.assign(new Error(d.error || t('Something went wrong on the team server.')), { status: r.status }); return d }
+  const failed = async (r) => { const d = await r.json().catch(() => ({})); if (!r.ok) throw Object.assign(new Error(d.error || t('Something went wrong on the server.')), { status: r.status }); return d }
 
   // An answer may be older than what the stream said while it was on its way. Then the stream is right.
   const heard = new Map()
@@ -32,7 +32,7 @@
       return sift(await failed(r), since)
     } finally { if (!--asking) heard.clear() }
   }
-  const why = (e) => app.tip(e.status ? e.message : t('Could not reach the team server.'))
+  const why = (e) => app.tip(e.status ? e.message : t('Could not reach the server.'))
 
   // ---- What is new
   const saw = new Set(), local = new Map() // what was looked at here, and pictures that are on this device anyway
@@ -215,7 +215,7 @@
   // What was seen, here or elsewhere, need not lie among the notifications any more.
   let unseen = []
   const tidy = async (open = unseen) => { for (const n of await (await navigator.serviceWorker?.getRegistration())?.getNotifications() ?? []) if (n.data?.talk ? !open.includes(n.data.talk) : n.tag === 'many' && !open.length) n.close() }
-  // Who does not want them now is not asked again. They stay among the devices, on the team's page.
+  // Who does not want them now is not asked again. They stay among the devices, on the page with the people.
   const hello = () => {
     try { if (localStorage.getItem(`later ${at.me}`)) return null } catch { /* nothing is kept */ }
     const later = () => { try { localStorage.setItem(`later ${at.me}`, '1') } catch { told = true } }
@@ -239,13 +239,13 @@
       x.className = 'sr'; root.append(x); x.select(); document.execCommand('copy'); x.remove(); was?.focus()
     }
   }
-  // The team comes from the hub as it is (team.html), and stands here like any other page.
+  // The people and devices come from the hub as it is (team.html), and stands here like any other page.
   const team = async (el, form) => {
     try {
       const r = await fetch(form?.getAttribute('action') ?? '/team', { method: form ? 'POST' : 'GET', headers: { ...as, Accept: 'text/html', 'Baton-Part': '1' }, body: form && new URLSearchParams(new FormData(form)), signal: AbortSignal.timeout(20000) })
       const d = new DOMParser().parseFromString(await r.text(), 'text/html'), info = $('.info', d), box = $('.info', el)
       if (r.status === 401 || r.ok && !info) return location.replace('/')
-      if (!r.ok) throw Object.assign(new Error($('.sheet p', d)?.textContent || t('Something went wrong on the team server.')), { status: r.status })
+      if (!r.ok) throw Object.assign(new Error($('.sheet p', d)?.textContent || t('Something went wrong on the server.')), { status: r.status })
       box.replaceChildren(...info.children)
       const bells = $('#alerts', box), save = $('.btn', box), was = save.textContent; if (bells) bell(bells, told2)
       save.form.addEventListener('input', () => { save.disabled = false; save.textContent = was })
@@ -263,11 +263,11 @@
     })
     if (!f.dataset.sure || confirm(f.dataset.sure)) team(f.closest('.page'), f)
   })
-  const links = { teammate: { open: true, shown: true }, computer: { user: at.me, use: 'computer' }, phone: { user: at.me, use: 'phone' } }
+  const links = { somebody: { open: true, shown: true }, computer: { user: at.me, use: 'computer' }, phone: { user: at.me, use: 'phone' } }
   const say = (...what) => { window.webkit?.messageHandlers?.baton?.postMessage(what); window.chrome?.webview?.postMessage(what) }
   let asked = ''
   const host = {
-    os, me: at.me, t, team: at.team, shell, lang: at.lang || navigator.language, invites: at.admin,
+    os, me: at.me, t, shell, lang: at.lang || navigator.language, invites: true,
     now: () => Date.now() + skew, awake: () => document.visibilityState === 'visible' && (phone || shell || document.hasFocus()),
     id: () => 'n-' + Array.from(crypto.getRandomValues(new Uint8Array(10)), (x) => 'abcdefghijklmnopqrstuvwxyz234567'[x & 31]).join(''),
     hello, push, back: () => { mine = true; history.back() }, hide: () => say('hide'),
@@ -289,12 +289,15 @@
     files: async (id) => (await ask('/api/files?' + new URLSearchParams({ id }))).msgs,
     find: async (q) => { asked = q; await new Promise((yes) => setTimeout(yes, 140)); return asked === q ? (await ask('/api/find?' + new URLSearchParams({ q }))).msgs : [] },
     who: async (id) => (await ask('/api/who?' + new URLSearchParams({ id }))).who,
-    link: (kind) => ask('/api/invites', links[kind]),
+    link: (kind, room) => ask('/api/invites', { ...links[kind], room }),
     // Until now an invite was only looked at, and nobody else sees it in the list
     share: async (l) => { ask('/api/invites/given', { link: l.link }).catch(() => {}); if (phone && navigator.share) try { return void await navigator.share({ url: l.link }) } catch (e) { if (e.name === 'AbortError') return } await copy(l.link); return 'copied' },
     copy, file: (f) => { const a = Object.assign(document.createElement('a'), { href: f.url, download: f.n }); a.click() },
     text: (f) => ask(f.url + '?text'),
-    project: async (name, all, who) => { const d = await ask('/api/project', { name, all, who }); app.take(took({ chats: d.chats })); return d.id },
+    project: async (name, who) => { const d = await ask('/api/project', { name, who }); app.take(took({ chats: d.chats })); return d.id },
+    added: async (id, who) => app.take(took({ chats: (await ask('/api/project/add', { id, who })).chats })),
+    quit: async (id, name) => { if (!confirm(t('Leave “%s”? You no longer see what is written there, and come back only when somebody adds you.', name))) return; await ask('/api/project/leave', { id }); app.take({ gone: [id] }) },
+    home: () => history.go(-deep),
     // On a phone, and in the app on a computer, there is nothing to connect here
     start: phone || shell ? null : () => { location.href = '/start?more=' + at.computers }, about: team,
   }
