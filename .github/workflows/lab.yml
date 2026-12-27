@@ -1,0 +1,23 @@
+name: Lab
+on:
+  push:
+    paths: ['test/lab/**', '.github/workflows/lab.yml']
+permissions:
+  contents: read
+jobs:
+  lab:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, xcode-27]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+      - run: bash test/lab/run.sh
+        timeout-minutes: 30
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: lab-${{ matrix.os }}
+          path: /tmp/iphone
