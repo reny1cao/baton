@@ -77,7 +77,8 @@ final class Show: XCTestCase {
         for _ in 0 ..< 3 where find(board, [name], 5) == nil { board.swipeLeft() }
         let there = tap(board, name, wait: 8); ok("on the Home Screen: " + name, there)
         if there { let up = baton.wait(for: .runningForeground, timeout: 40); say("    up: \(up) \(baton.state.rawValue)") }
-        Thread.sleep(forTimeInterval: 6); picture("start-" + name, after: 0); return there
+        for _ in 0 ..< 3 where there && !baton.searchFields.firstMatch.waitForExistence(timeout: 40) { say("    again"); baton.terminate(); tap(board, name) }
+        Thread.sleep(forTimeInterval: 3); picture("start-" + name, after: 0); return there
     }
     /// Has the Mac do something, and waits until it did.
     func ask(_ what: String) {
@@ -97,7 +98,7 @@ final class Show: XCTestCase {
             tap(baton, "以后再说", "Not now", wait: 3)
             picture(name + "-1list"); write(name + "-list", baton)
             for _ in 0 ..< 3 { // the first keyboard of a new iPhone takes long
-                baton.searchFields.firstMatch.tap()
+                if let f = Optional(baton.searchFields.firstMatch), f.exists { f.tap() }
                 let up = baton.keyboards.firstMatch.waitForExistence(timeout: 12); say("    keyboard: \(up)")
                 tap(baton, "清除", "Clear", "完成", "Done", wait: 2); Thread.sleep(forTimeInterval: 1)
                 if up { break }

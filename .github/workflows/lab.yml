@@ -10,12 +10,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-#          - { os: macos-latest, name: usual, phone: '' }
+          - { os: macos-latest, name: usual, phone: '' }
 #          - { os: macos-latest, name: smallest, phone: iPhone-SE-3rd-generation }
-#          - { os: macos-latest, name: largest, phone: iPhone-17-Pro-Max }
-#          - { os: xcode-27, name: ios27, phone: '' }
-          - { os: macos-latest, name: dark, phone: '', what: Dark }
-          - { os: xcode-27, name: dark27, phone: '', what: Dark }
+          - { os: macos-latest, name: largest, phone: iPhone-17-Pro-Max }
+          - { os: xcode-27, name: ios27, phone: '' }
+#          - { os: macos-latest, name: dark, phone: '', what: Dark }
+#          - { os: xcode-27, name: dark27, phone: '', what: Dark }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 50
     steps:
