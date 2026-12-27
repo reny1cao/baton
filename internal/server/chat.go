@@ -36,7 +36,7 @@ import (
 type person struct {
 	U string `json:"u"`
 	N string `json:"n"`
-	H int    `json:"h"`           // their colour
+	H int    `json:"h"`           // see number
 	A string `json:"a,omitempty"` // what they do and know about
 }
 
@@ -44,7 +44,7 @@ type chat struct {
 	ID  string   `json:"id"`
 	K   string   `json:"k"` // see client.TalkKind
 	N   string   `json:"n"`
-	H   int      `json:"h"`
+	H   int      `json:"h"` // tells it from others with the same people, by its face
 	Who []string `json:"who"`
 	// What this person has not seen.
 	New []string `json:"nw"`
@@ -135,30 +135,17 @@ type looking struct {
 	b     *client.Board
 	team  *client.Team
 	talks []*client.Talk
-	// The colours of the projects, by conversation.
-	hues map[string]int // of the projects
+	rooms []string // the ids of all projects here, in the order in which they began
 }
 
 func (h *Hub) conversations(v *view, b *client.Board) *looking {
-	l := &looking{Hub: h, v: v, b: b, team: h.circle(v.Me.User), hues: map[string]int{}}
+	l := &looking{Hub: h, v: v, b: b, team: h.circle(v.Me.User)}
 	l.talks = b.Talks(v.Me.User, l.team)
-	// People have the first colours and projects the last, so that few look alike.
-	groups := slices.DeleteFunc(slices.Clone(l.talks), func(x *client.Talk) bool { return x.Kind != client.Group || !strings.HasPrefix(x.ID, "p/") })
-	began := func(x *client.Talk) string {
-		if x.Opened == "" && len(x.Msgs) > 0 {
-			return x.Msgs[0].When()
-		}
-		return x.Opened
+	h.mu.Lock()
+	for _, r := range h.state.Rooms {
+		l.rooms = append(l.rooms, r.ID)
 	}
-	slices.SortStableFunc(groups, func(a, b *client.Talk) int { return strings.Compare(began(a), began(b)) })
-	for i, x := range groups {
-		l.hues[x.ID] = 6 - i%7
-	}
-	for _, x := range l.talks {
-		if _, there := l.hues[x.ID]; !there && x.Kind == client.Group {
-			l.hues[x.ID] = int(crc32.ChecksumIEEE([]byte(x.ID)) % 7)
-		}
-	}
+	h.mu.Unlock()
 	has := func(id string) bool {
 		return slices.ContainsFunc(l.talks, func(x *client.Talk) bool { return x.ID == id })
 	}
@@ -182,7 +169,7 @@ func (l *looking) talk(id string) *client.Talk {
 
 func (l *looking) people() (out []person) {
 	for _, m := range l.team.Members {
-		out = append(out, person{m.User, m.Name, l.v.color(m.User) % 7, wire.Join(" · ", m.Role, strings.Join(m.Knows, l.v.say(", ")))})
+		out = append(out, person{m.User, m.Name, l.v.number(m.User), wire.Join(" · ", m.Role, strings.Join(m.Knows, l.v.say(", ")))})
 	}
 	return
 }
@@ -196,21 +183,24 @@ func (l *looking) canon(x *client.Talk) string {
 }
 
 func (l *looking) chat(x *client.Talk) chat {
-	c := chat{ID: x.ID, K: string(x.Kind), N: x.Title(l.team, l.me(), l.v.say), H: l.hues[x.ID], Who: x.Who, New: []string{}, Hits: []string{}, Named: []string{}}
+	c := chat{ID: x.ID, K: string(x.Kind), N: x.Title(l.team, l.me(), l.v.say), H: slices.Index(l.rooms, x.ID), Who: x.Who, New: []string{}, Hits: []string{}, Named: []string{}}
 	switch x.Kind {
 	case client.Person:
-		c.Who, c.H = []string{x.ID}, l.v.color(x.ID)%7
-		c.Shut = l.v.color(x.ID) == 8
+		c.Who, c.H = []string{x.ID}, l.v.number(x.ID)
+		c.Shut = l.v.number(x.ID) == nobody
 	case client.Group:
+		if c.H < 0 {
+			c.H = int(crc32.ChecksumIEEE([]byte(x.ID)) % 24)
+		}
 		if strings.HasPrefix(x.ID, "g/") { // it is these people, and without one of them it is another conversation
 			for _, u := range x.Who {
-				if l.v.color(u) == 8 {
+				if l.v.number(u) == nobody {
 					c.Shut, c.Left = true, append(c.Left, l.team.Named(u))
 				}
 			}
 		}
 		// Whoever left gets nothing more of it
-		c.Who = slices.DeleteFunc(slices.Clone(x.Who), func(u string) bool { return l.v.color(u) == 8 })
+		c.Who = slices.DeleteFunc(slices.Clone(x.Who), func(u string) bool { return l.v.number(u) == nobody })
 	}
 	if at, err := time.Parse(time.RFC3339, x.Opened); err == nil {
 		c.T = at.UnixMilli()
@@ -284,7 +274,7 @@ type reach struct {
 
 func (l *looking) reached(m *wire.Msg, key string) (out []reach) {
 	for _, u := range m.Env.Audience() {
-		if u == l.me() || l.v.color(u) == 8 {
+		if u == l.me() || l.v.number(u) == nobody {
 			continue // they left the team, and nobody will look any more
 		}
 		if arrived, missed := l.live.missed(m.Env.ID, u); missed {
@@ -354,7 +344,7 @@ func (l *looking) line(m, before *wire.Msg, x *client.Talk) line {
 
 // left is the name of somebody who is not on the team any more, whom the page does not know.
 func (l *looking) left(user string) string {
-	if user == "" || l.v.color(user) != 8 {
+	if user == "" || l.v.number(user) != nobody {
 		return ""
 	}
 	return l.team.Named(user)
@@ -739,7 +729,7 @@ func (h *Hub) events(w http.ResponseWriter, r *http.Request, v *view, b *client.
 		h.mu.Lock()
 		arrived := h.arrived
 		h.mu.Unlock()
-		v.people, v.hues = h.circle(v.Me.User).Members, h.hues()
+		v.people, v.numbers = h.circle(v.Me.User).Members, h.numbers()
 		l := h.conversations(v, board)
 		l.note(false, "")
 		say := "event: here\ndata: 1\n\n"

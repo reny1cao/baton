@@ -655,6 +655,37 @@ func TestSomebodyOfAFewLeft(t *testing.T) {
 	}
 }
 
+// A face stays with its person when others come and go, and a project's face is the same for all.
+func TestFacesStay(t *testing.T) {
+	_, h, hub := harbor(t)
+	before := h.numbers()
+	if _, err := h.signOut(t.Context(), "alex", ""); err != nil {
+		t.Fatal(err)
+	}
+	h.mu.Lock()
+	h.state.Members = append(h.state.Members, client.Member{User: "abe", Name: "Abe", JoinedAt: time.Now().Add(time.Hour).UTC().Format(time.RFC3339)})
+	h.mu.Unlock()
+	after := h.numbers()
+	for user, n := range before {
+		if after[user] != n {
+			t.Error(user, n, after[user])
+		}
+	}
+	if after["abe"] != len(before) {
+		t.Error("the new one has a face that somebody had", after)
+	}
+	h.mu.Lock()
+	h.state.Rooms = append(h.state.Rooms, client.Room{ID: "p/first", Name: "First", Who: []string{"renyi"}}, client.Room{ID: "p/both", Name: "Both", Who: []string{"dana", "renyi"}})
+	last := len(h.state.Rooms) - 1
+	h.mu.Unlock()
+	for _, user := range []string{"dana", "renyi"} {
+		_, text := at(t, hub, user, "/").get("/api/chat?id=p/both")
+		if c := into[news](t, text).chat("p/both"); c == nil || c.H != last {
+			t.Error(user, text)
+		}
+	}
+}
+
 func TestTakenBackBeforeItArrives(t *testing.T) {
 	_, _, hub := harbor(t)
 	renyi, alex := at(t, hub, "renyi", "/"), at(t, hub, "alex", "/")

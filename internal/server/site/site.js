@@ -246,6 +246,7 @@
       const d = new DOMParser().parseFromString(await r.text(), 'text/html'), info = $('.info', d), box = $('.info', el)
       if (r.status === 401 || r.ok && !info) return location.replace('/')
       if (!r.ok) throw Object.assign(new Error($('.sheet p', d)?.textContent || t('Something went wrong on the server.')), { status: r.status })
+      for (const x of info.querySelectorAll('[data-user]')) x.replaceWith(app.face(x.dataset.user))
       box.replaceChildren(...info.children)
       const bells = $('#alerts', box), save = $('.btn', box), was = save.textContent; if (bells) bell(bells, told2)
       save.form.addEventListener('input', () => { save.disabled = false; save.textContent = was })

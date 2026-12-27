@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"context"
 	"embed"
@@ -151,47 +152,48 @@ type view struct {
 	Push                   string // the key a browser needs to ask for notifications
 	Data                   any
 	people                 []client.Member // whom this person knows
-	hues                   map[string]int  // see color
+	numbers                map[string]int  // see number
 }
 
 func (v *view) say(s string, args ...any) string { return translate(v.Lang, s, args...) }
 
-// Color is the person's number, the same for everyone who looks.
-func (v *view) color(user string) int {
+// nobody is the number of who is not here, or not known to who looks.
+const nobody = -1
+
+// Number says which face and colour a person has. It is the same for everyone who looks.
+func (v *view) number(user string) int {
 	if slices.ContainsFunc(v.people, func(m client.Member) bool { return m.User == user }) {
-		return v.hues[user] % 8
+		return v.numbers[user]
 	}
-	return 8
+	return nobody
 }
 
-// hues are the numbers of all people here.
-func (h *Hub) hues() map[string]int {
+// numbers are those of all people, in the order in which they came. Whoever leaves keeps theirs, so nobody's face ever changes.
+func (h *Hub) numbers() map[string]int {
 	h.mu.Lock()
-	defer h.mu.Unlock()
-	all := map[string]int{}
-	for i, m := range h.state.Members {
-		all[m.User] = i
+	all := slices.Concat(h.state.Members, h.state.Left)
+	h.mu.Unlock()
+	slices.SortStableFunc(all, func(a, b client.Member) int {
+		return cmp.Or(strings.Compare(a.JoinedAt, b.JoinedAt), strings.Compare(a.User, b.User))
+	})
+	out := map[string]int{}
+	for _, m := range all {
+		if _, there := out[m.User]; !there {
+			out[m.User] = len(out)
+		}
 	}
-	return all
+	return out
 }
 
-type face struct {
-	Name, Initials string
-	Hue            int
-	Two, Me        bool // whether two letters have to fit
-}
-
-func (v *view) face(user string) face {
-	name := user
-	if i := slices.IndexFunc(v.people, func(m client.Member) bool { return m.User == user }); i >= 0 {
-		name = v.people[i].Name
-	}
+// named is what to call somebody.
+func (v *view) named(user string) string {
 	if user == "" {
-		name = v.say("Someone outside Baton")
+		return v.say("Someone outside Baton")
 	}
-	f := face{Name: name, Initials: initials(name), Hue: v.color(user) % 7, Me: v.Me != nil && v.Me.User == user}
-	f.Two = len([]rune(f.Initials)) > 1
-	return f
+	if i := slices.IndexFunc(v.people, func(m client.Member) bool { return m.User == user }); i >= 0 {
+		return v.people[i].Name
+	}
+	return user
 }
 
 // mate is a teammate to name in an example: whoever invited this person, or else whoever came last.
@@ -230,25 +232,6 @@ func (v *view) tries() []string {
 
 // firstName is what people say, in a language that puts it first.
 func firstName(name string) string { return firstOf(append(strings.Fields(name), name)...) }
-
-func initials(name string) string {
-	f := strings.Fields(name)
-	if len(f) == 0 {
-		return "?"
-	}
-	first := []rune(f[0])
-	if first[0] > 0x2e80 { // Chinese, Japanese, Korean: the given name is at the end
-		if len(first) > 3 {
-			return string(first[:1])
-		}
-		return string(first[max(0, len(first)-2):])
-	}
-	s := string(first[:1])
-	if len(f) > 1 {
-		s += string([]rune(f[len(f)-1])[:1])
-	}
-	return strings.ToUpper(s)
-}
 
 func (v *view) ago(at any) string {
 	var t time.Time
@@ -323,7 +306,7 @@ func (h *Hub) view(r *http.Request, me *client.Member) *view {
 	if me != nil {
 		people = h.circle(me.User).Members
 	}
-	hues := h.hues()
+	numbers := h.numbers()
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	path := "/"
@@ -332,7 +315,7 @@ func (h *Hub) view(r *http.Request, me *client.Member) *view {
 	}
 	return &view{
 		OS: system(r.UserAgent()), Lang: language(r), Name: "Baton", Team: h.state.Team, Home: h.o.PublicURL, Me: me, Path: path, Phone: phoneAgent.MatchString(r.UserAgent()), WeChat: strings.Contains(r.UserAgent(), "MicroMessenger"), Desk: strings.Contains(r.UserAgent(), "BatonDesk"),
-		Push: h.push.key(), people: people, hues: hues,
+		Push: h.push.key(), people: people, numbers: numbers,
 	}
 }
 
@@ -742,7 +725,7 @@ func (v *view) name(user string) string {
 	if user == "" {
 		return ""
 	}
-	return v.face(user).Name
+	return v.named(user)
 }
 
 // manifest makes the site an app on the Home Screen. On an iPhone that app does
@@ -964,7 +947,7 @@ type teamView struct {
 }
 type personView struct {
 	client.Member
-	Face  face
+	Mine  bool
 	About string
 }
 type deviceView struct {
@@ -984,7 +967,7 @@ func (h *Hub) teamPage(w http.ResponseWriter, r *http.Request, v *view) error {
 		d.Local = onlyHere
 	}
 	d.People = each(v.people, func(m client.Member) personView {
-		return personView{m, v.face(m.User), wire.Join(" · ", m.Role, strings.Join(m.Knows, v.say(", ")))}
+		return personView{m, m.User == v.Me.User, wire.Join(" · ", m.Role, strings.Join(m.Knows, v.say(", ")))}
 	})
 	all, err := h.mail.devices(r.Context(), v.Me.User, h.o.Domain)
 	if err != nil {

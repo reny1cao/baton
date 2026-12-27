@@ -33,18 +33,67 @@ const Baton = (root, host) => {
     two: '<svg class="tk" viewBox="0 0 17 11" aria-hidden="true"><path d="M1 6.200 4.200 9.400 11 1.700M8.200 9l.4.4 6.800-7.700"/></svg>',
   }
   tick.seen = tick.two.replace('tk"', 'tk seen"')
-  const cjk = /[\u2e80-\u9fff\uac00-\ud7af\u3040-\u30ff]/
-  const letters = (n, one) => {
-    const s = String(n).trim(), seg = [...new Intl.Segmenter().segment(s)].map((x) => x.segment)
-    if (one) return (seg[0] ?? '?').toUpperCase()
-    if (cjk.test(seg[0])) return seg.length > 3 ? seg[0] : seg.slice(-2).join('')
-    const w = s.split(/[\s._-]+/).filter(Boolean)
-    return ([...(w[0] ?? '?')][0] + (w.length > 1 ? [...w.at(-1)][0] : '')).toUpperCase()
+  // ---- Faces. Everybody is a shape that comes up from below and looks at you. Their number says which, the same for everyone who looks:
+  // the first 24 differ in shape, any 12 in a row in colour, and only the 289th looks like somebody else.
+  const shapes = [ // the outline in a box of 100, the middle of the eyes, and where the eyes go when this one leans in front of others
+    ['M24 400V64C24 34 44 20 70 20S114 34 114 62V400z', 66, 58],
+    ['M-300 400V60H-20L2 60L28 16L54 50L78 28L122 66H400V400z', 36, 70, 48, 62],
+    ['M-300 400V52H-20A19 19 0 0 1 14 44A26 26 0 0 1 60 30A15 15 0 0 1 88 36A16 16 0 0 1 118 48H400V400z', 56, 68, 52, 60],
+    ['M-300 400V60H-20C-6 18 34 12 54 40C70 62 92 62 120 38H400V400z', 30, 58],
+    ['M-300 400V28H18V46H36V28H64V46H82V28H400V400z', 50, 68, 30, 62],
+    ['M-300 400V4H-20L120 62H400V400z', 36, 58],
+    ['M30 12H70L94 50V400H6V50z', 50, 54],
+    ['M14 400V16C70 16 104 52 104 104V400z', 48, 62],
+    ['M-300 400V70H14V48H40V26H400V400z', 66, 58, 68, 56],
+    ['M-300 400V8H-20C4 8 18 48 50 48S96 8 120 8H400V400z', 50, 72, 16, 64],
+    ['M36 400L6 34L92 14L76 400z', 52, 52, 56, 46],
+    ['M58 18A46 46 0 0 1 104 64V400H12V64A46 46 0 0 1 58 18z', 48, 54],
+    ['M6 400V26A8 8 0 0 1 14 18H56A8 8 0 0 1 64 26V62H92A8 8 0 0 1 100 70V400z', 35, 56],
+    ['M-300 400V60H-20C-6 24 26 6 56 12C80 17 90 34 84 46C78 38 66 36 60 44C54 54 64 64 84 64H400V400z', 32, 54, 30, 46],
+    ['M-300 400V76H-20C26 74 52 48 54 8C88 18 106 46 106 84V400z', 68, 62],
+    ['M10 400V62C10 30 36 12 92 12V400z', 54, 56, 58, 46],
+    ['M12 400V34A20 20 0 0 1 32 14H72A20 20 0 0 1 92 34V400z', 52, 46],
+    ['M-300 400V46H-20L-4 28L12 46L28 28L44 46L60 28L76 46L92 28L108 46H400V400z', 46, 68, 42, 66],
+    ['M-90 400L34 12H98L44 170V400z', 44, 58, 58, 34],
+    ['M4 400V12H36C38 48 60 62 120 64H400V400z', 38, 74, 72, 82],
+    ['M-2 400V50C-2 28 14 14 34 14S66 28 68 48C72 38 80 34 88 34C102 34 110 44 110 60V400z', 36, 52],
+    ['M8 400V16H52A34 34 0 0 0 92 54V400z', 44, 64, 42, 66],
+    ['M-300 400V56H-20L24 22V56L68 22V56L112 22V400z', 50, 78, 44, 74],
+    ['M-300 400V14H-20L50 58L120 14H400V400z', 50, 78, 20, 72],
+  ]
+  const colours = [ // what is behind, the shape, the eyes, and which colour the name has
+    ['#ffc93f', '#2d5be0', '#fff1dc', 0], ['#1d1a50', '#93e2bd', '#1d1a50', 2], ['#6d1f57', '#ffafc5', '#6d1f57', 5], ['#3a1c94', '#b9a2ff', '#3a1c94', 1],
+    ['#ff7a2e', '#128a96', '#fff1dc', 3], ['#ffafc5', '#e2422b', '#fff1dc', 6], ['#e2422b', '#ffc93f', '#6d1f57', 4], ['#1d1a50', '#ff7a2e', '#1d1a50', 6],
+    ['#93cbff', '#1d1a50', '#93cbff', 1], ['#ffc93f', '#1c8557', '#fff1dc', 2], ['#93cbff', '#6d1f57', '#ffafc5', 5], ['#2d5be0', '#fff1dc', '#1d1a50', 0],
+  ]
+  const grey = ['#c9ccd3', '#7b818d', '#fff', 7], skies = ['#ff7a2e', '#b9a2ff', '#93e2bd', '#ffc93f', '#93cbff', '#ffafc5', '#0d5563']
+  const who = (h) => ({ s: shapes[h % 24] ?? shapes[0], c: colours[(h + 5 * (h / 12 | 0) + (h / 144 | 0)) % 12] ?? grey }) // no number: not here any more
+  const eyes = (x, y, c, k = 1) => [-13, 13].map((d) => `<rect x="${x + (d - 5.2) * k}" y="${y - 11.5 * k}" width="${10.4 * k}" height="${23 * k}" rx="${5.2 * k}" fill="${c}"/>`).join('')
+  const body = ({ s, c }) => `<path fill="${c[1]}" d="${s[0]}"/>`, sky = (c) => `<path fill="${c}" d="M0 0h100v100H0z"/>`
+  const one = (p) => sky(p.c[0]) + body(p) + eyes(p.s[1], p.s[2], p.c[2])
+  const light = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)), apart = (a, b) => { const x = light(a), y = light(b), d = x.map((v, i) => v - y[i]); return Math.abs(d[0] * .3 + d[1] * .59 + d[2] * .11) + Math.hypot(...d) * .35 }
+  // A group is up to three of its people, close together, under a sky of its own. Whoever stands behind differs too, so that two groups of the same people look different.
+  const places = { 1: [[50, 56, 1]], 2: [[66, 45, .74, .95], [30, 77, .62, .88, -50, 63]], 3: [[52, 44, .68, .82, 13, 90], [24, 78, .49, .66, -50, 50], [74, 82, .49, .66, 50, 150]] }
+  const crowd = (all, g) => {
+    const near = (p, l) => l.some((q) => apart(p.c[1], q.c[1]) < 32), l = []
+    for (const again of [false, true]) for (const p of all) if (l.length < 3 && !l.includes(p) && (again || !near(p, l))) l.push(p)
+    if (!l.length) return sky(grey[0])
+    l.unshift(...l.splice(g % l.length, 1))
+    const free = skies.map((c) => [c, Math.min(...l.map((p) => apart(c, p.c[1])))]), good = free.filter((x) => x[1] > 62), over = (good.length ? good : free.sort((a, b) => b[1] - a[1]).slice(0, 1))
+    const above = over[(g % l.length + (g / l.length | 0)) % over.length][0]
+    const drawn = l.map((p, i) => {
+      const [x, y, k, e = 1, from = -50, to = 150] = places[l.length][i], [, ex, ey, fx = ex, fy = ey] = p.s, [ax, ay] = i ? [fx, fy] : [ex, ey]
+      return [`<svg x="${from}" y="-50" width="${to - from}" height="200" viewBox="${from} -50 ${to - from} 200"><g transform="translate(${x - ax * k} ${y - ay * k}) scale(${k})"${i && near(p, l.slice(0, i)) ? ` stroke="${above}" stroke-width="${5 / k}" paint-order="stroke"` : ''}>${body(p)}</g></svg>`, eyes(x, y, p.c[2], e)]
+    })
+    return sky(above) + drawn.map((d) => d[0]).join('') + drawn.map((d) => d[1]).join('')
   }
+  const seen = new Map() // drawn once, shown often
   const face = (o) => {
-    const l = letters(o.n, o.k === 'group')
-    return `<span class="av h${o.h ?? 7} ${o.k === 'group' ? 'g' : ''} ${l.length > 1 ? 'two' : ''}" aria-hidden="true"><span>${esc(l)}</span></span>`
+    const group = o.k === 'group', key = group ? [o.h, ...o.who.map((u) => people[u]?.h)].join() : o.h
+    if (!seen.has(key)) seen.set(key, `<svg viewBox="0 0 100 100" aria-hidden="true">${group ? crowd(o.who.map((u) => who(people[u]?.h)), o.h) : one(who(o.h))}</svg>`)
+    return `<span class="av ${group ? 'g' : ''}">${seen.get(key)}</span>`
   }
+  const tone = (u) => 'c' + who(people[u]?.h).c[3]
 
   // ---- Times
   const day = (at) => new Date(at).setHours(0, 0, 0, 0), ago = (at) => Math.round((day(host.now()) - day(at)) / 864e5)
@@ -189,13 +238,13 @@ const Baton = (root, host) => {
   const bytes = (n) => n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(n < 10485760 ? 1 : 0)} MB`
   const badge = (n) => { const e = /\.([a-z0-9]{1,4})$/i.exec(n); return `<span class="ext">${e ? e[1].toUpperCase() : icon.doc}</span>` }
   const file = (f, i, id) => `<button type="button" class="fl" data-a="file" data-id="${id}" data-i="${i}">${badge(f.n)}<span class="in"><span class="nme">${esc(f.n)}</span><small>${bytes(f.s)}</small></span></button>`
-  const quote = (m) => `<button type="button" class="q ${mine(m) ? '' : 'c' + (people[m.f]?.h ?? 7)}" data-a="jump" data-id="${m.id}"><b class="cut">${esc(name(m))}</b><span class="cut">${tight(esc(flat(m)))}</span></button>`
+  const quote = (m) => `<button type="button" class="q ${mine(m) ? '' : tone(m.f)}" data-a="jump" data-id="${m.id}"><b class="cut">${esc(name(m))}</b><span class="cut">${tight(esc(flat(m)))}</span></button>`
   function bubble(m, c, first, final) {
     const my = mine(m), crowd = c.k === 'group' && !my, pics = (m.files ?? []).filter((f) => f.pic), docs = (m.files ?? []).filter((f) => !f.pic), re = m.re && (msgs.get(m.re) ?? (m.q && { ...m.q, id: m.re, c: m.c }))
     const foot = `<span class="ft ${docs.length || !m.x && !m.h ? 'own' : ''}"><time>${clock(m.t)}</time>${my ? '<span class="tks"></span>' : ''}</span>`
-    const side = crowd ? (final ? face(people[m.f] ?? { n: name(m) }) : '<span class="gap"></span>') : ''
+    const side = crowd ? (final ? face(people[m.f] ?? {}) : '<span class="gap"></span>') : ''
     if (m.gone) return `<div class="m gone ${my ? 'me' : ''} ${first ? 'a' : ''} ${final ? 'z' : ''}" data-id="${m.id}">${side}<div class="b">${esc(flat(m))}${m.off ? `<span role="img" aria-label="${t('Not sent yet')}" title="${t('Not sent yet')}">${tick.wait}</span>` : ''}</div></div>`
-    return `<div class="m ${my ? 'me' : ''} ${first ? 'a' : ''} ${final ? 'z' : ''}" data-id="${m.id}">${side}${m.fail ? `<button class="bad" data-a="again" data-id="${m.id}" aria-label="${t('Not sent. Send again')}" title="${t('Not sent. Send again')}">${icon.bad}</button>` : ''}<div class="b ${m.long && !m.wide ? 'long' : ''}"><div class="bd ${docs.length || !m.x && !m.h ? '' : 'run'}">${my ? `<span class="sr">${t('You')}${t(': ')}</span>` : ''}${first && (crowd || m.ai) ? `<span class="nm c${people[m.f]?.h ?? 7} cut">${esc(name(m))}</span>` : ''}${re ? quote(re) : ''}${pics.map((f) => `<button class="pic" data-a="pic" data-id="${m.id}" data-i="${m.files.indexOf(f)}" aria-label="${t('See the picture')}">${f.svg ?? `<img src="${esc(f.url)}" alt="${esc(f.n)}" ${f.w ? `width="${f.w}" height="${f.h}"` : ''} loading="lazy">`}</button>`).join('')}${m.kind ? `<span class="kind">${esc(m.kind)}</span>` : ''}${m.x || m.h ? `<div class="x ${m.h ? 'md' : ''}">${words(m)}</div>` : ''}${m.long && !m.wide ? `<button class="more" data-a="unfold" data-id="${m.id}">${t('Read more')}</button>` : ''}${docs.map((f) => file(f, m.files.indexOf(f), m.id)).join('')}${foot}</div></div><button class="mm" data-a="menu" data-id="${m.id}" aria-label="${t('More about this message')}" aria-haspopup="menu">${icon.down}</button></div>`
+    return `<div class="m ${my ? 'me' : ''} ${first ? 'a' : ''} ${final ? 'z' : ''}" data-id="${m.id}">${side}${m.fail ? `<button class="bad" data-a="again" data-id="${m.id}" aria-label="${t('Not sent. Send again')}" title="${t('Not sent. Send again')}">${icon.bad}</button>` : ''}<div class="b ${m.long && !m.wide ? 'long' : ''}"><div class="bd ${docs.length || !m.x && !m.h ? '' : 'run'}">${my ? `<span class="sr">${t('You')}${t(': ')}</span>` : ''}${first && (crowd || m.ai) ? `<span class="nm ${tone(m.f)} cut">${esc(name(m))}</span>` : ''}${re ? quote(re) : ''}${pics.map((f) => `<button class="pic" data-a="pic" data-id="${m.id}" data-i="${m.files.indexOf(f)}" aria-label="${t('See the picture')}">${f.svg ?? `<img src="${esc(f.url)}" alt="${esc(f.n)}" ${f.w ? `width="${f.w}" height="${f.h}"` : ''} loading="lazy">`}</button>`).join('')}${m.kind ? `<span class="kind">${esc(m.kind)}</span>` : ''}${m.x || m.h ? `<div class="x ${m.h ? 'md' : ''}">${words(m)}</div>` : ''}${m.long && !m.wide ? `<button class="more" data-a="unfold" data-id="${m.id}">${t('Read more')}</button>` : ''}${docs.map((f) => file(f, m.files.indexOf(f), m.id)).join('')}${foot}</div></div><button class="mm" data-a="menu" data-id="${m.id}" aria-label="${t('More about this message')}" aria-haspopup="menu">${icon.down}</button></div>`
   }
   function talk(c, still) { // still: the place is not found yet, so nothing counts as seen
     const box = $('.msgs'); if (!box) return
@@ -357,7 +406,7 @@ const Baton = (root, host) => {
   // ---- Pages about something
   const bar = (title) => `<header class="bar"><button class="ib glass" data-a="back" aria-label="${t('Back')}">${icon.back}</button><h2 class="cut">${title}</h2></header>`
   const page = (title, h) => `<section class="page" aria-label="${title}">${bar(title)}<div class="scroll"><div class="info">${h}</div></div></section>`
-  const person = (u, small = '', tag = 'button', more = '') => `<${tag} class="li" ${tag === 'button' ? `data-a="open" data-id="${u}"` : ''}>${face(people[u] ?? { n: u })}<span class="in"><span class="cut">${esc(people[u]?.n ?? u)}${more}</span>${small ? `<small>${small}</small>` : ''}</span></${tag}>`
+  const person = (u, small = '', tag = 'button', more = '') => `<${tag} class="li" ${tag === 'button' ? `data-a="open" data-id="${u}"` : ''}>${face(people[u] ?? {})}<span class="in"><span class="cut">${esc(people[u]?.n ?? u)}${more}</span>${small ? `<small>${small}</small>` : ''}</span></${tag}>`
   const there = (kind, arg) => stack.find((p) => p.kind === kind && p.arg === arg)?.el // until an answer comes, the person may be somewhere else
   const picks = (l) => l.map((u) => `<label class="li">${face(people[u])}<span class="in cut">${esc(people[u].n)}</span><input type="checkbox" value="${u}"></label>`).join('')
   const sends = phone ? icon.share + t('Send the link') : icon.copy + t('Copy the link')
@@ -623,7 +672,7 @@ const Baton = (root, host) => {
   new MutationObserver(() => { const s = $('.say'); if (s && !s.watched) { s.watched = true; grow.observe(s, { box: 'border-box' }) } }).observe(root, { childList: true })
   // What somebody will most likely open is there before they do
   const ready = async () => { for (const c of [...chats.values()].filter((c) => c.more && !c.asked).sort((a, b) => !!b.nw.length - !!a.nw.length || at(b) - at(a)).slice(0, 8)) if (!await fill(c)) return }
-  return { take, go, pop, tip, list, count, menu, ready, shut: () => !!shut && (shut(), true), drafted, get busy() { return Object.values(write).some((d) => d.files?.length) || !!cur() && performance.now() - typedAt < 5000 }, see: () => { if (cur()) talk(cur()) }, line: (on) => {
+  return { face: (u) => make(face(people[u] ?? {})), take, go, pop, tip, list, count, menu, ready, shut: () => !!shut && (shut(), true), drafted, get busy() { return Object.values(write).some((d) => d.files?.length) || !!cur() && performance.now() - typedAt < 5000 }, see: () => { if (cur()) talk(cur()) }, line: (on) => {
       const c = cur(), again = on && off; off = !on; list(); if (c) talk(c)
       // What could not be fetched before
       if (again) stack.filter((p) => $('.lost', p.el)).forEach(filled)

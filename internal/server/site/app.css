@@ -116,11 +116,11 @@ font:400 var(--t)/var(--lh) var(--font);color:var(--ink);background:var(--bg);po
 .app .scroll{flex:1;overflow:hidden auto;overscroll-behavior:contain;position:relative;-webkit-overflow-scrolling:touch}
 .app .home .scroll{padding-bottom:calc(12px + var(--sb))}
 
-/* ---- Faces. People are round, projects are square. */
-.app .av{--h:var(--n7);position:relative;flex:none;width:var(--av);height:var(--av);border-radius:50%;display:grid;place-items:center;color:#fff;font-size:calc(var(--av)*.4);line-height:1;font-weight:600;letter-spacing:0;-webkit-user-select:none;user-select:none;text-autospace:no-autospace;background:var(--h)}.app .av>span{display:block;text-box:trim-both cap alphabetic}
-.app .av.two{font-size:calc(var(--av)*.33)}
+/* ---- Faces. People are round, projects are square. They are drawn in app.js. */
+.app .av{flex:none;display:grid;place-items:center;width:var(--av);height:var(--av);border-radius:50%;overflow:hidden}.app .av svg{display:block;width:100%;height:100%}
+/* So that a dark face keeps its outline in the dark */
+@media (prefers-color-scheme:dark){.app .av{box-shadow:0 0 0 1px #ffffff2b}}
 .app .av.g{border-radius:calc(var(--av)*.28)}
-.app .h0{--h:linear-gradient(#5b8ce8,#2d62c4)}.app .h1{--h:linear-gradient(#9a7de6,#6d4bc3)}.app .h2{--h:linear-gradient(#45a47c,#1f7a55)}.app .h3{--h:linear-gradient(#3aa1b0,#13717f)}.app .h4{--h:linear-gradient(#cf9336,#99630c)}.app .h5{--h:linear-gradient(#db6c97,#b23b6d)}.app .h6{--h:linear-gradient(#cb7754,#9f4a29)}.app .h7{--h:linear-gradient(#7d8ca3,#55647c)}
 
 /* ---- The list */
 .app .row{display:flex;align-items:center;gap:calc(var(--pad)*.8);width:100%;min-height:var(--row);padding:0 var(--pad);position:relative;text-align:left;background:var(--bg)}
