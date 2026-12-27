@@ -528,7 +528,7 @@ const Baton = (root, host) => {
     low: () => { const to = cur().named?.[0]; if (to) return jump(to); pin = true; mark = null; put = null; bottom(true) },
     more: (e) => menu([...(Object.keys(people).length > 1 ? [['page', icon.group, t('New project'), 'project']] : []), ...(host.invites === false ? [] : [['page', icon.invite, t('Invite someone'), 'invite']]), ['page', phone ? icon.desk : icon.phone, phone ? t('Add a computer') : t('Add a phone'), 'device'], ...(host.start ? [['start', icon.star, t('Connect the AI on this computer')]] : []), ...(host.about ? [['page', icon.team, t('People and devices'), 'team']] : [])], e),
     page: (e) => { shut?.(true); go(e.dataset.id, e.dataset.of) }, start: () => host.start(), later: () => { host.hello().later(); list() }, hello: async (e) => { e.disabled = true; await host.hello().go(); e.disabled = false },
-    clear: () => { const i = $('.home input'), done = os === 'ios' && !(i.value && document.activeElement === i); i.value = ''; (done ? $('.home') : i).focus({ preventScroll: true }); search() },
+    clear: () => { const i = $('.home input'), done = os === 'ios' && !(i.value && [i, $('.home [data-a=clear]')].includes(document.activeElement)); i.value = ''; (done ? $('.home') : i).focus({ preventScroll: true }); search() },
     jump: (e) => jump(e.dataset.id), menu: (e) => about(e.dataset.id, os === 'mac' || os === 'win' ? e : $('.b', e.parentNode)),
     unfold: (e) => { pin = false; put = null; msgs.get(e.dataset.id).wide = true; talk(cur()) },
     reply: (e) => { shut(true); cite(e.dataset.id) }, nore: () => { delete draft().re; delete draft().q; jot(); above(); $('.say textarea').focus() },
