@@ -21,11 +21,11 @@ if [ $1 = Show ]; then # the version that is out, and this one, with the same ma
         Again) echo "matchMedia('(prefers-color-scheme:dark)').addEventListener('change',()=>setTimeout(()=>location.reload(),200))" >>$d/site.js ;;
       esac
       sed -i.was "s/\"name\": \"Baton\", \"short_name\": \"Baton\"/\"name\": \"$n\", \"short_name\": \"$n\"/" /tmp/$n/internal/server/site.go
-      (cd /tmp/$n && go test -c -o /tmp/demo-$n ./internal/server); (cd /tmp/$n/internal/server && BATON_DEMO=$port exec /tmp/demo-$n -test.timeout 60m -test.run TestDemo) >$out/$n.log 2>&1 &
+      (cd /tmp/$n && go test -c -o /tmp/demo-$n ./internal/server); (cd /tmp/$n/internal/server && BATON_DEMO=$port exec /tmp/demo-$n -test.timeout 120m -test.run TestDemo) >$out/$n.log 2>&1 &
     done
   fi
-  (cd /tmp/old/internal/server && BATON_DEMO=7998 exec /tmp/demo-old -test.timeout 60m -test.run TestDemo) >$out/old.log 2>&1 &
-  (cd internal/server && BATON_DEMO=7999 exec /tmp/demo -test.timeout 60m -test.run TestDemo) >$out/new.log 2>&1 &
+  (cd /tmp/old/internal/server && BATON_DEMO=7998 exec /tmp/demo-old -test.timeout 120m -test.run TestDemo) >$out/old.log 2>&1 &
+  (cd internal/server && BATON_DEMO=7999 exec /tmp/demo -test.timeout 120m -test.run TestDemo) >$out/new.log 2>&1 &
 fi
 xcodebuild -version; xcrun simctl list runtimes; xcrun simctl list devices available
 command -v xcodegen >/dev/null || brew install --quiet xcodegen
@@ -59,6 +59,7 @@ touch $out/do.none
     largest) xcrun simctl ui "$id" content_size accessibility-extra-extra-extra-large ;;
     usual) xcrun simctl ui "$id" content_size large ;;
     film) xcrun simctl io "$id" recordVideo --codec h264 --force $out/$more.mp4 & film=$!; sleep 2 ;;
+    shot) xcrun simctl io "$id" screenshot $out/$more.png ;;
     cut) kill -INT $film; wait $film ;;
     gone) pkill -f test.run ;;
   esac
@@ -66,7 +67,7 @@ touch $out/do.none
 done) >$out/mac.log 2>&1 &
 for try in 1 2 3; do
   TEST_RUNNER_OUT=$out xcodebuild test -only-testing:Person/Show/test${3:-$1} -project test/iphone/Phone.xcodeproj -scheme Phone -destination "id=$id" -derivedDataPath /tmp/built >$out/xcode.log 2>&1
-  grep -q '^@@' $out/xcode.log && break
+  grep -q '^@@ done' $out/xcode.log && break; cp $out/xcode.log $out/xcode-$try.log
   grep 'error:' $out/xcode.log; sleep 20
 done
 grep -E '^@@|error:|Test Case|\*\* ' $out/xcode.log

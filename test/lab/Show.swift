@@ -13,7 +13,7 @@ final class Show: XCTestCase {
     func ok(_ what: String, _ yes: Bool) { say((yes ? "ok  " : "NO  ") + what) }
     func picture(_ name: String, after: TimeInterval = 1.5) {
         Thread.sleep(forTimeInterval: after)
-        try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(out)/\(name).png"))
+        ask("shot " + name)
     }
     /// What there is to press, for whoever has to change this.
     func write(_ name: String, _ app: XCUIApplication) {
@@ -133,6 +133,7 @@ final class Show: XCTestCase {
         // The hub is gone
         ask("gone"); _ = start("New"); picture("New-off-list", after: 8); drag(0.3, 0.6, slow: true)
         tap(baton, "结账改版"); picture("New-off-chat", after: 4)
+        say("done")
     }
     /// What the strip behind the clock does when the iPhone turns dark while the app is open
     func testDark() {
@@ -145,5 +146,6 @@ final class Show: XCTestCase {
             ask("light"); picture(name + "-light-after", after: 2)
             XCUIDevice.shared.press(.home); Thread.sleep(forTimeInterval: 2); ask("dark"); Thread.sleep(forTimeInterval: 2); _ = start(name); picture(name + "-dark-away"); ask("light")
         }
+        say("done")
     }
 }
