@@ -67,8 +67,6 @@ final class Show: XCTestCase {
         if find(safari, ["添加到主屏幕", "Add to Home Screen"], 5) == nil { safari.swipeUp() }
         tap(safari, "添加到主屏幕", "Add to Home Screen", wait: 20); Thread.sleep(forTimeInterval: 4)
         picture("add-" + name, after: 0)
-        let f = safari.textFields.firstMatch
-        if f.waitForExistence(timeout: 20) { f.tap(); Thread.sleep(forTimeInterval: 1); f.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 12) + name) }
         tap(safari, "添加", "Add", wait: 30); Thread.sleep(forTimeInterval: 4)
         return start(name)
     }
@@ -105,7 +103,7 @@ final class Show: XCTestCase {
             if let f = Optional(baton.searchFields.firstMatch), f.waitForExistence(timeout: 5) {
                 f.tap(); picture(name + "-3search", after: 1.5); baton.typeText("sys"); picture(name + "-4found", after: 2)
                 write(name + "-found", baton)
-                tap(baton, "清除", "Clear"); Thread.sleep(forTimeInterval: 1)
+                tap(baton, "清除", "Clear"); Thread.sleep(forTimeInterval: 1); if name == "New" { tap(baton, "清除", "Clear") }; Thread.sleep(forTimeInterval: 1)
                 if name == "Old" { tap(baton, "完成", "Done", wait: 2) }
                 picture(name + "-5left")
             }

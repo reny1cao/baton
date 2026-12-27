@@ -16,6 +16,7 @@ run(async () => {
   ok('on an iPhone the list begins at the top', (await lin.locator('.row').first().boundingBox()).y < 90) // with the card about notifications over it
   await lin.locator('.home input').tap(); await until('the way out of the search is there', () => lin.locator('[data-a=clear]').isVisible())
   await lin.locator('.home input').fill('导出'); await until('it finds', () => lin.locator('.rows mark').first().isVisible())
+  await lin.locator('[data-a=clear]').tap(); await until('another word can be written at once', () => lin.evaluate(() => document.activeElement.type === 'search' && !document.activeElement.value))
   await lin.locator('[data-a=clear]').tap(); await until('and out of it all is as before', async () => await lin.locator('.rows .row').count() === 5 && await lin.locator('.home [data-a=more]').isVisible() && await lin.evaluate(() => document.activeElement.type !== 'search'))
   await row(lin, PAY).click(); await lin.waitForTimeout(600)
   ok('it opens where the new begins', await lin.locator('.fresh').isVisible())

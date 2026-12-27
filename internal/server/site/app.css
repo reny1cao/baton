@@ -88,14 +88,15 @@ font:400 var(--t)/var(--lh) var(--font);color:var(--ink);background:var(--bg);po
 .app[data-os=ios] .home .scroll{padding:calc(var(--st) + 2px) 0 calc(var(--ctl) + 24px + max(0px,var(--sb) - 8px));scroll-padding:calc(var(--st) + 12px) 0 calc(var(--ctl) + 24px + max(0px,var(--sb) - 8px))}
 /* A pull moves the list also when all of it is in sight, as every list on an iPhone */
 .app[data-os=ios] .home .rows{min-height:calc(100% + 1px)}
+.app[data-os=ios] .home:has(.net:not([hidden])) .rows{padding-bottom:calc(var(--bt)*1.6)}
 /* What is moved up fades before it comes to the clock, in the colour that lies behind the clock */
 .app .edge{position:absolute;inset:0 0 auto;z-index:3;height:calc(var(--st) + 12px);background:linear-gradient(var(--bg) calc(100% - 12px),transparent);pointer-events:none}
 .app .dock{position:absolute;inset:auto 0 0;z-index:3;display:flex;justify-content:flex-end;gap:8px;padding:20px 12px calc(10px + max(0px,var(--sb) - 8px));background:linear-gradient(transparent,color-mix(in srgb,var(--bg) 88%,transparent) 24px,var(--bg) 40px);font-size:var(--bt);pointer-events:none}.app .dock>*{pointer-events:auto}
 .app .dock .find{flex:1;padding:0;border-radius:calc(var(--ctl)/2);--fh:var(--ctl);--fr:calc(var(--ctl)/2)}.app .dock label{background:none}.app .dock .ib{width:var(--ctl);height:var(--ctl)}
 /* The name stands in the middle, and gives that up when it is long */
-.app[data-os=ios] .page.log>.bar:not(.top){display:grid;grid-template-columns:minmax(min-content,1fr) minmax(0,auto) minmax(0,1fr);background:none;font-size:var(--bt);--l:calc(var(--bt)*1.06);--xs:max(11px,calc(var(--bt)*.765))}
-.app[data-os=ios] .log>.bar:before{content:"";position:absolute;inset:0 0 -14px;z-index:-1;pointer-events:none;background:linear-gradient(var(--wall) calc(var(--st) + 14px),color-mix(in srgb,var(--wall) 94%,transparent) calc(100% - 36px),color-mix(in srgb,var(--wall) 80%,transparent) calc(100% - 22px),transparent)}
-.app[data-os=ios] .log .cnt{font-size:.95em}.app[data-os=ios] .log [data-a=back][aria-label]{justify-self:start;height:var(--ctl);min-width:var(--ctl);border-radius:calc(var(--ctl)/2)}
+.app[data-os=ios] .page.log>.bar:not(.top){display:grid;grid-template-columns:minmax(min-content,1fr) minmax(0,auto) minmax(0,1fr);column-gap:0;background:none;font-size:var(--bt);--l:calc(var(--bt)*1.06);--xs:max(11px,calc(var(--bt)*.765))}
+.app[data-os=ios] .log>.bar:before{content:"";position:absolute;inset:0 0 -14px;z-index:-1;pointer-events:none;background:linear-gradient(var(--wall) calc(var(--st) + 14px),color-mix(in srgb,var(--wall) 97%,transparent) calc(100% - 24px),color-mix(in srgb,var(--wall) 60%,transparent) calc(100% - 12px),transparent)}
+.app[data-os=ios] .log .cnt{font-size:.95em}.app[data-os=ios] .log [data-a=back][aria-label]{justify-self:start;margin-right:8px;height:var(--ctl);min-width:var(--ctl);border-radius:calc(var(--ctl)/2)}
 .app[data-os=ios] .who{grid-column:2;display:block;height:var(--ctl);min-height:0;border-radius:calc(var(--ctl)/2);padding:0 calc(var(--ctl)*.41);text-align:center;line-height:1.2}.app[data-os=ios] .who :is(b,small){line-height:1.2}
 
 .app .scroll{flex:1;overflow:hidden auto;overscroll-behavior:contain;position:relative;-webkit-overflow-scrolling:touch}
@@ -201,7 +202,7 @@ font:400 var(--t)/var(--lh) var(--font);color:var(--ink);background:var(--bg);po
 
 /* ---- States */
 .app .net{flex:none;display:flex;align-items:center;justify-content:center;gap:7px;min-height:30px;padding:4px var(--pad);font-size:var(--s);color:var(--soft);background:var(--fill)}.app .net .i{width:15px;height:15px}
-.app[data-os=ios] .home .net{position:absolute;bottom:calc(100% - 14px);left:50%;transform:translateX(-50%);min-height:0;padding:4px 11px;border-radius:14px;font-size:var(--xs);white-space:nowrap;background:color-mix(in srgb,var(--raise) 92%,transparent);box-shadow:0 0 0 .5px var(--line),0 2px 10px #00000014}
+.app[data-os=ios] .home .net{position:absolute;bottom:calc(100% - 14px);left:50%;transform:translateX(-50%);min-height:0;padding:4px 11px;border-radius:calc(var(--bt)*.85);font-size:max(11px,calc(var(--bt)*.765));white-space:nowrap;background:color-mix(in srgb,var(--raise) 92%,transparent);box-shadow:0 0 0 .5px var(--line),0 2px 10px #00000014}
 .app .none{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;min-height:100%;padding:32px 36px;text-align:center;color:var(--soft);font-size:var(--s)}.app .none.part{min-height:250px}.app .msgs .none.part{flex:none;min-height:0;padding-block:18px 26px}.app .none b{color:var(--ink);font-size:var(--l);font-weight:600}.app .none .btn{margin-top:14px}.app .none .av{--av:64px;margin-bottom:10px}
 .app .ghost{flex:1;display:flex;flex-direction:column;justify-content:flex-end}.app .ghost .b{width:58%}.app .ghost .m:nth-child(2) .b{width:74%}.app .ghost .m:nth-child(3) .b{width:40%}.app .ghost .m:nth-child(4) .b{width:66%}.app .ghost i{margin:6px 0;width:92%}.app .ghost i+i{width:60%}
 .app .ghost .av,.app .ghost i{background:var(--fill);animation:wait 1.4s ease-in-out infinite alternate}.app .ghost i{display:block;height:.72em;border-radius:5px}@keyframes wait{to{opacity:.45}}

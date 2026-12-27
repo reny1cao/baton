@@ -7,6 +7,7 @@ exec > >(tee $out/run.log) 2>&1
 [ $1 = Lab ] && python3 test/lab/serve.py &
 if [ $1 = Show ]; then # the version that is out, and this one, with the same made-up days
   git fetch -q --depth 1 origin main; git worktree add -q /tmp/old FETCH_HEAD; cp internal/server/demo_test.go /tmp/old/internal/server/
+  for n in Old:/tmp/old New:.; do sed -i.was "s/\"name\": \"Baton\", \"short_name\": \"Baton\"/\"name\": \"${n%%:*}\", \"short_name\": \"${n%%:*}\"/" ${n#*:}/internal/server/site.go; done # so that one can tell them apart
   (cd /tmp/old && go test -c -o /tmp/demo-old ./internal/server); go test -c -o /tmp/demo ./internal/server
   export BATON_DEMO_MANY=1
   (cd /tmp/old/internal/server && BATON_DEMO=7998 exec /tmp/demo-old -test.timeout 60m -test.run TestDemo) >$out/old.log 2>&1 &
