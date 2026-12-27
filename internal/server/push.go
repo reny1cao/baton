@@ -269,7 +269,7 @@ func (p *pusher) send(ctx context.Context, user string, board *client.Board, rin
 		return
 	}
 	for _, s := range p.of(user) {
-		l := p.h.conversations(&view{Lang: s.Lang, Me: &team.Members[at], people: team.Members, hues: p.h.hues()}, board)
+		l := p.h.conversations(&view{Lang: s.Lang, Me: &team.Members[at], people: team.Members, numbers: p.h.numbers()}, board)
 		title, body := board.HeardAll(rings, team, user, l.v.say)
 		to, tag, data := "/", "many", answering{}
 		last := rings[len(rings)-1]
