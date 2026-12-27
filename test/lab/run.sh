@@ -10,6 +10,13 @@ if [ $1 = Show ]; then # the version that is out, and this one, with the same ma
   for n in Old:/tmp/old New:.; do sed -i.was "s/\"name\": \"Baton\", \"short_name\": \"Baton\"/\"name\": \"${n%%:*}\", \"short_name\": \"${n%%:*}\"/" ${n#*:}/internal/server/site.go; done # so that one can tell them apart
   (cd /tmp/old && go test -c -o /tmp/demo-old ./internal/server); go test -c -o /tmp/demo ./internal/server
   export BATON_DEMO_MANY=1
+  if [ "${3:-}" = Dark ]; then
+    for v in "Bare 7996 .whole>.app[data-os=ios]{background:none}" "Loose 7995 .whole>.app[data-os=ios]{position:absolute}"; do
+      read -r n port css <<<"$v"; git worktree add -q /tmp/$n HEAD; echo "$css" >>/tmp/$n/internal/server/site/app.css
+      sed -i.was "s/\"name\": \"Baton\", \"short_name\": \"Baton\"/\"name\": \"$n\", \"short_name\": \"$n\"/" /tmp/$n/internal/server/site.go
+      (cd /tmp/$n && go test -c -o /tmp/demo-$n ./internal/server); (cd /tmp/$n/internal/server && BATON_DEMO=$port exec /tmp/demo-$n -test.timeout 60m -test.run TestDemo) >$out/$n.log 2>&1 &
+    done
+  fi
   (cd /tmp/old/internal/server && BATON_DEMO=7998 exec /tmp/demo-old -test.timeout 60m -test.run TestDemo) >$out/old.log 2>&1 &
   (cd internal/server && BATON_DEMO=7999 exec /tmp/demo -test.timeout 60m -test.run TestDemo) >$out/new.log 2>&1 &
 fi
@@ -51,7 +58,7 @@ touch $out/do.none
   rm -f $out/do.ask
 done) >$out/mac.log 2>&1 &
 for try in 1 2 3; do
-  TEST_RUNNER_OUT=$out xcodebuild test -project test/iphone/Phone.xcodeproj -scheme Phone -destination "id=$id" -derivedDataPath /tmp/built >$out/xcode.log 2>&1
+  TEST_RUNNER_OUT=$out xcodebuild test -only-testing:Person/Show/test${3:-$1} -project test/iphone/Phone.xcodeproj -scheme Phone -destination "id=$id" -derivedDataPath /tmp/built >$out/xcode.log 2>&1
   grep -q '^@@' $out/xcode.log && break
   grep 'error:' $out/xcode.log; sleep 20
 done

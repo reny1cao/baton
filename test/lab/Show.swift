@@ -70,6 +70,8 @@ final class Show: XCTestCase {
         tap(safari, "添加", "Add", wait: 30); Thread.sleep(forTimeInterval: 4)
         return start(name)
     }
+    /// The first page that a new iPhone opens is covered by what Safari explains.
+    func insist(_ url: String, _ name: String) -> Bool { for _ in 0 ..< 3 where install(url, name) { return true }; return false }
     func start(_ name: String) -> Bool {
         XCUIDevice.shared.press(.home); Thread.sleep(forTimeInterval: 2)
         for _ in 0 ..< 3 where find(board, [name], 5) == nil { board.swipeLeft() }
@@ -89,11 +91,17 @@ final class Show: XCTestCase {
     }
     func testShow() {
         continueAfterFailure = true
-        let old = install("http://localhost:7998/demo/as/lin", "Old"), new = install("http://localhost:7999/demo/as/lin", "New")
+        let old = insist("http://localhost:7998/demo/as/lin", "Old"), new = insist("http://localhost:7999/demo/as/lin", "New")
         for (name, there) in [("Old", old), ("New", new)] where there {
             ask("light"); _ = start(name)
             tap(baton, "以后再说", "Not now", wait: 3)
             picture(name + "-1list"); write(name + "-list", baton)
+            for _ in 0 ..< 3 { // the first keyboard of a new iPhone takes long
+                baton.searchFields.firstMatch.tap()
+                let up = baton.keyboards.firstMatch.waitForExistence(timeout: 12); say("    keyboard: \(up)")
+                tap(baton, "清除", "Clear", "完成", "Done", wait: 2); Thread.sleep(forTimeInterval: 1)
+                if up { break }
+            }
             ask("film " + name)
             Thread.sleep(forTimeInterval: 1)
             drag(0.75, 0.45, slow: true); picture(name + "-2slid", after: 0.3)
@@ -116,12 +124,25 @@ final class Show: XCTestCase {
             ask("cut")
             ask("dark"); picture(name + "-dark-list", after: 2); drag(0.75, 0.55, slow: true); picture(name + "-dark-slid", after: 0.3); drag(0.3, 0.9, slow: false); Thread.sleep(forTimeInterval: 1)
             tap(baton, "结账改版"); Thread.sleep(forTimeInterval: 1); drag(0.35, 0.6, slow: true); picture(name + "-dark-chat")
-            tap(baton, "返回", "Back"); ask("light"); Thread.sleep(forTimeInterval: 1)
+            tap(baton, "返回", "Back"); baton.terminate(); _ = start(name); picture(name + "-dark-start"); tap(baton, "结账改版"); picture(name + "-dark-start-chat")
+            tap(baton, "返回", "Back"); ask("light"); picture(name + "-light-again")
             ask("largest"); baton.terminate(); _ = start(name); picture(name + "-largest-list"); tap(baton, "结账改版"); picture(name + "-largest-chat", after: 2); tap(baton, "返回", "Back"); ask("usual")
             baton.terminate(); _ = start(name)
         }
         // The hub is gone
         ask("gone"); _ = start("New"); picture("New-off-list", after: 8); drag(0.3, 0.6, slow: true)
         tap(baton, "结账改版"); picture("New-off-chat", after: 4)
+    }
+    /// What the strip behind the clock does when the iPhone turns dark while the app is open
+    func testDark() {
+        continueAfterFailure = true
+        for (name, port) in [("New", 7999), ("Bare", 7996), ("Loose", 7995)] where insist("http://localhost:\(port)/demo/as/lin", name) {
+            ask("light"); baton.terminate(); _ = start(name); picture(name + "-light")
+            ask("dark"); picture(name + "-dark", after: 2); tap(baton, "结账改版"); picture(name + "-dark-chat", after: 2); tap(baton, "返回", "Back"); picture(name + "-dark-back")
+            XCUIDevice.shared.press(.home); Thread.sleep(forTimeInterval: 2); _ = start(name); picture(name + "-dark-again")
+            baton.terminate(); _ = start(name); picture(name + "-dark-start")
+            ask("light"); picture(name + "-light-after", after: 2)
+            XCUIDevice.shared.press(.home); Thread.sleep(forTimeInterval: 2); ask("dark"); Thread.sleep(forTimeInterval: 2); _ = start(name); picture(name + "-dark-away"); ask("light")
+        }
     }
 }

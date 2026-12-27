@@ -95,7 +95,9 @@ font:400 var(--t)/var(--lh) var(--font);color:var(--ink);background:var(--bg);po
 .app .dock .find{flex:1;padding:0;border-radius:calc(var(--ctl)/2);--fh:var(--ctl);--fr:calc(var(--ctl)/2)}.app .dock label{background:none}.app .dock .ib{width:var(--ctl);height:var(--ctl)}
 /* The name stands in the middle, and gives that up when it is long */
 .app[data-os=ios] .page.log>.bar:not(.top){display:grid;grid-template-columns:minmax(min-content,1fr) minmax(0,auto) minmax(0,1fr);column-gap:0;background:none;font-size:var(--bt);--l:calc(var(--bt)*1.06);--xs:max(11px,calc(var(--bt)*.765))}
-.app[data-os=ios] .log>.bar:before{content:"";position:absolute;inset:0 0 -14px;z-index:-1;pointer-events:none;background:linear-gradient(var(--wall) calc(var(--st) + 14px),color-mix(in srgb,var(--wall) 97%,transparent) calc(100% - 24px),color-mix(in srgb,var(--wall) 60%,transparent) calc(100% - 12px),transparent)}
+/* The strip behind the clock is not part of the page, and the system keeps it in one colour, that of the list. The
+   conversation begins in that colour and turns into its own on the way down, so no line shows where the strip ends. */
+.app[data-os=ios] .log>.bar:before{content:"";position:absolute;inset:0 0 -28px;z-index:-1;pointer-events:none;background:linear-gradient(var(--bg) calc(100% - 52px),color-mix(in srgb,var(--bg) 94%,transparent) calc(100% - 42px),color-mix(in srgb,var(--bg) 72%,transparent) calc(100% - 30px),color-mix(in srgb,var(--bg) 34%,transparent) calc(100% - 16px),color-mix(in srgb,var(--bg) 10%,transparent) calc(100% - 7px),transparent)}
 .app[data-os=ios] .log .cnt{font-size:.95em}.app[data-os=ios] .log [data-a=back][aria-label]{justify-self:start;margin-right:8px;height:var(--ctl);min-width:var(--ctl);border-radius:calc(var(--ctl)/2)}
 .app[data-os=ios] .who{grid-column:2;display:block;height:var(--ctl);min-height:0;border-radius:calc(var(--ctl)/2);padding:0 calc(var(--ctl)*.41);text-align:center;line-height:1.2}.app[data-os=ios] .who :is(b,small){line-height:1.2}
 
@@ -276,8 +278,4 @@ font:400 var(--t)/var(--lh) var(--font);color:var(--ink);background:var(--bg);po
 .whole{margin:0;overflow:hidden;overscroll-behavior:none;background:#fff}
 .whole>.app{position:fixed;inset:0 0 auto;height:var(--tall,100dvh)}.whole>.app.typing{--sb:0px}
 .whole noscript{display:block;max-width:32em;margin:20vh auto;padding:0 20px;font:16px/1.5 system-ui}
-/* The strip behind an iPhone's clock is not part of the page. The system paints it like what lies behind everything
-   here, so that has to be the colour of the page in front, or a hard line runs across below the clock. */
-.whole:has(>.app[data-os=ios]:not(.wide)>.page.log:not(.under,.out)),.whole>.app[data-os=ios]:not(.wide):has(>.page.log:not(.under,.out)){background:#f3f1ef}
 @media (prefers-color-scheme:dark){.whole{background:#141312;color:#f3efec}}
-@media (prefers-color-scheme:dark){.whole:has(>.app[data-os=ios]:not(.wide)>.page.log:not(.under,.out)),.whole>.app[data-os=ios]:not(.wide):has(>.page.log:not(.under,.out)){background:#0c0b0b}}
