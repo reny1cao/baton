@@ -11,8 +11,15 @@ if [ $1 = Show ]; then # the version that is out, and this one, with the same ma
   (cd /tmp/old && go test -c -o /tmp/demo-old ./internal/server); go test -c -o /tmp/demo ./internal/server
   export BATON_DEMO_MANY=1
   if [ "${3:-}" = Dark ]; then
-    for v in "Quick 7996 60" "Slow 7995 1200"; do
-      read -r n port css <<<"$v"; git worktree add -q /tmp/$n HEAD; sed -i.was "s/}, 300)/}, $css)/" /tmp/$n/internal/server/site/site.js
+    strip="matchMedia('(prefers-color-scheme:dark)').addEventListener('change',()=>{const o=document.querySelector('.strip');o.replaceWith(o.cloneNode())});document.getElementById('app').append(Object.assign(document.createElement('div'),{className:'strip'}))"
+    css='.whole>.app>.strip{position:fixed;inset:0 0 auto;height:10px;z-index:4;background-color:var(--bg)}'
+    for v in "Strip 7996" "Both 7995" "Again 7994"; do
+      read -r n port <<<"$v"; git worktree add -q /tmp/$n HEAD; d=/tmp/$n/internal/server/site
+      case $n in
+        Strip) echo "$css" >>$d/app.css; echo "$strip" >>$d/site.js ;;
+        Both) echo "$css.whole>.app[data-os=ios]{position:absolute}" >>$d/app.css; echo "$strip" >>$d/site.js ;;
+        Again) echo "matchMedia('(prefers-color-scheme:dark)').addEventListener('change',()=>setTimeout(()=>location.reload(),200))" >>$d/site.js ;;
+      esac
       sed -i.was "s/\"name\": \"Baton\", \"short_name\": \"Baton\"/\"name\": \"$n\", \"short_name\": \"$n\"/" /tmp/$n/internal/server/site.go
       (cd /tmp/$n && go test -c -o /tmp/demo-$n ./internal/server); (cd /tmp/$n/internal/server && BATON_DEMO=$port exec /tmp/demo-$n -test.timeout 60m -test.run TestDemo) >$out/$n.log 2>&1 &
     done

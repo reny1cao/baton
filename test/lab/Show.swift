@@ -137,9 +137,9 @@ final class Show: XCTestCase {
     /// What the strip behind the clock does when the iPhone turns dark while the app is open
     func testDark() {
         continueAfterFailure = true
-        for (name, port) in [("New", 7999), ("Quick", 7996), ("Slow", 7995)] where insist("http://localhost:\(port)/demo/as/lin", name) {
+        for (name, port) in [("Strip", 7996), ("Both", 7995), ("Again", 7994)] where insist("http://localhost:\(port)/demo/as/lin", name) {
             ask("light"); baton.terminate(); _ = start(name); picture(name + "-light")
-            ask("dark"); picture(name + "-dark", after: 2); tap(baton, "结账改版"); picture(name + "-dark-chat", after: 2); tap(baton, "返回", "Back"); picture(name + "-dark-back")
+            ask("dark"); picture(name + "-dark", after: 4); tap(baton, "结账改版"); picture(name + "-dark-chat", after: 2); tap(baton, "返回", "Back"); picture(name + "-dark-back")
             XCUIDevice.shared.press(.home); Thread.sleep(forTimeInterval: 2); _ = start(name); picture(name + "-dark-again")
             baton.terminate(); _ = start(name); picture(name + "-dark-start")
             ask("light"); picture(name + "-light-after", after: 2)
