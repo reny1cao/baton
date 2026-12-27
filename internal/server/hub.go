@@ -7,6 +7,7 @@ package server
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -18,6 +19,7 @@ import (
 	"html/template"
 	"io"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -84,9 +86,10 @@ type state struct {
 	// The password for reading the record of what was said in projects.
 	Record string `json:"record,omitempty"`
 	// See circle.go.
-	Rooms []client.Room `json:"rooms,omitempty"`
-	Ties  []tied        `json:"ties,omitempty"`
-	Whole string        `json:"whole,omitempty"` // when it was no longer one team
+	Rooms []client.Room  `json:"rooms,omitempty"`
+	Faces map[string]int `json:"faces,omitempty"` // see dress
+	Ties  []tied         `json:"ties,omitempty"`
+	Whole string         `json:"whole,omitempty"` // when it was no longer one team
 }
 
 type Options struct {
@@ -873,6 +876,61 @@ func (h *Hub) edit(me *client.Member, name, role *string, knows *[]string) error
 		}
 	}
 	m.Name, m.Role, m.Knows = me.Name, me.Role, me.Knows
+	return h.save()
+}
+
+// faces is how many differ. See app.js.
+const faces = 288
+
+// numbers are those of all people. Whoever has none yet gets the first that is free, in the order in which they came.
+// Whoever leaves keeps theirs, so a face only ever changes when its person chooses another.
+func (h *Hub) numbers() map[string]int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return maps.Clone(h.dress())
+}
+
+// dress needs h.mu. What it adds is the same each time until it is saved.
+func (h *Hub) dress() map[string]int {
+	all := slices.Concat(h.state.Members, h.state.Left)
+	slices.SortStableFunc(all, func(a, b client.Member) int {
+		return cmp.Or(strings.Compare(a.JoinedAt, b.JoinedAt), strings.Compare(a.User, b.User))
+	})
+	if h.state.Faces == nil {
+		h.state.Faces = map[string]int{}
+	}
+	used := map[int]bool{}
+	for _, n := range h.state.Faces {
+		used[n] = true
+	}
+	free := 0
+	for _, m := range all {
+		if _, there := h.state.Faces[m.User]; there {
+			continue
+		}
+		for used[free] {
+			free++
+		}
+		h.state.Faces[m.User], used[free] = free, true
+	}
+	return h.state.Faces
+}
+
+// wear gives somebody the face they chose. No two people have the same.
+func (h *Hub) wear(user string, n int) error {
+	if n < 0 || n >= faces {
+		return refuse(400, "There is no such face.")
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	all := h.dress()
+	for u, x := range all {
+		if x == n && u != user {
+			return refuse(409, "Somebody has just taken this one.")
+		}
+	}
+	all[user] = n
+	h.live.wake()
 	return h.save()
 }
 
