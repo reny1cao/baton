@@ -11,8 +11,8 @@ if [ $1 = Show ]; then # the version that is out, and this one, with the same ma
   (cd /tmp/old && go test -c -o /tmp/demo-old ./internal/server); go test -c -o /tmp/demo ./internal/server
   export BATON_DEMO_MANY=1
   if [ "${3:-}" = Dark ]; then
-    for v in "Bare 7996 .whole>.app[data-os=ios]{background:none}" "Loose 7995 .whole>.app[data-os=ios]{position:absolute}"; do
-      read -r n port css <<<"$v"; git worktree add -q /tmp/$n HEAD; echo "$css" >>/tmp/$n/internal/server/site/app.css
+    for v in "Quick 7996 60" "Slow 7995 1200"; do
+      read -r n port css <<<"$v"; git worktree add -q /tmp/$n HEAD; sed -i.was "s/}, 300)/}, $css)/" /tmp/$n/internal/server/site/site.js
       sed -i.was "s/\"name\": \"Baton\", \"short_name\": \"Baton\"/\"name\": \"$n\", \"short_name\": \"$n\"/" /tmp/$n/internal/server/site.go
       (cd /tmp/$n && go test -c -o /tmp/demo-$n ./internal/server); (cd /tmp/$n/internal/server && BATON_DEMO=$port exec /tmp/demo-$n -test.timeout 60m -test.run TestDemo) >$out/$n.log 2>&1 &
     done

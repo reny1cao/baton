@@ -332,6 +332,10 @@
   // then, so what counts is how much of it was seen before.
   const seenPart = window.visualViewport
   if (os === 'ios' && seenPart) {
+    // An iPhone keeps the colour behind its clock for as long as what it took it from stays fixed, also when that
+    // turns dark. So this lets go for a moment whenever light and dark change.
+    let held
+    matchMedia('(prefers-color-scheme:dark)').addEventListener('change', () => { clearTimeout(held); root.style.position = 'absolute'; held = setTimeout(() => { root.style.position = '' }, 300) })
     let wide = innerWidth, most = Math.max(innerHeight, seenPart.height)
     const fit = () => {
       if (seenPart.scale > 1.01) return // somebody looks at it from closer
