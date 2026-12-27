@@ -13,6 +13,7 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"path"
@@ -798,8 +799,20 @@ type saying struct {
 // chatAPI answers what the page asks for a person's conversations. It is nil, nil when this is something else.
 func (h *Hub) chatAPI(r *http.Request, me *client.Member, readBody func(any) error) (any, error) {
 	route, q := r.Method+" "+r.URL.Path, r.URL.Query()
-	if !slices.Contains([]string{"GET /api/chat", "POST /api/send", "POST /api/seen", "POST /api/unsay", "GET /api/files", "GET /api/find", "GET /api/who", "POST /api/got", "POST /api/project", "POST /api/project/add", "POST /api/project/leave", "GET /api/open", "POST /api/missed"}, route) {
+	if !slices.Contains([]string{"GET /api/chat", "POST /api/send", "POST /api/seen", "POST /api/unsay", "GET /api/files", "GET /api/find", "GET /api/who", "POST /api/got", "POST /api/project", "POST /api/project/add", "POST /api/project/leave", "GET /api/open", "POST /api/missed", "GET /api/face", "POST /api/face"}, route) {
 		return nil, nil
+	}
+	switch route {
+	case "GET /api/face": // which are taken, but not by whom
+		all := h.numbers()
+		delete(all, me.User)
+		return map[string]any{"taken": slices.Sorted(maps.Values(all))}, nil
+	case "POST /api/face":
+		var s struct{ N int }
+		if err := readBody(&s); err != nil {
+			return nil, err
+		}
+		return map[string]bool{"ok": true}, h.wear(me.User, s.N)
 	}
 	ctx, v := r.Context(), h.view(r, me)
 	b, err := h.visit(me.User, r.Header.Get("Authorization"), h.clientIP(r))

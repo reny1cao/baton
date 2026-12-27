@@ -297,6 +297,18 @@ run(async () => {
   await until('no two have the same name', () => lin2.locator('.tip', { hasText: '已经有一位 Dana' }).isVisible())
   await lin2.locator('[name=name]').fill('林一'); await lin2.locator('[name=role]').fill('增长'); await lin2.locator('.info .btn').click()
   await until('others see what one does', async () => (await dana.evaluate(async () => (await (await fetch('/team', { headers: { 'Baton-Part': '1' } })).text()).includes('增长'))))
+  // ---- One's own picture
+  const look = (p, at) => p.locator(at).first().innerHTML()
+  await until('Dana sees Lin', () => dana.locator('.row[data-id="lin"] .av').count())
+  const old = await look(dana, '.row[data-id="lin"] .av')
+  await lin2.click('[data-a=page][data-id=face]'); await until('all shapes and colours are there', async () => (await lin2.locator('.pick button').count()) === 36)
+  ok('nothing is chosen yet', await lin2.locator('[data-a=wear]').isDisabled())
+  await lin2.locator('.pick').last().locator('button').first().click()
+  ok('what Alex has cannot be taken', await lin2.locator('.pick').first().locator('button').first().isDisabled())
+  await lin2.locator('.pick').first().locator('button:not([disabled])').nth(9).click(); await lin2.locator('.pick').last().locator('button:not([disabled])').nth(4).click()
+  const chosen = await look(lin2, '.head .av'); await lin2.click('[data-a=wear]')
+  await until('it is on the page before', async () => (await look(lin2, '[data-id=face] .av')) === chosen)
+  await until('and Dana sees it at once', async () => { const now = await look(dana, '.row[data-id="lin"] .av'); return now !== old && now === chosen })
   await noor.route('**/api/send', (r) => r.abort()); await row(noor, 'lin').click(); await noor.waitForTimeout(500); await say(noor, '还没发出去'); await back(noor)
   await noor.click('[data-a=more]'); await noor.click('text=联系人和设备'); let asks = ''
   noor.on('dialog', (d) => { asks = d.message(); d.accept() }); await noor.click('text=退出登录')

@@ -2,7 +2,6 @@ package server
 
 import (
 	"bytes"
-	"cmp"
 	"compress/gzip"
 	"context"
 	"embed"
@@ -166,23 +165,6 @@ func (v *view) number(user string) int {
 		return v.numbers[user]
 	}
 	return nobody
-}
-
-// numbers are those of all people, in the order in which they came. Whoever leaves keeps theirs, so nobody's face ever changes.
-func (h *Hub) numbers() map[string]int {
-	h.mu.Lock()
-	all := slices.Concat(h.state.Members, h.state.Left)
-	h.mu.Unlock()
-	slices.SortStableFunc(all, func(a, b client.Member) int {
-		return cmp.Or(strings.Compare(a.JoinedAt, b.JoinedAt), strings.Compare(a.User, b.User))
-	})
-	out := map[string]int{}
-	for _, m := range all {
-		if _, there := out[m.User]; !there {
-			out[m.User] = len(out)
-		}
-	}
-	return out
 }
 
 // named is what to call somebody.

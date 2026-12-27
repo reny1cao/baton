@@ -290,6 +290,7 @@
     files: async (id) => (await ask('/api/files?' + new URLSearchParams({ id }))).msgs,
     find: async (q) => { asked = q; await new Promise((yes) => setTimeout(yes, 140)); return asked === q ? (await ask('/api/find?' + new URLSearchParams({ q }))).msgs : [] },
     who: async (id) => (await ask('/api/who?' + new URLSearchParams({ id }))).who,
+    faces: async () => (await ask('/api/face')).taken, wear: (n) => ask('/api/face', { n }),
     link: (kind, room) => ask('/api/invites', { ...links[kind], room }),
     // Until now an invite was only looked at, and nobody else sees it in the list
     share: async (l) => { ask('/api/invites/given', { link: l.link }).catch(() => {}); if (phone && navigator.share) try { return void await navigator.share({ url: l.link }) } catch (e) { if (e.name === 'AbortError') return } await copy(l.link); return 'copied' },

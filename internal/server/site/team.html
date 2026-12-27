@@ -10,6 +10,7 @@
 <p class="wrong" role="alert" hidden></p>
 
 <h3>{{t "About me"}}</h3>
+<div class="box"><button class="li" data-a="page" data-id="face"><span class="av" data-user="{{.Me.User}}"></span><span class="in">{{t "Change my picture"}}</span></button></div>
 <form method="post" action="/team/me"><label class="field">{{t "Name"}}<input class="line" name="name" value="{{.Me.Name}}" required maxlength="80"></label><label class="field">{{t "What I do"}}<input class="line" name="role" value="{{.Me.Role}}" maxlength="80"></label><label class="field">{{t "Ask me about"}}<input class="line" name="knows" placeholder="{{t "Separate with commas"}}" value="{{range $i, $k := .Me.Knows}}{{if $i}}, {{end}}{{$k}}{{end}}"></label><button class="btn wide" disabled>{{t "Save"}}</button></form>
 <div class="last">{{template "tongue" .}}<form method="post" action="/out" data-sure="{{$d.Leaving}}"><button class="link red">{{t "Sign out"}}</button></form></div>
 </div>

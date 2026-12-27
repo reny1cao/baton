@@ -674,6 +674,22 @@ func TestFacesStay(t *testing.T) {
 	if after["abe"] != len(before) {
 		t.Error("the new one has a face that somebody had", after)
 	}
+	renyi := at(t, hub, "renyi", "/")
+	var got struct{ Taken []int }
+	if _, text := renyi.get("/api/face"); json.Unmarshal([]byte(text), &got) != nil || !slices.Equal(got.Taken, []int{0, 1, 3}) {
+		t.Error(text)
+	}
+	for n, want := range map[int]int{1: 409, -1: 400, 288: 400, 200: 200} {
+		if code, text := renyi.ask("/api/face", map[string]int{"n": n}); code != want {
+			t.Error(n, code, text)
+		}
+	}
+	h.mu.Lock()
+	h.state.Members = append(h.state.Members, client.Member{User: "ann", Name: "Ann", JoinedAt: time.Now().Add(2 * time.Hour).UTC().Format(time.RFC3339)})
+	h.mu.Unlock()
+	if now := h.numbers(); now["renyi"] != 200 || now["dana"] != before["dana"] || now["ann"] != before["renyi"] {
+		t.Error("a chosen face stays, and what it leaves is free", now)
+	}
 	h.mu.Lock()
 	h.state.Rooms = append(h.state.Rooms, client.Room{ID: "p/first", Name: "First", Who: []string{"renyi"}}, client.Room{ID: "p/both", Name: "Both", Who: []string{"dana", "renyi"}})
 	last := len(h.state.Rooms) - 1

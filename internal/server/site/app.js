@@ -67,7 +67,8 @@ const Baton = (root, host) => {
     ['#93cbff', '#1d1a50', '#93cbff', 1], ['#ffc93f', '#1c8557', '#fff1dc', 2], ['#93cbff', '#6d1f57', '#ffafc5', 5], ['#2d5be0', '#fff1dc', '#1d1a50', 0],
   ]
   const grey = ['#c9ccd3', '#7b818d', '#fff', 7], skies = ['#ff7a2e', '#b9a2ff', '#93e2bd', '#ffc93f', '#93cbff', '#ffafc5', '#0d5563']
-  const who = (h) => ({ s: shapes[h % 24] ?? shapes[0], c: colours[(h + 5 * (h / 12 | 0) + (h / 144 | 0)) % 12] ?? grey }) // no number: not here any more
+  const hue = (h) => (h + 5 * (h / 12 | 0) + (h / 144 | 0)) % 12
+  const who = (h) => ({ s: shapes[h % 24] ?? shapes[0], c: colours[hue(h)] ?? grey }) // no number: not here any more
   const eyes = (x, y, c, k = 1) => [-13, 13].map((d) => `<rect x="${x + (d - 5.2) * k}" y="${y - 11.5 * k}" width="${10.4 * k}" height="${23 * k}" rx="${5.2 * k}" fill="${c}"/>`).join('')
   const body = ({ s, c }) => `<path fill="${c[1]}" d="${s[0]}"/>`, sky = (c) => `<path fill="${c}" d="M0 0h100v100H0z"/>`
   const one = (p) => sky(p.c[0]) + body(p) + eyes(p.s[1], p.s[2], p.c[2])
@@ -410,6 +411,18 @@ const Baton = (root, host) => {
   const there = (kind, arg) => stack.find((p) => p.kind === kind && p.arg === arg)?.el // until an answer comes, the person may be somewhere else
   const picks = (l) => l.map((u) => `<label class="li">${face(people[u])}<span class="in cut">${esc(people[u].n)}</span><input type="checkbox" value="${u}"></label>`).join('')
   const sends = phone ? icon.share + t('Send the link') : icon.copy + t('Copy the link')
+  // Every shape in the colour that is chosen, and every colour on the shape that is chosen
+  const number = (s, c) => { for (let h = s; ; h += 24) if (hue(h) === c) return h }
+  const faces = (p) => {
+    const now = p.now ??= people[me].h % 288, [s, c] = [now % 24, hue(now)]
+    $('.head', p).innerHTML = face({ h: now })
+    all('.pick', p).forEach((box, i) => {
+      const at = document.activeElement?.closest('.pick') === box
+      box.innerHTML = [...(i ? colours : shapes).keys()].map((x) => { const h = i ? number(s, x) : number(x, c); return `<button data-a="try" data-id="${h}" aria-pressed="${h === now}" aria-label="${t(i ? 'Colour' : 'Shape')} ${x + 1}" ${p.taken.includes(h) ? 'disabled' : ''}>${face({ h })}</button>` }).join('')
+      if (at) $('[aria-pressed=true]', box).focus()
+    })
+    $('.btn', p).disabled = now === people[me].h
+  }
   const views = {
     c: (id) => conversation(chats.get(id)),
     info: (id) => {
@@ -431,6 +444,11 @@ const Baton = (root, host) => {
     device: () => phone ? page(t('Add a computer'), `<p class="txt">${t('Open this link on the computer and you are signed in there. It works once, for an hour.')}</p><button class="btn wide" data-a="share" disabled>${icon.share}${t('Send the link')}</button>`) :
       page(t('Add a phone'), `<div data-fill="qr"></div><p class="txt mid">${t('Point the phone’s camera at it and you are signed in there. It works once, for an hour.')}</p>`),
     team: () => page(t('People and devices'), ''),
+    face: () => {
+      const mine = () => stack.find((p) => p.kind === 'face')?.el
+      host.faces().then((l) => { const p = mine(); if (p) { p.taken = l; faces(p) } }).catch(() => { if (mine()) tip(t('Could not reach the server.')) })
+      return page(t('My picture'), `<div class="head">${face(people[me])}</div><h3>${t('Shape')}</h3><div class="box pick"></div><h3>${t('Colour')}</h3><div class="box pick"></div><button class="btn wide" data-a="wear" disabled>${t('Use this one')}</button>`)
+    },
     install: () => page(t('Put it on the Home Screen'), `<p class="txt">${t('iPhone only lets an app on the Home Screen show notifications.')}</p><ol class="steps">${/Version\/(\d+)/.exec(navigator.userAgent)?.[1] >= 26 ? `<li>${t('Tap ⋯ at the bottom, then “Share”')}</li><li>${t('Tap “View More”, then “Add to Home Screen”')}</li>` : `<li><span>${t('Tap Share in the browser')}</span>${icon.share}</li><li>${t('Choose “Add to Home Screen”')}</li>`}<li>${t('Open Baton from the Home Screen')}</li></ol>`),
     doc: (id, i) => {
       const f = get(id).files[i]
@@ -519,10 +537,13 @@ const Baton = (root, host) => {
   function take(d, still) {
     // Whoever came may have used the link that lies ready here
     if (me in people && d.people?.some((p) => !(p.u in people))) { spare.clear(); stack.filter((p) => ['invite', 'add'].includes(p.kind)).forEach(linked) }
+    const changed = d.people?.some((p) => people[p.u] && people[p.u].h !== p.h)
     if (d.people) for (const u in people) delete people[u] // whoever is not here any more, or in no project with this person
     for (const p of d.people ?? []) people[p.u] = p
     for (const x of d.chats ?? []) { const had = chats.get(x.id); if (had) Object.assign(had, x); else chats.set(x.id, { nw: [], ...x }) }
-    const touched = new Set((d.chats ?? []).map((c) => c.id)), fresh = []
+    const touched = new Set([...(d.chats ?? []).map((c) => c.id), ...(changed ? chats.keys() : [])]), fresh = []
+    for (const x of d.people ?? []) { const c = chats.get(x.u); if (c) c.h = x.h }
+    if (changed) for (const e of all('[data-user]')) e.innerHTML = make(face(people[e.dataset.user] ?? {})).innerHTML
     for (const id of d.drop ?? []) { const m = msgs.get(id); if (m) { msgs.delete(id); touched.add(m.c); log.set(m.c, log.get(m.c).filter((x) => x !== id)) } }
     for (const n of d.msgs ?? []) {
       const had = msgs.get(n.id), m = { ...had, ...n }
@@ -603,6 +624,11 @@ const Baton = (root, host) => {
       const p = e.closest('.page'), who = all('.one input:checked', p).map((x) => x.value); e.disabled = true
       try { await host.added(e.dataset.id, who); if (stack.at(-1).el === p) back(); tip(t('%s added', new Intl.ListFormat(host.lang).format(who.map(nm)))) } catch (err) { e.disabled = false; tip(err.message) }
     },
+    try: (e) => { const p = e.closest('.page'); p.now = +e.dataset.id; faces(p) },
+    wear: async (e) => {
+      const p = e.closest('.page'); e.disabled = true
+      try { await host.wear(p.now); take({ people: Object.values(people).map((x) => x.u === me ? { ...x, h: p.now } : x) }); if (stack.at(-1).el === p) back() } catch (err) { tip(err.message); if (err.status === 409) host.faces().then((l) => { p.taken = l; faces(p) }).catch(() => {}); else e.disabled = false }
+    },
     quit: async (e) => { e.disabled = true; try { await host.quit(e.dataset.id, chats.get(e.dataset.id).n) } catch (err) { tip(err.message) } e.disabled = false },
   }
   root.addEventListener('click', (ev) => { const e = ev.target.closest('[data-a]'); if (!e || held) return; if (ev.target.closest('a')) return; act[e.dataset.a]?.(e, ev); if (!phone && !root.contains(document.activeElement)) (cur() ? $('.say textarea') : stack.at(-1).el).focus({ preventScroll: true }) })
@@ -672,7 +698,7 @@ const Baton = (root, host) => {
   new MutationObserver(() => { const s = $('.say'); if (s && !s.watched) { s.watched = true; grow.observe(s, { box: 'border-box' }) } }).observe(root, { childList: true })
   // What somebody will most likely open is there before they do
   const ready = async () => { for (const c of [...chats.values()].filter((c) => c.more && !c.asked).sort((a, b) => !!b.nw.length - !!a.nw.length || at(b) - at(a)).slice(0, 8)) if (!await fill(c)) return }
-  return { face: (u) => make(face(people[u] ?? {})), take, go, pop, tip, list, count, menu, ready, shut: () => !!shut && (shut(), true), drafted, get busy() { return Object.values(write).some((d) => d.files?.length) || !!cur() && performance.now() - typedAt < 5000 }, see: () => { if (cur()) talk(cur()) }, line: (on) => {
+  return { face: (u) => { const e = make(face(people[u] ?? {})); e.dataset.user = u; return e }, take, go, pop, tip, list, count, menu, ready, shut: () => !!shut && (shut(), true), drafted, get busy() { return Object.values(write).some((d) => d.files?.length) || !!cur() && performance.now() - typedAt < 5000 }, see: () => { if (cur()) talk(cur()) }, line: (on) => {
       const c = cur(), again = on && off; off = !on; list(); if (c) talk(c)
       // What could not be fetched before
       if (again) stack.filter((p) => $('.lost', p.el)).forEach(filled)
