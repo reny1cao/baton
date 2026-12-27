@@ -92,21 +92,24 @@ font:400 var(--t)/var(--lh) var(--font);color:var(--ink);background:var(--bg);po
 /* iPhone, the list and a conversation: nothing is above the messages that is not needed there. The bars grow with
    the person's letters only as far as the system's own do. */
 .app.iphone[data-os=ios] :is(.home,.log){--bt:min(var(--t),23px);--bar:max(54px,calc(var(--bt)*3.17));--ctl:calc(var(--bar) - 10px)}
-.app.iphone[data-os=ios] .home .scroll{padding:calc(var(--st) + 2px) 0 calc(var(--ctl) + 24px + max(0px,var(--sb) - 8px));scroll-padding:calc(var(--st) + 12px) 0 calc(var(--ctl) + 24px + max(0px,var(--sb) - 8px))}
+.app.iphone[data-os=ios] .home .scroll{padding:calc(var(--st) + 10px) 0 calc(var(--ctl) + 24px + max(0px,var(--sb) - 8px));scroll-padding:calc(var(--st) + 20px) 0 calc(var(--ctl) + 24px + max(0px,var(--sb) - 8px))}
 /* A pull moves the list also when all of it is in sight, as every list on an iPhone */
 .app.iphone[data-os=ios] .home .rows{min-height:calc(100% + 1px)}
 .app.iphone[data-os=ios] .home:has(.net:not([hidden])) .rows{padding-bottom:calc(var(--bt)*1.6)}
+/* The system takes the colour behind the clock from here (site.js) */
+.app.iphone .strip{position:fixed;inset:0 0 auto;z-index:4;height:10px;background-color:var(--bg)}.app.iphone:has(>.photo) .strip{display:none}
 /* What is moved up fades before it comes to the clock, in the colour that lies behind the clock */
-.app.iphone .edge{position:absolute;inset:0 0 auto;z-index:3;height:calc(var(--st) + 12px);background:linear-gradient(var(--bg) calc(100% - 12px),transparent);pointer-events:none}
+.app.iphone .edge{position:absolute;inset:0 0 auto;z-index:3;height:calc(var(--st) + 22px);background:linear-gradient(var(--bg) calc(100% - 12px),transparent);pointer-events:none}
 .app.iphone .dock{position:absolute;inset:auto 0 0;z-index:3;display:flex;justify-content:flex-end;gap:8px;padding:20px 12px calc(10px + max(0px,var(--sb) - 8px));background:linear-gradient(transparent,color-mix(in srgb,var(--bg) 88%,transparent) 24px,var(--bg) 40px);font-size:var(--bt);pointer-events:none}.app.iphone .dock>*{pointer-events:auto}
 .app.iphone .dock .find{flex:1;padding:0;border-radius:calc(var(--ctl)/2);--fh:var(--ctl);--fr:calc(var(--ctl)/2)}.app.iphone .dock label{background:none}.app.iphone .dock .ib{width:var(--ctl);height:var(--ctl)}
 /* The name stands in the middle, and gives that up when it is long */
-.app.iphone[data-os=ios] .page.log>.bar:not(.top){display:grid;grid-template-columns:minmax(min-content,1fr) minmax(0,auto) minmax(0,1fr);column-gap:0;background:none;font-size:var(--bt);--l:calc(var(--bt)*1.06);--xs:max(11px,calc(var(--bt)*.765))}
+.app.iphone[data-os=ios] .page.log>.bar:not(.top){display:grid;grid-template-columns:minmax(min-content,1fr) minmax(0,auto) minmax(0,1fr);column-gap:0;min-height:calc(var(--bar) + 10px + var(--st));background:none;font-size:var(--bt);--l:calc(var(--bt)*1.06);--xs:max(11px,calc(var(--bt)*.765))}
 /* The strip behind the clock is not part of the page, and the system keeps it in one colour, that of the list. The
    conversation begins in that colour and turns into its own on the way down, so no line shows where the strip ends. */
 .app.iphone[data-os=ios] .log>.bar:before{content:"";position:absolute;inset:0 0 -8px;z-index:-1;pointer-events:none;background:linear-gradient(var(--bg) calc(100% - 46px),color-mix(in srgb,var(--bg) 94%,transparent) calc(100% - 37px),color-mix(in srgb,var(--bg) 72%,transparent) calc(100% - 27px),color-mix(in srgb,var(--bg) 34%,transparent) calc(100% - 14px),color-mix(in srgb,var(--bg) 10%,transparent) calc(100% - 6px),transparent)}
 /* The day stays below that, where it can be read */
-.app.iphone[data-os=ios] .day{top:calc(var(--bar) + 14px + var(--st))}
+.app.iphone[data-os=ios] .day{top:calc(var(--bar) + 18px + var(--st))}
+.app.iphone[data-os=ios] .log .bar~.scroll{padding-top:calc(var(--bar) + 14px + var(--st))}
 .app.iphone[data-os=ios] .log .cnt{font-size:.95em}.app.iphone[data-os=ios] .log [data-a=back][aria-label]{justify-self:start;margin-right:8px;height:var(--ctl);min-width:var(--ctl);border-radius:calc(var(--ctl)/2)}
 .app.iphone[data-os=ios] .who{grid-column:2;display:block;margin:0;height:var(--ctl);min-height:0;border-radius:calc(var(--ctl)/2);padding:0 calc(var(--ctl)*.41);text-align:center;line-height:1.2}.app.iphone[data-os=ios] .who :is(b,small){line-height:1.2}
 

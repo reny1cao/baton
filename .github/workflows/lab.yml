@@ -11,6 +11,7 @@ jobs:
       matrix:
         include:
           - { os: macos-latest, name: usual, phone: '' }
+          - { os: macos-latest, name: smallest, phone: iPhone-SE-3rd-generation }
           - { os: macos-latest, name: largest, phone: iPhone-17-Pro-Max }
           - { os: xcode-27, name: ios27, phone: '' }
     runs-on: ${{ matrix.os }}
