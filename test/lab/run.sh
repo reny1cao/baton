@@ -22,6 +22,7 @@ xcrun simctl spawn "$id" defaults write -g AppleLocale zh_CN
 xcrun simctl shutdown "$id"; boot
 xcrun simctl status_bar "$id" override --time 9:41 --batteryState charged --batteryLevel 100 --wifiBars 3 --cellularBars 4
 for i in 1 2 3 4 5 6; do xcrun simctl io "$id" screenshot $out/0-warm.png >/dev/null 2>&1 && break; sleep 5; done
+(while sleep 0.3; do [ -e $out/open.ask ] && { u=$(cat $out/open.ask); rm $out/open.ask; xcrun simctl openurl "$id" "$u"; }; done) >/dev/null 2>&1 &
 for try in 1 2 3; do
   TEST_RUNNER_OUT=$out xcodebuild test -project test/iphone/Phone.xcodeproj -scheme Phone -destination "id=$id" -derivedDataPath /tmp/built >$out/xcode.log 2>&1
   grep -q '^@@' $out/xcode.log && break

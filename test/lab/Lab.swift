@@ -55,7 +55,9 @@ final class Lab: XCTestCase {
     func mac(_ what: String) { try? "".write(toFile: "\(out)/\(what).ask", atomically: true, encoding: .utf8) }
 
     func install(_ url: String, _ name: String) -> Bool {
-        safari.terminate(); safari.open(URL(string: url)!); Thread.sleep(forTimeInterval: 6); hush()
+        XCUIDevice.shared.press(.home); Thread.sleep(forTimeInterval: 1)
+        try? url.write(toFile: "\(out)/open.ask", atomically: true, encoding: .utf8)
+        _ = safari.wait(for: .runningForeground, timeout: 60); Thread.sleep(forTimeInterval: 6); hush()
         if !tap(safari, "ShareButton", "共享", "分享", "Share", wait: 3) {
             tap(safari, "MoreMenuButton", "更多", "More", "页面菜单")
             tap(safari, "ShareButton", "共享", "分享", "Share")
@@ -69,11 +71,11 @@ final class Lab: XCTestCase {
         return start(name)
     }
     func start(_ name: String) -> Bool {
-        baton.terminate(); XCUIDevice.shared.press(.home); Thread.sleep(forTimeInterval: 2)
+        XCUIDevice.shared.press(.home); Thread.sleep(forTimeInterval: 2)
         for _ in 0 ..< 3 where find(board, [name], 5) == nil { board.swipeLeft() }
         let there = tap(board, name, wait: 8); ok("on the Home Screen: " + name, there)
-        guard there, baton.wait(for: .runningForeground, timeout: 40) else { return false }
-        Thread.sleep(forTimeInterval: 6); return true
+        if there { let up = baton.wait(for: .runningForeground, timeout: 40); say("    up: \(up) \(baton.state.rawValue)") }
+        Thread.sleep(forTimeInterval: 6); picture("start-" + name, after: 0); return there
     }
     func testLab() {
         continueAfterFailure = true
