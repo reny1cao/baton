@@ -224,7 +224,7 @@ const Baton = (root, host) => {
     put = () => begin($('.fresh') ?? $(`.m[data-id="${CSS.escape(id)}"]`)); put(); see(); return true
   }
   // How much of a conversation lies under its header, and how it is moved so that something stands right below that
-  const roof = () => os === 'ios' ? $('.log .bar').offsetHeight + 10 : 12
+  const roof = () => os === 'ios' ? $('.log .bar').offsetTop + $('.log .bar').offsetHeight + 10 : 12
   const begin = (e) => { const s = scroller(); s.scrollTop += e.getBoundingClientRect().top - s.getBoundingClientRect().top - roof() }
   const ghosts = () => `<div class="ghost">${[0, 1, 2, 3].map((i) => `<div class="m a ${i === 2 ? 'me' : ''}"><div class="b"><i></i><i></i></div></div>`).join('')}</div>`
   const names = (c) => new Intl.ListFormat(host.lang, { type: 'conjunction' }).format([t('You'), ...c.who.filter((u) => u !== me).map(nm)])
@@ -406,6 +406,14 @@ const Baton = (root, host) => {
 
   // ---- Going from page to page
   const quiet = () => wide || calm()
+  // An iPhone paints what is behind its clock like a wide box that is fixed at the top, and looks at it again only
+  // when that is another one. So a new one comes with every page of another colour, and whenever light and dark change.
+  const strip = (anew) => {
+    if (!iphone) return
+    const was = $('.strip'), wall = !wide && stack.at(-1).kind === 'c'
+    if (was && !anew && was.classList.contains('wall') === wall) return
+    was?.remove(); root.append(make(`<div class="strip ${wall ? 'wall' : ''}"></div>`))
+  }
   const leave = () => { const c = cur(); put = null; if (c) { mark = null; asked++ } }
   function go(kind, arg, o = {}) {
     shut?.(true)
@@ -413,7 +421,7 @@ const Baton = (root, host) => {
     leave(); all('.page.out').forEach((e) => e.remove()) // the one that still slides away must not be taken for the new one
     if (wide || kind === 'c') while (stack.length > 1 && (kind === 'c')) stack.pop().el.remove()
     const el = make(views[kind](arg, o.i)), under = stack.at(-1)
-    stack.push({ kind, arg, el }); root.append(el)
+    stack.push({ kind, arg, el }); root.append(el); strip()
     if (!o.still) host.push?.(kind, arg, o.i)
     if (!o.still && !quiet()) { el.classList.add('in'); under?.el.classList.add('away'); el.addEventListener('animationend', (e) => { if (e.target === el) { el.classList.remove('in'); under?.el.classList.remove('away'); cover() } }) } else cover()
     if (kind === 'c') enter(chats.get(arg), o)
@@ -426,7 +434,7 @@ const Baton = (root, host) => {
     if (shut) shut()
     if (stack.length < 2) return
     leave()
-    const top = stack.pop(), under = stack.at(-1); cover()
+    const top = stack.pop(), under = stack.at(-1); cover(); strip()
     if (still || quiet()) top.el.remove()
     else { top.el.classList.add('out'); under.el.classList.add('back'); const end = () => { top.el.remove(); under.el.classList.remove('back') }; top.el.addEventListener('animationend', (e) => e.target === top.el && end()); setTimeout(end, 700) }
     list(); if (under.kind === 'c' && chats.has(under.arg)) talk(chats.get(under.arg))
@@ -604,8 +612,9 @@ const Baton = (root, host) => {
   // ---- Start
   root.classList.add('app'); root.dataset.os = os; root.classList.toggle('iphone', iphone); root.classList.toggle('ampm', clock(0).length > 5); root.lang = host.lang
   root.append(make(home())); stack = [{ kind: 'home', el: $('.home') }]; stack[0].el.tabIndex = -1
+  strip(); matchMedia('(prefers-color-scheme:dark)').addEventListener('change', () => strip(true))
   new ResizeObserver(() => {
-    const w = root.clientWidth >= 760; if (w !== wide) { wide = w; root.classList.toggle('wide', w); cover(); list() }
+    const w = root.clientWidth >= 760; if (w !== wide) { wide = w; root.classList.toggle('wide', w); cover(); strip(); list() }
     const s = $('.say'); if (s && os === 'ios') s.parentNode.style.setProperty('--foot', s.offsetHeight + 4 + 'px')
     const box = $('.msgs'); if (box) snug(box)
     if (pin) bottom()

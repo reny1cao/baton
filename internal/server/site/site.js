@@ -331,12 +331,6 @@
   // Safari lays its keyboard over the page. An app on the Home Screen may also say that the window is smaller
   // then, so what counts is how much of it was seen before.
   const seenPart = window.visualViewport
-  // An iPhone paints what is behind its clock like a wide box that is fixed at the top, and looks at it again only
-  // when that is another one. So there is one, and a new one whenever light and dark change.
-  if (root.classList.contains('iphone')) {
-    const strip = () => { $('.strip', root)?.remove(); const e = document.createElement('div'); e.className = 'strip'; root.append(e) }
-    strip(); matchMedia('(prefers-color-scheme:dark)').addEventListener('change', strip)
-  }
   if (os === 'ios' && seenPart) {
     let wide = innerWidth, most = Math.max(innerHeight, seenPart.height)
     const fit = () => {
