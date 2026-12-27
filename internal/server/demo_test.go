@@ -17,7 +17,8 @@ import (
 //
 //	BATON_DEMO=7999 go test -timeout 0 -run TestDemo ./internal/server
 //
-// BATON_DEMO_ENGLISH=1 has it in English.
+// BATON_DEMO_ENGLISH=1 has it in English. BATON_DEMO_MANY=1 brings so many projects
+// that the list has to be scrolled.
 //
 // Then http://localhost:7999/demo/as/lin is that day, as Lin sees it, and the same
 // goes for dana, alex and mei. /demo/more brings a new question from Alex.
@@ -157,6 +158,15 @@ func TestDemo(t *testing.T) {
 			h.live.saw(c, u, clock("0 16:30").UTC().Format(time.RFC3339), true)
 		}
 		h.live.visited(u)
+	}
+	if os.Getenv("BATON_DEMO_MANY") != "" {
+		all := h.state.Rooms[1].Who
+		for i, name := range []string{"sysbuilder-github", "客服工单", "会员积分", "物流对接", "发票", "sysbuilder-github-enterprise-migration-2027", "小程序", "数据看板", "年终大促", "权限", "短信验证", "招聘页", "帮助中心", "支付宝接入", "库存同步", "退货流程", "英文站"} {
+			c, by := fmt.Sprintf("p/many-%02d", i), []string{"alex", "dana", "mei"}[i%3]
+			h.state.Rooms = append(h.state.Rooms, client.Room{ID: c, Name: name, Who: all})
+			who[c] = all
+			put(said{id: fmt.Sprintf("n-many%04d", i), c: c, f: by, ai: i%2 == 0, at: fmt.Sprintf("1 %d:%02d", 15-i/2, 59-i), x: []string{"第一版放上去了，明天一起看。", "测试都过了，等你有空合并。", "这周先不动它，下周再说。"}[i%3], open: i%5 == 0}, wire.Envelope{})
+		}
 	}
 	n := 0
 	cookies := map[string]string{}
