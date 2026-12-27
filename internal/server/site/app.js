@@ -120,6 +120,7 @@ const Baton = (root, host) => {
     const c = cur(), there = $('.log .cnt'), n = count() - (c && loud(c) ? c.nw.length : 0); if (there) there.textContent = n > 99 ? '99+' : n || ''
     if (q) return again?.()
     const before = phone ? null : new Map(all('.row', box).map((e) => [e.dataset.id, e.offsetTop]))
+    if (os === 'ios') $('.home .find').hidden = !cs.length // nothing to find
     const h = hello(), alone = !cs.some((c) => c.k === 'person')
     patch(box, [...(h ? [['hello', h]] : []), ...cs.map((c) => [c.id, row(c)]), ...(alone ? [['alone', `<div class="none part"><b>${t('It’s only you here so far')}</b><span>${t('Once a colleague joins, you can write to each other and hand work over here.')}</span>${host.invites === false ? '' : `<button class="btn" data-a="page" data-id="invite">${t('Invite someone')}</button>`}</div>`]] : [])])
     before?.forEach((y, id) => { const e = all('.row', box).find((e) => e.dataset.id === id), d = y - e?.offsetTop; if (d && !calm()) e.animate?.([{ transform: `translateY(${d}px)` }, { transform: 'none' }], { duration: 220, easing: 'cubic-bezier(.2,0,0,1)' }) })
@@ -127,7 +128,7 @@ const Baton = (root, host) => {
   const home = () => {
     const clear = `<button class="ib ${os === 'ios' ? 'glass' : ''}" data-a="clear" aria-label="${t('Clear')}" hidden>${icon.x}</button>`, find = `<div class="find ${os === 'ios' ? 'glass' : ''}"><label>${icon.find}<input type="search" placeholder="${t('Search')}" aria-label="${t('Search')}" enterkeyhint="search" autocomplete="off">${os === 'ios' ? '' : clear}</label></div>`, more = `<button class="ib ${os === 'ios' ? 'glass' : ''}" data-a="more" aria-label="${t('More')}" aria-haspopup="menu">${icon.more}</button>`, net = `<p class="net" role="status" hidden>${icon.off}<span></span></p>`
     // On an iPhone nothing stands above the conversations, and what one presses lies where the thumb is
-    if (os === 'ios') return `<section class="page home" aria-label="Baton"><h1 class="sr">Baton</h1><div class="edge"></div><div class="scroll">${net}<div class="rows"></div></div><footer class="dock">${find}${more}${clear}</footer></section>`
+    if (os === 'ios') return `<section class="page home" aria-label="Baton"><h1 class="sr">Baton</h1><div class="edge"></div><div class="scroll"><div class="rows"></div></div><footer class="dock">${net}${find}${more}${clear}</footer></section>`
     return `<section class="page home" aria-label="Baton"><header class="bar top">${phone ? `<h1>Baton</h1>${more}` : find + more}</header>${phone ? '' : net}<div class="scroll">${phone ? find + net : ''}<div class="rows"></div></div></section>`
   }
 
@@ -139,12 +140,15 @@ const Baton = (root, host) => {
     if (lead && whole.test(s[i - lead.length - 1])) lead = lead.replace(/^[\p{Script=Latin}\d]+/u, '')
     return i < 0 ? esc(s) : (i > 12 ? '…' + esc(lead) : esc(s.slice(0, i))) + `<mark>${esc(s.slice(i, i + q.length))}</mark>` + esc(s.slice(i + q.length))
   }
-  let asked = 0, again = null
+  let asked = 0, again = null, from = null
   // On an iPhone the way out of the search takes the place of what one does not need meanwhile
-  const seeking = () => { const i = $('.home input'), on = !!i.value || os === 'ios' && document.activeElement === i; $('.home [data-a=clear]').hidden = !on; if (os === 'ios') $('.home [data-a=more]').hidden = on }
+  const seeking = () => { const i = $('.home input'), x = $('.home [data-a=clear]'), on = !!i.value || os === 'ios' && [i, x].includes(document.activeElement); x.hidden = !on; if (os === 'ios') $('.home [data-a=more]').hidden = on }
   async function search() {
     const input = $('.home input'), q = input.value.trim(), box = $('.home .rows'), mineNow = ++asked
     seeking()
+    // The field does not move with the list there, so a search can begin anywhere in it. What is found is read from
+    // the top, and afterwards the list is where it was.
+    if (os === 'ios') { const s = $('.home .scroll'); if (q && !from) from = { y: s.scrollTop }; if (q && from.q !== q) s.scrollTop = 0; if (q) from.q = q; else if (from) { const { y } = from; from = null; box.replaceChildren(); list(); s.scrollTop = y; return } }
     if (!q) { box.replaceChildren(); return list() }
     const cs = [...chats.values()].filter((c) => c.n.toLowerCase().includes(q.toLowerCase()))
     const draw = (all, off, hits = all?.map((m) => msgs.get(m.id) ?? m).filter((m) => !m.gone)) => patch(box, [
@@ -524,7 +528,7 @@ const Baton = (root, host) => {
     low: () => { const to = cur().named?.[0]; if (to) return jump(to); pin = true; mark = null; put = null; bottom(true) },
     more: (e) => menu([...(Object.keys(people).length > 1 ? [['page', icon.group, t('New project'), 'project']] : []), ...(host.invites === false ? [] : [['page', icon.invite, t('Invite someone'), 'invite']]), ['page', phone ? icon.desk : icon.phone, phone ? t('Add a computer') : t('Add a phone'), 'device'], ...(host.start ? [['start', icon.star, t('Connect the AI on this computer')]] : []), ...(host.about ? [['page', icon.team, t('People and devices'), 'team']] : [])], e),
     page: (e) => { shut?.(true); go(e.dataset.id, e.dataset.of) }, start: () => host.start(), later: () => { host.hello().later(); list() }, hello: async (e) => { e.disabled = true; await host.hello().go(); e.disabled = false },
-    clear: () => { const i = $('.home input'); i.value = ''; if (os === 'ios') i.blur(); else i.focus(); search() },
+    clear: () => { const i = $('.home input'); i.value = ''; (os === 'ios' ? $('.home') : i).focus({ preventScroll: true }); search() },
     jump: (e) => jump(e.dataset.id), menu: (e) => about(e.dataset.id, os === 'mac' || os === 'win' ? e : $('.b', e.parentNode)),
     unfold: (e) => { pin = false; put = null; msgs.get(e.dataset.id).wide = true; talk(cur()) },
     reply: (e) => { shut(true); cite(e.dataset.id) }, nore: () => { delete draft().re; delete draft().q; jot(); above(); $('.say textarea').focus() },
@@ -558,7 +562,7 @@ const Baton = (root, host) => {
   root.addEventListener('dragleave', (ev) => { if (!ev.relatedTarget || !root.contains(ev.relatedTarget)) $('.over')?.remove() })
   root.addEventListener('drop', (ev) => { $('.over')?.remove(); if (!cur() || !ev.dataTransfer.files.length) return; ev.preventDefault(); add(ev.dataTransfer.files) })
   // A finger on the way out takes the keyboard away first, and the way out has to be there until the finger is up
-  if (os === 'ios') { root.addEventListener('focusin', (ev) => { if (ev.target.type === 'search') seeking() }); root.addEventListener('focusout', (ev) => { if (ev.target.type === 'search') setTimeout(seeking, 300) }) }
+  if (os === 'ios') { root.addEventListener('focusin', (ev) => { if (ev.target.type === 'search') seeking() }); root.addEventListener('focusout', (ev) => { if (ev.target.type === 'search' || ev.target.dataset.a === 'clear') setTimeout(seeking, 300) }) }
   root.addEventListener('scroll', (ev) => { const s = ev.target; if (s !== scroller()) return; see(); const c = cur(); if (s.scrollTop < 300 && c.more && c.asked && !c.filling) older(c) }, true)
   // A picture has come that nobody knew the size of. Until somebody moves, a conversation stays where it was opened.
   for (const e of ['load', 'error']) root.addEventListener(e, (ev) => { if (!ev.target.closest?.('.msgs')) return; if (put) put(); else if (pin) bottom(); see() }, true)
@@ -566,7 +570,7 @@ const Baton = (root, host) => {
   root.addEventListener('keydown', (ev) => {
     if (ev.isComposing || ev.keyCode === 229) return
     const k = shut && ev.key === 'Tab' ? (ev.shiftKey ? 'ArrowUp' : 'ArrowDown') : ev.key, e = ev.target, box = e.closest('.menu,.rows'), names = $('.up [role=option]')
-    if (k === 'Escape') { ev.preventDefault(); if (shut) shut(); else if (names) { $('.over2').innerHTML = '' } else if (cur() && draft().re) act.nore(); else if (e.type === 'search' && e.value) act.clear(); else if (stack.length > (wide ? 2 : 1)) back(); else host.hide?.(); return }
+    if (k === 'Escape') { ev.preventDefault(); if (shut) shut(); else if (names) { $('.over2').innerHTML = '' } else if (cur() && draft().re) act.nore(); else if (e.type === 'search' && (e.value || os === 'ios')) act.clear(); else if (stack.length > (wide ? 2 : 1)) back(); else host.hide?.(); return }
     if ((ev.metaKey || ev.ctrlKey) && ['f', 'k'].includes(k)) { ev.preventDefault(); if (stack.length > 1 && !wide) back(); $('.home input').focus(); return }
     if (names && e.matches('textarea')) { const n = all('.up [role=option]').length; if (k === 'ArrowDown' || k === 'ArrowUp') { ev.preventDefault(); picked = (picked + (k === 'ArrowDown' ? 1 : n - 1)) % n; above(); return } if (k === 'Enter' || k === 'Tab') { ev.preventDefault(); act.name(all('.up [role=option]')[picked]); return } }
     if (k === 'Enter' && e.matches('.say textarea') && !ev.shiftKey && !phone) { ev.preventDefault(); submit(); return }
