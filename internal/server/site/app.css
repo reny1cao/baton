@@ -62,6 +62,9 @@ font:400 var(--t)/var(--lh) var(--font);color:var(--ink);background:var(--bg);po
 .app .find input{flex:1;border:0;background:none;color:var(--ink);height:100%;padding:0;-webkit-appearance:none;appearance:none}.app .find input::-webkit-search-cancel-button{display:none}
 .app .find ::placeholder,.app .say ::placeholder,.app .line::placeholder{color:var(--soft);opacity:1}
 .app .find .i{width:18px;height:18px}.app .find .ib{width:28px;height:28px;margin-right:-8px}
+.app[data-os=ios] .top{position:absolute;inset:0 0 auto;padding-inline:var(--pad);justify-content:flex-end;background:linear-gradient(var(--bg) 70%,transparent)}.app[data-os=ios] .top h1{position:absolute;left:0;right:0;bottom:0;height:var(--bar);line-height:var(--bar);padding:0;font-size:var(--l);font-weight:600;letter-spacing:0;text-align:center;opacity:0;transition:opacity .18s;pointer-events:none}.app[data-os=ios] .top.slid h1{opacity:1}
+.app .big{padding:2px var(--pad) 0;font-size:calc(var(--t)*1.94);line-height:1.2;font-weight:700;letter-spacing:-.02em}
+.app[data-os=ios] .find{--fh:40px;--fr:20px}
 .app:is([data-os=mac],[data-os=win]) .top{gap:6px;padding-inline:10px 8px}.app:is([data-os=mac],[data-os=win]) .top .find{flex:1;padding:0;--fh:30px;--fr:8px}.app:is([data-os=mac],[data-os=win]) .find label{padding:0 10px;gap:6px}.app:is([data-os=mac],[data-os=win]) .find .i{width:15px;height:15px}
 .app[data-os=win] .top .find{--fh:32px;--fr:4px}.app[data-os=win] .find label{background:var(--raise);box-shadow:inset 0 0 0 1px var(--hair),inset 0 -1px 0 #0000004d}.app[data-os=win] .find label:focus-within{box-shadow:inset 0 0 0 1px var(--hair),inset 0 -2px 0 var(--tint)}
 .app .find input:focus-visible{outline:0}.app[data-os=mac] .find label:focus-within{box-shadow:0 0 0 3px color-mix(in srgb,var(--tint) 40%,transparent)}
@@ -78,28 +81,34 @@ font:400 var(--t)/var(--lh) var(--font);color:var(--ink);background:var(--bg);po
 /* iPhone: the bar is glass over the messages */
 .app[data-os=ios] .page>.bar:not(.top){position:absolute;inset:0 0 auto;padding-inline:12px;gap:8px;box-shadow:none;background:linear-gradient(var(--under,var(--bg)) 72%,transparent);min-height:calc(var(--bar) + 6px + var(--st))}
 .app[data-os=ios] .page.photo{--under:#000}
+/* In a conversation the messages pass under it and fade towards the top */
+.app[data-os=ios] .page.log>.bar{background:linear-gradient(var(--wall) calc(var(--st) + 6px),color-mix(in srgb,var(--wall) 88%,transparent) calc(var(--st) + 26px),color-mix(in srgb,var(--wall) 55%,transparent) calc(var(--st) + 46px),transparent)}
 .app[data-os=ios] .glass{background:color-mix(in srgb,var(--raise) 86%,transparent);-webkit-backdrop-filter:blur(20px) saturate(1.8);backdrop-filter:blur(20px) saturate(1.8);box-shadow:0 0 0 .5px var(--line),0 4px 18px #00000014,inset 0 .5px 0 #ffffff59}
 @media (prefers-color-scheme:dark){.app[data-os=ios] .glass{box-shadow:0 0 0 .5px var(--line),0 4px 18px #00000059,inset 0 .5px 0 #ffffff1f}}
+.app[data-os=ios] .who{flex:0 1 auto;height:calc(var(--bar) - 10px);min-height:0;border-radius:calc(var(--bar)/2 - 5px);padding:0 16px 0 5px;margin-right:auto;line-height:1.2}.app[data-os=ios] .who .av{--av:34px}.app[data-os=ios] .who b{line-height:1.2}.app[data-os=ios] .who small{line-height:1.15}
 .app[data-os=ios] .bar h2{flex:1;text-align:center;padding:0 calc(var(--tap) + 8px) 0 0}.app[data-os=ios] .bar h2:has(+.ib){padding:0 8px}
 .app[data-os=ios] .bar~.scroll{padding-top:calc(var(--bar) + 10px + var(--st))}
+.app[data-os=ios] .top~.scroll{padding-top:calc(var(--bar) + var(--st))}
 /* iPhone, the list and a conversation: nothing is above the messages that is not needed there. The bars grow with
    the person's letters only as far as the system's own do. */
-.app[data-os=ios] :is(.home,.log){--bt:min(var(--t),23px);--bar:max(54px,calc(var(--bt)*3.17));--ctl:calc(var(--bar) - 10px)}
-.app[data-os=ios] .home .scroll{padding:calc(var(--st) + 2px) 0 calc(var(--ctl) + 24px + max(0px,var(--sb) - 8px));scroll-padding:calc(var(--st) + 12px) 0 calc(var(--ctl) + 24px + max(0px,var(--sb) - 8px))}
+.app.iphone[data-os=ios] :is(.home,.log){--bt:min(var(--t),23px);--bar:max(54px,calc(var(--bt)*3.17));--ctl:calc(var(--bar) - 10px)}
+.app.iphone[data-os=ios] .home .scroll{padding:calc(var(--st) + 2px) 0 calc(var(--ctl) + 24px + max(0px,var(--sb) - 8px));scroll-padding:calc(var(--st) + 12px) 0 calc(var(--ctl) + 24px + max(0px,var(--sb) - 8px))}
 /* A pull moves the list also when all of it is in sight, as every list on an iPhone */
-.app[data-os=ios] .home .rows{min-height:calc(100% + 1px)}
-.app[data-os=ios] .home:has(.net:not([hidden])) .rows{padding-bottom:calc(var(--bt)*1.6)}
+.app.iphone[data-os=ios] .home .rows{min-height:calc(100% + 1px)}
+.app.iphone[data-os=ios] .home:has(.net:not([hidden])) .rows{padding-bottom:calc(var(--bt)*1.6)}
 /* What is moved up fades before it comes to the clock, in the colour that lies behind the clock */
-.app .edge{position:absolute;inset:0 0 auto;z-index:3;height:calc(var(--st) + 12px);background:linear-gradient(var(--bg) calc(100% - 12px),transparent);pointer-events:none}
-.app .dock{position:absolute;inset:auto 0 0;z-index:3;display:flex;justify-content:flex-end;gap:8px;padding:20px 12px calc(10px + max(0px,var(--sb) - 8px));background:linear-gradient(transparent,color-mix(in srgb,var(--bg) 88%,transparent) 24px,var(--bg) 40px);font-size:var(--bt);pointer-events:none}.app .dock>*{pointer-events:auto}
-.app .dock .find{flex:1;padding:0;border-radius:calc(var(--ctl)/2);--fh:var(--ctl);--fr:calc(var(--ctl)/2)}.app .dock label{background:none}.app .dock .ib{width:var(--ctl);height:var(--ctl)}
+.app.iphone .edge{position:absolute;inset:0 0 auto;z-index:3;height:calc(var(--st) + 12px);background:linear-gradient(var(--bg) calc(100% - 12px),transparent);pointer-events:none}
+.app.iphone .dock{position:absolute;inset:auto 0 0;z-index:3;display:flex;justify-content:flex-end;gap:8px;padding:20px 12px calc(10px + max(0px,var(--sb) - 8px));background:linear-gradient(transparent,color-mix(in srgb,var(--bg) 88%,transparent) 24px,var(--bg) 40px);font-size:var(--bt);pointer-events:none}.app.iphone .dock>*{pointer-events:auto}
+.app.iphone .dock .find{flex:1;padding:0;border-radius:calc(var(--ctl)/2);--fh:var(--ctl);--fr:calc(var(--ctl)/2)}.app.iphone .dock label{background:none}.app.iphone .dock .ib{width:var(--ctl);height:var(--ctl)}
 /* The name stands in the middle, and gives that up when it is long */
-.app[data-os=ios] .page.log>.bar:not(.top){display:grid;grid-template-columns:minmax(min-content,1fr) minmax(0,auto) minmax(0,1fr);column-gap:0;background:none;font-size:var(--bt);--l:calc(var(--bt)*1.06);--xs:max(11px,calc(var(--bt)*.765))}
+.app.iphone[data-os=ios] .page.log>.bar:not(.top){display:grid;grid-template-columns:minmax(min-content,1fr) minmax(0,auto) minmax(0,1fr);column-gap:0;background:none;font-size:var(--bt);--l:calc(var(--bt)*1.06);--xs:max(11px,calc(var(--bt)*.765))}
 /* The strip behind the clock is not part of the page, and the system keeps it in one colour, that of the list. The
    conversation begins in that colour and turns into its own on the way down, so no line shows where the strip ends. */
-.app[data-os=ios] .log>.bar:before{content:"";position:absolute;inset:0 0 -28px;z-index:-1;pointer-events:none;background:linear-gradient(var(--bg) calc(100% - 52px),color-mix(in srgb,var(--bg) 94%,transparent) calc(100% - 42px),color-mix(in srgb,var(--bg) 72%,transparent) calc(100% - 30px),color-mix(in srgb,var(--bg) 34%,transparent) calc(100% - 16px),color-mix(in srgb,var(--bg) 10%,transparent) calc(100% - 7px),transparent)}
-.app[data-os=ios] .log .cnt{font-size:.95em}.app[data-os=ios] .log [data-a=back][aria-label]{justify-self:start;margin-right:8px;height:var(--ctl);min-width:var(--ctl);border-radius:calc(var(--ctl)/2)}
-.app[data-os=ios] .who{grid-column:2;display:block;height:var(--ctl);min-height:0;border-radius:calc(var(--ctl)/2);padding:0 calc(var(--ctl)*.41);text-align:center;line-height:1.2}.app[data-os=ios] .who :is(b,small){line-height:1.2}
+.app.iphone[data-os=ios] .log>.bar:before{content:"";position:absolute;inset:0 0 -8px;z-index:-1;pointer-events:none;background:linear-gradient(var(--bg) calc(100% - 46px),color-mix(in srgb,var(--bg) 94%,transparent) calc(100% - 37px),color-mix(in srgb,var(--bg) 72%,transparent) calc(100% - 27px),color-mix(in srgb,var(--bg) 34%,transparent) calc(100% - 14px),color-mix(in srgb,var(--bg) 10%,transparent) calc(100% - 6px),transparent)}
+/* The day stays below that, where it can be read */
+.app.iphone[data-os=ios] .day{top:calc(var(--bar) + 14px + var(--st))}
+.app.iphone[data-os=ios] .log .cnt{font-size:.95em}.app.iphone[data-os=ios] .log [data-a=back][aria-label]{justify-self:start;margin-right:8px;height:var(--ctl);min-width:var(--ctl);border-radius:calc(var(--ctl)/2)}
+.app.iphone[data-os=ios] .who{grid-column:2;display:block;margin:0;height:var(--ctl);min-height:0;border-radius:calc(var(--ctl)/2);padding:0 calc(var(--ctl)*.41);text-align:center;line-height:1.2}.app.iphone[data-os=ios] .who :is(b,small){line-height:1.2}
 
 .app .scroll{flex:1;overflow:hidden auto;overscroll-behavior:contain;position:relative;-webkit-overflow-scrolling:touch}
 .app .home .scroll{padding-bottom:calc(12px + var(--sb))}
@@ -204,7 +213,8 @@ font:400 var(--t)/var(--lh) var(--font);color:var(--ink);background:var(--bg);po
 
 /* ---- States */
 .app .net{flex:none;display:flex;align-items:center;justify-content:center;gap:7px;min-height:30px;padding:4px var(--pad);font-size:var(--s);color:var(--soft);background:var(--fill)}.app .net .i{width:15px;height:15px}
-.app[data-os=ios] .home .net{position:absolute;bottom:calc(100% - 14px);left:50%;transform:translateX(-50%);min-height:0;padding:4px 11px;border-radius:calc(var(--bt)*.85);font-size:max(11px,calc(var(--bt)*.765));white-space:nowrap;background:color-mix(in srgb,var(--raise) 92%,transparent);box-shadow:0 0 0 .5px var(--line),0 2px 10px #00000014}
+.app[data-os=ios] .page.log .net:not(.sr){position:relative;z-index:2;margin-top:calc(var(--bar) + 8px + var(--st));background:none}
+.app.iphone[data-os=ios] .home .net{position:absolute;bottom:calc(100% - 14px);left:50%;transform:translateX(-50%);min-height:0;padding:4px 11px;border-radius:calc(var(--bt)*.85);font-size:max(11px,calc(var(--bt)*.765));white-space:nowrap;background:color-mix(in srgb,var(--raise) 92%,transparent);box-shadow:0 0 0 .5px var(--line),0 2px 10px #00000014}
 .app .none{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;min-height:100%;padding:32px 36px;text-align:center;color:var(--soft);font-size:var(--s)}.app .none.part{min-height:250px}.app .msgs .none.part{flex:none;min-height:0;padding-block:18px 26px}.app .none b{color:var(--ink);font-size:var(--l);font-weight:600}.app .none .btn{margin-top:14px}.app .none .av{--av:64px;margin-bottom:10px}
 .app .ghost{flex:1;display:flex;flex-direction:column;justify-content:flex-end}.app .ghost .b{width:58%}.app .ghost .m:nth-child(2) .b{width:74%}.app .ghost .m:nth-child(3) .b{width:40%}.app .ghost .m:nth-child(4) .b{width:66%}.app .ghost i{margin:6px 0;width:92%}.app .ghost i+i{width:60%}
 .app .ghost .av,.app .ghost i{background:var(--fill);animation:wait 1.4s ease-in-out infinite alternate}.app .ghost i{display:block;height:.72em;border-radius:5px}@keyframes wait{to{opacity:.45}}

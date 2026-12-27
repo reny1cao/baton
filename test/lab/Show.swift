@@ -112,7 +112,7 @@ final class Show: XCTestCase {
             if let f = Optional(baton.searchFields.firstMatch), f.waitForExistence(timeout: 5) {
                 f.tap(); picture(name + "-3search", after: 1.5); baton.typeText("sys"); picture(name + "-4found", after: 2)
                 write(name + "-found", baton)
-                tap(baton, "清除", "Clear"); Thread.sleep(forTimeInterval: 1); if name == "New" { tap(baton, "清除", "Clear") }; Thread.sleep(forTimeInterval: 1)
+                tap(baton, "清除", "Clear"); picture(name + "-4cleared", after: 1); if name == "New" { tap(baton, "清除", "Clear") }; Thread.sleep(forTimeInterval: 1)
                 if name == "Old" { tap(baton, "完成", "Done", wait: 2) }
                 picture(name + "-5left")
             }

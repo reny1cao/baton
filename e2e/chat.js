@@ -18,6 +18,7 @@ run(async () => {
   await lin.locator('.home input').fill('导出'); await until('it finds', () => lin.locator('.rows mark').first().isVisible())
   await lin.locator('[data-a=clear]').tap(); await until('another word can be written at once', () => lin.evaluate(() => document.activeElement.type === 'search' && !document.activeElement.value))
   await lin.locator('[data-a=clear]').tap(); await until('and out of it all is as before', async () => await lin.locator('.rows .row').count() === 5 && await lin.locator('.home [data-a=more]').isVisible() && await lin.evaluate(() => document.activeElement.type !== 'search'))
+  await lin.locator('.home input').fill('导出'); await lin.locator('.home input').blur(); await lin.locator('[data-a=clear]').tap(); await until('one who does not write is out of it at once', () => lin.locator('.home [data-a=more]').isVisible())
   await row(lin, PAY).click(); await lin.waitForTimeout(600)
   ok('it opens where the new begins', await lin.locator('.fresh').isVisible())
   ok('the address is the conversation', lin.url() === HOST + '/c/p/jie-zhang')

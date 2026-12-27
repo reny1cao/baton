@@ -4,7 +4,7 @@
 // arrived or was seen.
 'use strict'
 const Baton = (root, host) => {
-  const { os, me, t } = host, phone = os === 'ios' || os === 'android'
+  const { os, me, t } = host, phone = os === 'ios' || os === 'android', iphone = os === 'ios' && Math.min(screen.width, screen.height) < 600 // not an iPad
   const people = {}, chats = new Map(), msgs = new Map(), log = new Map(), found = new Map(), write = {}
   let stack = [], off = false, wide = false, mark = null, pin = true, put = null, wrote = 0, typedAt = -1e9
 
@@ -120,16 +120,16 @@ const Baton = (root, host) => {
     const c = cur(), there = $('.log .cnt'), n = count() - (c && loud(c) ? c.nw.length : 0); if (there) there.textContent = n > 99 ? '99+' : n || ''
     if (q) return again?.()
     const before = phone ? null : new Map(all('.row', box).map((e) => [e.dataset.id, e.offsetTop]))
-    if (os === 'ios') $('.home .find').hidden = !cs.length // nothing to find
+    if (iphone) $('.home .find').hidden = !cs.length // nothing to find
     const h = hello(), alone = !cs.some((c) => c.k === 'person')
     patch(box, [...(h ? [['hello', h]] : []), ...cs.map((c) => [c.id, row(c)]), ...(alone ? [['alone', `<div class="none part"><b>${t('It’s only you here so far')}</b><span>${t('Once a colleague joins, you can write to each other and hand work over here.')}</span>${host.invites === false ? '' : `<button class="btn" data-a="page" data-id="invite">${t('Invite someone')}</button>`}</div>`]] : [])])
     before?.forEach((y, id) => { const e = all('.row', box).find((e) => e.dataset.id === id), d = y - e?.offsetTop; if (d && !calm()) e.animate?.([{ transform: `translateY(${d}px)` }, { transform: 'none' }], { duration: 220, easing: 'cubic-bezier(.2,0,0,1)' }) })
   }
   const home = () => {
-    const clear = `<button class="ib ${os === 'ios' ? 'glass' : ''}" data-a="clear" aria-label="${t('Clear')}" hidden>${icon.x}</button>`, find = `<div class="find ${os === 'ios' ? 'glass' : ''}"><label>${icon.find}<input type="search" placeholder="${t('Search')}" aria-label="${t('Search')}" enterkeyhint="search" autocomplete="off">${os === 'ios' ? '' : clear}</label></div>`, more = `<button class="ib ${os === 'ios' ? 'glass' : ''}" data-a="more" aria-label="${t('More')}" aria-haspopup="menu">${icon.more}</button>`, net = `<p class="net" role="status" hidden>${icon.off}<span></span></p>`
+    const clear = `<button class="ib ${iphone ? 'glass' : ''}" data-a="clear" aria-label="${t('Clear')}" hidden>${icon.x}</button>`, find = `<div class="find ${iphone ? 'glass' : ''}"><label>${icon.find}<input type="search" placeholder="${t('Search')}" aria-label="${t('Search')}" enterkeyhint="search" autocomplete="off">${iphone ? '' : clear}</label></div>`, more = `<button class="ib ${os === 'ios' ? 'glass' : ''}" data-a="more" aria-label="${t('More')}" aria-haspopup="menu">${icon.more}</button>`, net = `<p class="net" role="status" hidden>${icon.off}<span></span></p>`
     // On an iPhone nothing stands above the conversations, and what one presses lies where the thumb is
-    if (os === 'ios') return `<section class="page home" aria-label="Baton"><h1 class="sr">Baton</h1><div class="edge"></div><div class="scroll"><div class="rows"></div></div><footer class="dock">${net}${find}${more}${clear}</footer></section>`
-    return `<section class="page home" aria-label="Baton"><header class="bar top">${phone ? `<h1>Baton</h1>${more}` : find + more}</header>${phone ? '' : net}<div class="scroll">${phone ? find + net : ''}<div class="rows"></div></div></section>`
+    if (iphone) return `<section class="page home" aria-label="Baton"><h1 class="sr">Baton</h1><div class="edge"></div><div class="scroll"><div class="rows"></div></div><footer class="dock">${net}${find}${more}${clear}</footer></section>`
+    return `<section class="page home" aria-label="Baton"><header class="bar top">${phone ? `<h1>Baton</h1>${more}` : find + more}</header>${phone ? '' : net}<div class="scroll">${phone ? `${os === 'ios' ? '<h1 class="big">Baton</h1>' : ''}${find}${net}` : ''}<div class="rows"></div></div></section>`
   }
 
   // ---- Search
@@ -140,15 +140,15 @@ const Baton = (root, host) => {
     if (lead && whole.test(s[i - lead.length - 1])) lead = lead.replace(/^[\p{Script=Latin}\d]+/u, '')
     return i < 0 ? esc(s) : (i > 12 ? '…' + esc(lead) : esc(s.slice(0, i))) + `<mark>${esc(s.slice(i, i + q.length))}</mark>` + esc(s.slice(i + q.length))
   }
-  let asked = 0, again = null, from = null
+  let asked = 0, again = null, from = null, writing = false
   // On an iPhone the way out of the search takes the place of what one does not need meanwhile
-  const seeking = () => { const i = $('.home input'), x = $('.home [data-a=clear]'), on = !!i.value || os === 'ios' && [i, x].includes(document.activeElement); x.hidden = !on; if (os === 'ios') $('.home [data-a=more]').hidden = on }
+  const seeking = () => { const i = $('.home input'), x = $('.home [data-a=clear]'), on = !!i.value || iphone && [i, x].includes(document.activeElement); x.hidden = !on; if (iphone) $('.home [data-a=more]').hidden = on }
   async function search() {
     const input = $('.home input'), q = input.value.trim(), box = $('.home .rows'), mineNow = ++asked
     seeking()
     // The field does not move with the list there, so a search can begin anywhere in it. What is found is read from
     // the top, and afterwards the list is where it was.
-    if (os === 'ios') { const s = $('.home .scroll'); if (q && !from) from = { y: s.scrollTop }; if (q && from.q !== q) s.scrollTop = 0; if (q) from.q = q; else if (from) { const { y } = from; from = null; box.replaceChildren(); list(); s.scrollTop = y; return } }
+    if (iphone) { const s = $('.home .scroll'); if (q && !from) from = { y: s.scrollTop }; if (q && from.q !== q) s.scrollTop = 0; if (q) from.q = q; else if (from) { const { y } = from; from = null; box.replaceChildren(); list(); s.scrollTop = y; return } }
     if (!q) { box.replaceChildren(); return list() }
     const cs = [...chats.values()].filter((c) => c.n.toLowerCase().includes(q.toLowerCase()))
     const draw = (all, off, hits = all?.map((m) => msgs.get(m.id) ?? m).filter((m) => !m.gone)) => patch(box, [
@@ -212,7 +212,7 @@ const Baton = (root, host) => {
     if (l.length && c.shut) days.push(['shut', `<p class="ended">${t('%s is not here any more.', esc(new Intl.ListFormat(host.lang).format(c.left ?? [c.n])))}</p>`])
     if (!l.length) days.push(['none', c.waiting ? ghosts() : `<div class="none">${face(c)}<b>${esc(c.n)}</b><span>${c.shut ? t('%s is not here any more.', esc(c.n)) : c.k === 'group' ? t('%s can see everything here.', esc(names(c))) : t('Only the two of you see what is written here.')}</span></div>`])
     patch(box, days); snug(box); $('.log .say').hidden = !!c.shut
-    cut($('.log .net')); if (os === 'ios') head(c) // there the name says it
+    cut($('.log .net')); if (iphone) head(c) // there the name says it
     if (pin) { bottom(); if (early(c)) return }
     if (!still) see()
   }
@@ -244,8 +244,8 @@ const Baton = (root, host) => {
     todo.forEach((x, i) => { const [w, was] = widths[i]; if (w > 0 && w < was - 1) x.style.width = Math.ceil(w) + 1 + 'px' })
   }
   // Who reads what is written here. An iPhone has no room for many names, and nobody needs to be told of themselves.
-  const others = (c) => { const l = c.who.filter((u) => u !== me).map(nm); return os !== 'ios' || !l.length ? l.concat(t('You')).join(t(', ')) : l.length > 3 ? t('%d people', c.who.length) : l.join(t(', ')) }
-  const conversation = (c) => `<section class="page log" aria-label="${esc(c.n)}"><header class="bar"><button class="ib glass" data-a="back" aria-label="${t('Back')}">${icon.back}<span class="cnt"></span></button><button class="who glass" data-a="page" data-id="info" data-of="${esc(c.id)}">${os === 'ios' ? '' : face(c)}<span><b class="cut">${esc(c.n)}</b>${os === 'ios' && off ? `<small class="cut">${why()}</small>` : c.k === 'group' ? `<small class="cut">${esc(others(c))}</small>` : ''}</span></button></header><p class="net ${os === 'ios' ? 'sr' : ''}" role="status" hidden>${icon.off}<span></span></p><div class="scroll" tabindex="-1"><div class="msgs" role="log" aria-label="${t('Messages')}"></div></div><footer class="say"${c.shut ? ' hidden' : ''}><button class="low" data-a="low" aria-label="${t('To the newest')}" hidden>${icon.down}<span class="n" hidden></span></button><div class="over2"></div><form><button type="button" class="ib add ${os === 'ios' ? 'glass' : ''}" data-a="attach" aria-label="${t('Add a photo or file')}">${icon.add}</button><div class="tx ${os === 'ios' ? 'glass' : ''}" data-a="write"><div class="with"></div><textarea rows="1" placeholder="${t('Message')}" aria-label="${t('Message')}" enterkeyhint="${phone ? 'enter' : 'send'}"></textarea></div><button class="send" aria-label="${t('Send')}" disabled>${icon.send}</button></form><input type="file" multiple hidden></footer></section>`
+  const others = (c) => { const l = c.who.filter((u) => u !== me).map(nm); return !iphone || !l.length ? l.concat(t('You')).join(t(', ')) : l.length > 3 ? t('%d people', c.who.length) : l.join(t(', ')) }
+  const conversation = (c) => `<section class="page log" aria-label="${esc(c.n)}"><header class="bar"><button class="ib glass" data-a="back" aria-label="${t('Back')}">${icon.back}<span class="cnt"></span></button><button class="who glass" data-a="page" data-id="info" data-of="${esc(c.id)}">${iphone ? '' : face(c)}<span><b class="cut">${esc(c.n)}</b>${iphone && off ? `<small class="cut">${why()}</small>` : c.k === 'group' ? `<small class="cut">${esc(others(c))}</small>` : ''}</span></button></header><p class="net ${iphone ? 'sr' : ''}" role="status" hidden>${icon.off}<span></span></p><div class="scroll" tabindex="-1"><div class="msgs" role="log" aria-label="${t('Messages')}"></div></div><footer class="say"${c.shut ? ' hidden' : ''}><button class="low" data-a="low" aria-label="${t('To the newest')}" hidden>${icon.down}<span class="n" hidden></span></button><div class="over2"></div><form><button type="button" class="ib add ${os === 'ios' ? 'glass' : ''}" data-a="attach" aria-label="${t('Add a photo or file')}">${icon.add}</button><div class="tx ${os === 'ios' ? 'glass' : ''}" data-a="write"><div class="with"></div><textarea rows="1" placeholder="${t('Message')}" aria-label="${t('Message')}" enterkeyhint="${phone ? 'enter' : 'send'}"></textarea></div><button class="send" aria-label="${t('Send')}" disabled>${icon.send}</button></form><input type="file" multiple hidden></footer></section>`
   // Who is in it may change while it is open
   const head = (c) => { const e = $('.log .who'), now = $('.who', make(conversation(c))); if (e.innerHTML !== now.innerHTML) e.innerHTML = now.innerHTML }
   const cur = () => { const p = stack.at(-1); return p?.kind === 'c' ? chats.get(p.arg) : null }
@@ -528,7 +528,8 @@ const Baton = (root, host) => {
     low: () => { const to = cur().named?.[0]; if (to) return jump(to); pin = true; mark = null; put = null; bottom(true) },
     more: (e) => menu([...(Object.keys(people).length > 1 ? [['page', icon.group, t('New project'), 'project']] : []), ...(host.invites === false ? [] : [['page', icon.invite, t('Invite someone'), 'invite']]), ['page', phone ? icon.desk : icon.phone, phone ? t('Add a computer') : t('Add a phone'), 'device'], ...(host.start ? [['start', icon.star, t('Connect the AI on this computer')]] : []), ...(host.about ? [['page', icon.team, t('People and devices'), 'team']] : [])], e),
     page: (e) => { shut?.(true); go(e.dataset.id, e.dataset.of) }, start: () => host.start(), later: () => { host.hello().later(); list() }, hello: async (e) => { e.disabled = true; await host.hello().go(); e.disabled = false },
-    clear: () => { const i = $('.home input'), done = os === 'ios' && !(i.value && [i, $('.home [data-a=clear]')].includes(document.activeElement)); i.value = ''; (done ? $('.home') : i).focus({ preventScroll: true }); search() },
+    // Pressed while one writes, it takes away the word. Pressed again, or later, it leaves the search.
+    clear: () => { const i = $('.home input'), done = iphone && !(i.value && (writing || document.activeElement === i)); writing = false; i.value = ''; (done ? $('.home') : i).focus({ preventScroll: true }); search() },
     jump: (e) => jump(e.dataset.id), menu: (e) => about(e.dataset.id, os === 'mac' || os === 'win' ? e : $('.b', e.parentNode)),
     unfold: (e) => { pin = false; put = null; msgs.get(e.dataset.id).wide = true; talk(cur()) },
     reply: (e) => { shut(true); cite(e.dataset.id) }, nore: () => { delete draft().re; delete draft().q; jot(); above(); $('.say textarea').focus() },
@@ -561,16 +562,20 @@ const Baton = (root, host) => {
   root.addEventListener('dragover', (ev) => { if (!cur() || !ev.dataTransfer.types.includes('Files')) return; ev.preventDefault(); if (!$('.over')) stack.at(-1).el.append(make(`<div class="over">${t('Drop it to add it')}</div>`)) })
   root.addEventListener('dragleave', (ev) => { if (!ev.relatedTarget || !root.contains(ev.relatedTarget)) $('.over')?.remove() })
   root.addEventListener('drop', (ev) => { $('.over')?.remove(); if (!cur() || !ev.dataTransfer.files.length) return; ev.preventDefault(); add(ev.dataTransfer.files) })
-  // A finger on the way out takes the keyboard away first, and the way out has to be there until the finger is up
-  if (os === 'ios') { root.addEventListener('focusin', (ev) => { if (ev.target.type === 'search') seeking() }); root.addEventListener('focusout', (ev) => { if (ev.target.type === 'search' || ev.target.dataset.a === 'clear') setTimeout(seeking, 300) }) }
-  root.addEventListener('scroll', (ev) => { const s = ev.target; if (s !== scroller()) return; see(); const c = cur(); if (s.scrollTop < 300 && c.more && c.asked && !c.filling) older(c) }, true)
+  if (iphone) {
+    // Pressing the way out leaves the keyboard where it is. Where that is not granted, it is still there until the finger is up.
+    root.addEventListener('pointerdown', () => { writing = document.activeElement === $('.home input') }, true)
+    root.addEventListener('mousedown', (ev) => { if (ev.target.closest('.home [data-a=clear]')) ev.preventDefault() })
+    root.addEventListener('focusin', (ev) => { if (ev.target.type === 'search') seeking() }); root.addEventListener('focusout', (ev) => { if (ev.target.type === 'search' || ev.target.dataset.a === 'clear') setTimeout(seeking, 300) })
+  }
+  root.addEventListener('scroll', (ev) => { const s = ev.target; if (s.parentNode === stack[0].el && os === 'ios' && !iphone) $('.top').classList.toggle('slid', s.scrollTop > 34); if (s !== scroller()) return; see(); const c = cur(); if (s.scrollTop < 300 && c.more && c.asked && !c.filling) older(c) }, true)
   // A picture has come that nobody knew the size of. Until somebody moves, a conversation stays where it was opened.
   for (const e of ['load', 'error']) root.addEventListener(e, (ev) => { if (!ev.target.closest?.('.msgs')) return; if (put) put(); else if (pin) bottom(); see() }, true)
   root.addEventListener('pointerdown', () => { put = null }, true)
   root.addEventListener('keydown', (ev) => {
     if (ev.isComposing || ev.keyCode === 229) return
     const k = shut && ev.key === 'Tab' ? (ev.shiftKey ? 'ArrowUp' : 'ArrowDown') : ev.key, e = ev.target, box = e.closest('.menu,.rows'), names = $('.up [role=option]')
-    if (k === 'Escape') { ev.preventDefault(); if (shut) shut(); else if (names) { $('.over2').innerHTML = '' } else if (cur() && draft().re) act.nore(); else if (e.type === 'search' && (e.value || os === 'ios')) act.clear(); else if (stack.length > (wide ? 2 : 1)) back(); else host.hide?.(); return }
+    if (k === 'Escape') { ev.preventDefault(); if (shut) shut(); else if (names) { $('.over2').innerHTML = '' } else if (cur() && draft().re) act.nore(); else if (e.type === 'search' && (e.value || iphone)) act.clear(); else if (stack.length > (wide ? 2 : 1)) back(); else host.hide?.(); return }
     if ((ev.metaKey || ev.ctrlKey) && ['f', 'k'].includes(k)) { ev.preventDefault(); if (stack.length > 1 && !wide) back(); $('.home input').focus(); return }
     if (names && e.matches('textarea')) { const n = all('.up [role=option]').length; if (k === 'ArrowDown' || k === 'ArrowUp') { ev.preventDefault(); picked = (picked + (k === 'ArrowDown' ? 1 : n - 1)) % n; above(); return } if (k === 'Enter' || k === 'Tab') { ev.preventDefault(); act.name(all('.up [role=option]')[picked]); return } }
     if (k === 'Enter' && e.matches('.say textarea') && !ev.shiftKey && !phone) { ev.preventDefault(); submit(); return }
@@ -597,7 +602,7 @@ const Baton = (root, host) => {
   root.addEventListener('pointerup', lift); root.addEventListener('pointercancel', lift)
 
   // ---- Start
-  root.classList.add('app'); root.dataset.os = os; root.classList.toggle('ampm', clock(0).length > 5); root.lang = host.lang
+  root.classList.add('app'); root.dataset.os = os; root.classList.toggle('iphone', iphone); root.classList.toggle('ampm', clock(0).length > 5); root.lang = host.lang
   root.append(make(home())); stack = [{ kind: 'home', el: $('.home') }]; stack[0].el.tabIndex = -1
   new ResizeObserver(() => {
     const w = root.clientWidth >= 760; if (w !== wide) { wide = w; root.classList.toggle('wide', w); cover(); list() }
