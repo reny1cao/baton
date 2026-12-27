@@ -125,8 +125,10 @@ const Baton = (root, host) => {
     before?.forEach((y, id) => { const e = all('.row', box).find((e) => e.dataset.id === id), d = y - e?.offsetTop; if (d && !calm()) e.animate?.([{ transform: `translateY(${d}px)` }, { transform: 'none' }], { duration: 220, easing: 'cubic-bezier(.2,0,0,1)' }) })
   }
   const home = () => {
-    const find = `<div class="find"><label>${icon.find}<input type="search" placeholder="${t('Search')}" aria-label="${t('Search')}" enterkeyhint="search" autocomplete="off"><button class="ib" data-a="clear" aria-label="${t('Clear')}" hidden>${icon.x}</button></label></div>`, more = `<button class="ib ${os === 'ios' ? 'glass' : ''}" data-a="more" aria-label="${t('More')}" aria-haspopup="menu">${icon.more}</button>`, net = `<p class="net" role="status" hidden>${icon.off}<span></span></p>`
-    return `<section class="page home" aria-label="Baton"><header class="bar top">${phone ? `<h1>Baton</h1>${more}` : find + more}</header>${phone ? '' : net}<div class="scroll">${phone ? `${os === 'ios' ? '<h1 class="big">Baton</h1>' : ''}${find}${net}` : ''}<div class="rows"></div></div></section>`
+    const clear = `<button class="ib ${os === 'ios' ? 'glass' : ''}" data-a="clear" aria-label="${t('Clear')}" hidden>${icon.x}</button>`, find = `<div class="find ${os === 'ios' ? 'glass' : ''}"><label>${icon.find}<input type="search" placeholder="${t('Search')}" aria-label="${t('Search')}" enterkeyhint="search" autocomplete="off">${os === 'ios' ? '' : clear}</label></div>`, more = `<button class="ib ${os === 'ios' ? 'glass' : ''}" data-a="more" aria-label="${t('More')}" aria-haspopup="menu">${icon.more}</button>`, net = `<p class="net" role="status" hidden>${icon.off}<span></span></p>`
+    // On an iPhone nothing stands above the conversations, and what one presses lies where the thumb is
+    if (os === 'ios') return `<section class="page home" aria-label="Baton"><h1 class="sr">Baton</h1><div class="edge"></div><div class="scroll">${net}<div class="rows"></div></div><footer class="dock">${find}${more}${clear}</footer></section>`
+    return `<section class="page home" aria-label="Baton"><header class="bar top">${phone ? `<h1>Baton</h1>${more}` : find + more}</header>${phone ? '' : net}<div class="scroll">${phone ? find + net : ''}<div class="rows"></div></div></section>`
   }
 
   // ---- Search
@@ -138,9 +140,11 @@ const Baton = (root, host) => {
     return i < 0 ? esc(s) : (i > 12 ? '…' + esc(lead) : esc(s.slice(0, i))) + `<mark>${esc(s.slice(i, i + q.length))}</mark>` + esc(s.slice(i + q.length))
   }
   let asked = 0, again = null
+  // On an iPhone the way out of the search takes the place of what one does not need meanwhile
+  const seeking = () => { const i = $('.home input'), on = !!i.value || os === 'ios' && document.activeElement === i; $('.home [data-a=clear]').hidden = !on; if (os === 'ios') $('.home [data-a=more]').hidden = on }
   async function search() {
     const input = $('.home input'), q = input.value.trim(), box = $('.home .rows'), mineNow = ++asked
-    $('[data-a=clear]').hidden = !input.value
+    seeking()
     if (!q) { box.replaceChildren(); return list() }
     const cs = [...chats.values()].filter((c) => c.n.toLowerCase().includes(q.toLowerCase()))
     const draw = (all, off, hits = all?.map((m) => msgs.get(m.id) ?? m).filter((m) => !m.gone)) => patch(box, [
@@ -204,7 +208,7 @@ const Baton = (root, host) => {
     if (l.length && c.shut) days.push(['shut', `<p class="ended">${t('%s is not here any more.', esc(new Intl.ListFormat(host.lang).format(c.left ?? [c.n])))}</p>`])
     if (!l.length) days.push(['none', c.waiting ? ghosts() : `<div class="none">${face(c)}<b>${esc(c.n)}</b><span>${c.shut ? t('%s is not here any more.', esc(c.n)) : c.k === 'group' ? t('%s can see everything here.', esc(names(c))) : t('Only the two of you see what is written here.')}</span></div>`])
     patch(box, days); snug(box); $('.log .say').hidden = !!c.shut
-    cut($('.log .net'))
+    cut($('.log .net')); if (os === 'ios') head(c) // there the name says it
     if (pin) { bottom(); if (early(c)) return }
     if (!still) see()
   }
@@ -235,7 +239,9 @@ const Baton = (root, host) => {
     })
     todo.forEach((x, i) => { const [w, was] = widths[i]; if (w > 0 && w < was - 1) x.style.width = Math.ceil(w) + 1 + 'px' })
   }
-  const conversation = (c) => `<section class="page log" aria-label="${esc(c.n)}"><header class="bar"><button class="ib glass" data-a="back" aria-label="${t('Back')}">${icon.back}<span class="cnt"></span></button><button class="who glass" data-a="page" data-id="info" data-of="${esc(c.id)}">${face(c)}<span><b class="cut">${esc(c.n)}</b>${c.k === 'group' ? `<small class="cut">${esc(c.who.filter((u) => u !== me).map(nm).concat(t('You')).join(t(', ')))}</small>` : ''}</span></button></header><p class="net" role="status" hidden>${icon.off}<span></span></p><div class="scroll" tabindex="-1"><div class="msgs" role="log" aria-label="${t('Messages')}"></div></div><footer class="say"${c.shut ? ' hidden' : ''}><button class="low" data-a="low" aria-label="${t('To the newest')}" hidden>${icon.down}<span class="n" hidden></span></button><div class="over2"></div><form><button type="button" class="ib add ${os === 'ios' ? 'glass' : ''}" data-a="attach" aria-label="${t('Add a photo or file')}">${icon.add}</button><div class="tx ${os === 'ios' ? 'glass' : ''}" data-a="write"><div class="with"></div><textarea rows="1" placeholder="${t('Message')}" aria-label="${t('Message')}" enterkeyhint="${phone ? 'enter' : 'send'}"></textarea></div><button class="send" aria-label="${t('Send')}" disabled>${icon.send}</button></form><input type="file" multiple hidden></footer></section>`
+  // Who reads what is written here. An iPhone has no room for many names, and nobody needs to be told of themselves.
+  const others = (c) => { const l = c.who.filter((u) => u !== me).map(nm); return os !== 'ios' || !l.length ? l.concat(t('You')).join(t(', ')) : l.length > 3 ? t('%d people', c.who.length) : l.join(t(', ')) }
+  const conversation = (c) => `<section class="page log" aria-label="${esc(c.n)}"><header class="bar"><button class="ib glass" data-a="back" aria-label="${t('Back')}">${icon.back}<span class="cnt"></span></button><button class="who glass" data-a="page" data-id="info" data-of="${esc(c.id)}">${os === 'ios' ? '' : face(c)}<span><b class="cut">${esc(c.n)}</b>${os === 'ios' && off ? `<small class="cut">${why()}</small>` : c.k === 'group' ? `<small class="cut">${esc(others(c))}</small>` : ''}</span></button></header><p class="net ${os === 'ios' ? 'sr' : ''}" role="status" hidden>${icon.off}<span></span></p><div class="scroll" tabindex="-1"><div class="msgs" role="log" aria-label="${t('Messages')}"></div></div><footer class="say"${c.shut ? ' hidden' : ''}><button class="low" data-a="low" aria-label="${t('To the newest')}" hidden>${icon.down}<span class="n" hidden></span></button><div class="over2"></div><form><button type="button" class="ib add ${os === 'ios' ? 'glass' : ''}" data-a="attach" aria-label="${t('Add a photo or file')}">${icon.add}</button><div class="tx ${os === 'ios' ? 'glass' : ''}" data-a="write"><div class="with"></div><textarea rows="1" placeholder="${t('Message')}" aria-label="${t('Message')}" enterkeyhint="${phone ? 'enter' : 'send'}"></textarea></div><button class="send" aria-label="${t('Send')}" disabled>${icon.send}</button></form><input type="file" multiple hidden></footer></section>`
   // Who is in it may change while it is open
   const head = (c) => { const e = $('.log .who'), now = $('.who', make(conversation(c))); if (e.innerHTML !== now.innerHTML) e.innerHTML = now.innerHTML }
   const cur = () => { const p = stack.at(-1); return p?.kind === 'c' ? chats.get(p.arg) : null }
@@ -518,7 +524,7 @@ const Baton = (root, host) => {
     low: () => { const to = cur().named?.[0]; if (to) return jump(to); pin = true; mark = null; put = null; bottom(true) },
     more: (e) => menu([...(Object.keys(people).length > 1 ? [['page', icon.group, t('New project'), 'project']] : []), ...(host.invites === false ? [] : [['page', icon.invite, t('Invite someone'), 'invite']]), ['page', phone ? icon.desk : icon.phone, phone ? t('Add a computer') : t('Add a phone'), 'device'], ...(host.start ? [['start', icon.star, t('Connect the AI on this computer')]] : []), ...(host.about ? [['page', icon.team, t('People and devices'), 'team']] : [])], e),
     page: (e) => { shut?.(true); go(e.dataset.id, e.dataset.of) }, start: () => host.start(), later: () => { host.hello().later(); list() }, hello: async (e) => { e.disabled = true; await host.hello().go(); e.disabled = false },
-    clear: () => { const i = $('.home input'); i.value = ''; i.focus(); search() },
+    clear: () => { const i = $('.home input'); i.value = ''; if (os === 'ios') i.blur(); else i.focus(); search() },
     jump: (e) => jump(e.dataset.id), menu: (e) => about(e.dataset.id, os === 'mac' || os === 'win' ? e : $('.b', e.parentNode)),
     unfold: (e) => { pin = false; put = null; msgs.get(e.dataset.id).wide = true; talk(cur()) },
     reply: (e) => { shut(true); cite(e.dataset.id) }, nore: () => { delete draft().re; delete draft().q; jot(); above(); $('.say textarea').focus() },
@@ -551,7 +557,9 @@ const Baton = (root, host) => {
   root.addEventListener('dragover', (ev) => { if (!cur() || !ev.dataTransfer.types.includes('Files')) return; ev.preventDefault(); if (!$('.over')) stack.at(-1).el.append(make(`<div class="over">${t('Drop it to add it')}</div>`)) })
   root.addEventListener('dragleave', (ev) => { if (!ev.relatedTarget || !root.contains(ev.relatedTarget)) $('.over')?.remove() })
   root.addEventListener('drop', (ev) => { $('.over')?.remove(); if (!cur() || !ev.dataTransfer.files.length) return; ev.preventDefault(); add(ev.dataTransfer.files) })
-  root.addEventListener('scroll', (ev) => { const s = ev.target; if (s.parentNode === stack[0].el && os === 'ios') $('.top').classList.toggle('slid', s.scrollTop > 34); if (s !== scroller()) return; see(); const c = cur(); if (s.scrollTop < 300 && c.more && c.asked && !c.filling) older(c) }, true)
+  // A finger on the way out takes the keyboard away first, and the way out has to be there until the finger is up
+  if (os === 'ios') { root.addEventListener('focusin', (ev) => { if (ev.target.type === 'search') seeking() }); root.addEventListener('focusout', (ev) => { if (ev.target.type === 'search') setTimeout(seeking, 300) }) }
+  root.addEventListener('scroll', (ev) => { const s = ev.target; if (s !== scroller()) return; see(); const c = cur(); if (s.scrollTop < 300 && c.more && c.asked && !c.filling) older(c) }, true)
   // A picture has come that nobody knew the size of. Until somebody moves, a conversation stays where it was opened.
   for (const e of ['load', 'error']) root.addEventListener(e, (ev) => { if (!ev.target.closest?.('.msgs')) return; if (put) put(); else if (pin) bottom(); see() }, true)
   root.addEventListener('pointerdown', () => { put = null }, true)

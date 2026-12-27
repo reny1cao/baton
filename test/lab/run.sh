@@ -4,16 +4,27 @@ set -u
 cd "$(dirname "$0")/../.."
 out=/tmp/iphone; mkdir -p $out
 exec > >(tee $out/run.log) 2>&1
-python3 test/lab/serve.py & 
+[ $1 = Lab ] && python3 test/lab/serve.py &
+if [ $1 = Show ]; then # the version that is out, and this one, with the same made-up days
+  git fetch -q --depth 1 origin main; git worktree add -q /tmp/old FETCH_HEAD; cp internal/server/demo_test.go /tmp/old/internal/server/
+  (cd /tmp/old && go test -c -o /tmp/demo-old ./internal/server); go test -c -o /tmp/demo ./internal/server
+  export BATON_DEMO_MANY=1
+  (cd /tmp/old/internal/server && BATON_DEMO=7998 exec /tmp/demo-old -test.timeout 60m -test.run TestDemo) >$out/old.log 2>&1 &
+  (cd internal/server && BATON_DEMO=7999 exec /tmp/demo -test.timeout 60m -test.run TestDemo) >$out/new.log 2>&1 &
+fi
 xcodebuild -version; xcrun simctl list runtimes; xcrun simctl list devices available
 command -v xcodegen >/dev/null || brew install --quiet xcodegen
-rm -f test/iphone/Person.swift; cp test/lab/Lab.swift test/iphone/Person.swift
+cp test/lab/$1.swift test/iphone/Person.swift
 (cd test/iphone && xcodegen generate --quiet)
 id=$(xcrun simctl list devices available -j | python3 -c '
 import json, sys, re
 n = lambda s: [int(x) for x in re.findall(r"\d+", s)]
 all = [(n(k.rsplit(".", 1)[1]), n(d["name"]), len(d["name"]), d["name"], d["udid"]) for k, v in json.load(sys.stdin)["devices"].items() if "iOS" in k for d in v if re.fullmatch(r"iPhone \d+( Pro)?", d["name"])]
 m = max(all); print(m, file=sys.stderr); print(m[-1])')
+if [ -n "${2:-}" ]; then
+  runtime=$(xcrun simctl list runtimes -j | python3 -c 'import json, sys; print(max((r for r in json.load(sys.stdin)["runtimes"] if r["platform"] == "iOS" and r["isAvailable"]), key=lambda r: [int(x) for x in r["version"].split(".")])["identifier"])')
+  id=$(xcrun simctl create Trial "com.apple.CoreSimulator.SimDeviceType.$2" "$runtime") || exit 1
+fi
 defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
 boot() { xcrun simctl boot "$id"; xcrun simctl bootstatus "$id" -b | tail -1; }
 boot
@@ -22,7 +33,22 @@ xcrun simctl spawn "$id" defaults write -g AppleLocale zh_CN
 xcrun simctl shutdown "$id"; boot
 xcrun simctl status_bar "$id" override --time 9:41 --batteryState charged --batteryLevel 100 --wifiBars 3 --cellularBars 4
 for i in 1 2 3 4 5 6; do xcrun simctl io "$id" screenshot $out/0-warm.png >/dev/null 2>&1 && break; sleep 5; done
-(while sleep 0.3; do [ -e $out/open.ask ] && { u=$(cat $out/open.ask); rm $out/open.ask; xcrun simctl openurl "$id" "$u"; }; done) >/dev/null 2>&1 &
+touch $out/do.none
+(while sleep 0.1; do
+  [ -e $out/open.ask ] && { u=$(cat $out/open.ask); rm $out/open.ask; xcrun simctl openurl "$id" "$u"; }
+  [ -e $out/do.ask ] || continue
+  read -r what more <$out/do.ask
+  case $what in
+    open) xcrun simctl openurl "$id" "$more" ;;
+    light|dark) xcrun simctl ui "$id" appearance $what ;;
+    largest) xcrun simctl ui "$id" content_size accessibility-extra-extra-extra-large ;;
+    usual) xcrun simctl ui "$id" content_size large ;;
+    film) xcrun simctl io "$id" recordVideo --codec h264 --force $out/$more.mp4 & film=$!; sleep 2 ;;
+    cut) kill -INT $film; wait $film ;;
+    gone) pkill -f test.run ;;
+  esac
+  rm -f $out/do.ask
+done) >$out/mac.log 2>&1 &
 for try in 1 2 3; do
   TEST_RUNNER_OUT=$out xcodebuild test -project test/iphone/Phone.xcodeproj -scheme Phone -destination "id=$id" -derivedDataPath /tmp/built >$out/xcode.log 2>&1
   grep -q '^@@' $out/xcode.log && break
