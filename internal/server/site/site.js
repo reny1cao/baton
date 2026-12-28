@@ -36,7 +36,8 @@
     } finally { clearTimeout(slow); calls.delete(call); if (!--asking) heard.clear() }
   }
   // What was asked before the network was gone gets no answer any more
-  const hurry = () => { trying = wait = 1000; for (const c of calls) if (performance.now() - c.since > 3000) c.stop.abort(); pictures.hurry() }
+  const naps = new Set(), nap = (ms) => new Promise((yes) => { const f = () => { clearTimeout(n); naps.delete(f); yes() }, n = setTimeout(f, ms); naps.add(f) })
+  const hurry = () => { trying = wait = 1000; for (const f of naps) f(); for (const c of calls) if (performance.now() - c.since > 3000) c.stop.abort(); pictures.hurry() }
   // Not signed in here any more
   let ended = false
   const away = async () => { ended = true; await forget(); location.replace('/') }
@@ -64,12 +65,12 @@
     return d
   }
   let es, beat = 0, last = 0, lost = 0, waiting = []
-  const silent = (ms) => { lost ||= setTimeout(() => app.line(false), ms) }, here = () => { beat = Date.now(); clearTimeout(lost); lost = 0; app.line(true) }
+  const silent = (ms) => { lost ||= setTimeout(() => { app.line(false); pictures.lost() }, ms) }, here = () => { beat = Date.now(); clearTimeout(lost); lost = 0; app.line(true) }
   function listen() {
     if (!at.tab) return renew()
     es?.close(); beat = Date.now(); silent(5000)
     es = new EventSource(`/events?tab=${at.tab}&last=${last}`)
-    es.onopen = () => { here(); pictures.hurry(); wait = 1000; flush(); look(); adopt(true); setTimeout(adopt, 5000) }
+    es.onopen = () => { here(); hurry(); flush(); look(); adopt(true); setTimeout(adopt, 5000) }
     es.addEventListener('here', here)
     es.addEventListener('again', fresh)
     es.onmessage = (e) => { here(); last = +e.lastEventId; const d = took(JSON.parse(e.data))
@@ -135,29 +136,31 @@
   const out = [] // what waits to be sent
   const busy = new Set() // the conversations in which something is on its way
   let wait = 1000, again = 0
-  // A file goes in pieces, each about as large as gets through in half a second, so that words need not wait
-  // behind it. The hub keeps what arrived (upload.go), and after a break it goes on from there.
-  let words = 0, piece = 16 << 10
+  // A file goes in pieces, each about as large as gets through in a second, so that words need not wait
+  // behind it where both share a connection. The hub keeps what arrived (upload.go), and after a break it goes on from there.
+  let words = 0, piece = 32 << 10
   const upload = async (f, m) => {
     if (!f.key) { f.key = host.id().slice(2) + host.id().slice(2); if (out.includes(m)) keep(m) }
     for (let at = 0, bad = 0; ;) {
       for (let n = 0; (words || app.typing) && n < 80; n++) await new Promise((yes) => setTimeout(yes, 100))
       if (m.off || !out.includes(m)) return
       const began = performance.now(), size = Math.min(piece, f.raw.size - at)
+      const stop = new AbortController(), call = { stop, since: began }, slow = setTimeout(() => stop.abort(), 15000 + size / 8)
       let d
+      calls.add(call)
       try {
         const body = await f.raw.slice(at, at + size).arrayBuffer().catch(() => { throw Object.assign(new Error(t('%s was changed or is gone. Add it again.', f.n)), { status: 1 }) })
-        const r = await aside('/api/upload?' + new URLSearchParams({ name: f.n, key: f.key, at, size: f.raw.size }), { method: 'POST', body, signal: AbortSignal.timeout(15000 + size / 8) })
+        const r = await aside('/api/upload?' + new URLSearchParams({ name: f.n, key: f.key, at, size: f.raw.size }), { method: 'POST', body, signal: stop.signal })
         if (r.status === 401) await away()
         d = await failed(r); bad = 0
       } catch (e) {
         piece = 8 << 10
         if (e.status && e.status < 500 || navigator.onLine === false || ++bad > 3) throw e
-        await new Promise((yes) => setTimeout(yes, 400 * 2 ** bad)); continue
-      }
+        await nap(400 * 2 ** bad); continue
+      } finally { clearTimeout(slow); calls.delete(call) }
       if (d.blobId) return d
       const took = performance.now() - began
-      if (d.at === at + size) piece = Math.max(4 << 10, Math.min(1 << 20, took < 600 ? piece * 2 : took > 1000 ? piece / 2 : piece)) | 0
+      if (d.at === at + size) piece = Math.max(4 << 10, Math.min(1 << 20, took < 1000 ? piece * 2 : took > 2000 ? piece / 2 : piece)) | 0
       at = d.at
     }
   }
@@ -236,7 +239,10 @@
   let left = ''
   const leave = () => {
     tell(); if (later) write()
-    const all = out.filter((m) => !m.off && (m.files ?? []).every((f) => f.up)), which = all.map((m) => m.id).join()
+    const all = []
+    // What is about one that cannot go yet waits for it
+    for (const m of out) if (!m.off && (m.files ?? []).every((f) => f.up) && !(out.some((x) => x.id === m.re) && !all.some((x) => x.id === m.re))) all.push(m)
+    const which = all.map((m) => m.id).join()
     if (left === which) return // it is told twice that the page ends
     left = which; setTimeout(() => { left = '' }, 2000)
     all.forEach((m) => { m.tried = true })

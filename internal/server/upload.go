@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/rand"
 	"errors"
 	"io"
@@ -50,34 +51,72 @@ var partKey = regexp.MustCompile(`^[a-z0-9]{16,64}$`)
 
 // piece is whoever writes to a file now.
 type piece struct {
-	writing sync.Mutex
-	stop    func() // guarded by parts.mu
+	writing chan struct{} // holds one
+	// What follows is guarded by parts.mu.
+	stop  func() // while it reads
+	heard time.Time
+	given bool // it was stopped
 }
 
-// hold is for one piece of a file at a time. When another one comes, the page has given up the one before it,
-// which may still wait for a connection that is gone.
-func (p *parts) hold(name string, stop func()) (release func()) {
+// deadPiece is how long a piece may say nothing before another one takes its place.
+const deadPiece = 2 * time.Second
+
+func (p *parts) piece(name string) *piece {
 	p.mu.Lock()
+	defer p.mu.Unlock()
 	x := p.busy[name]
 	if x == nil {
-		x = &piece{}
+		x = &piece{writing: make(chan struct{}, 1)}
 		p.busy[name] = x
 	}
-	if x.stop != nil {
-		x.stop()
-	}
-	p.mu.Unlock()
-	x.writing.Lock()
-	p.mu.Lock()
-	x.stop = stop
-	p.mu.Unlock()
-	return func() {
-		p.mu.Lock()
-		x.stop = nil
-		p.mu.Unlock()
-		x.writing.Unlock()
+	return x
+}
+
+// hold is for one piece of a file at a time. Another one waits, as when two windows send the same. But one that
+// says nothing any more has most likely lost its connection, and the page has come again on another.
+func (p *parts) hold(ctx context.Context, x *piece) (release func(), err error) {
+	look := time.NewTicker(deadPiece / 8)
+	defer look.Stop()
+	for {
+		select {
+		case x.writing <- struct{}{}:
+			return func() { <-x.writing }, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-look.C:
+			p.mu.Lock()
+			if x.stop != nil && time.Since(x.heard) > deadPiece {
+				x.given = true
+				x.stop()
+				x.stop = nil
+			}
+			p.mu.Unlock()
+		}
 	}
 }
+
+// reading lets others stop a piece as long as its file comes in. Then done says whether somebody did.
+func (p *parts) reading(x *piece, from io.Reader, stop func()) (heard io.Reader, done func() bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	x.stop, x.heard, x.given = stop, time.Now(), false
+	return readerFunc(func(b []byte) (int, error) {
+			n, err := from.Read(b)
+			p.mu.Lock()
+			x.heard = time.Now()
+			p.mu.Unlock()
+			return n, err
+		}), func() bool {
+			p.mu.Lock()
+			defer p.mu.Unlock()
+			x.stop = nil
+			return x.given
+		}
+}
+
+type readerFunc func([]byte) (int, error)
+
+func (f readerFunc) Read(b []byte) (int, error) { return f(b) }
 
 func (p *parts) came(name string) (wire.File, bool) {
 	p.mu.Lock()
@@ -187,16 +226,31 @@ func (h *Hub) upload(w http.ResponseWriter, r *http.Request) error {
 		return tooMuch
 	}
 	name := partsOf(me.User) + q.Get("key")
-	defer h.parts.hold(name, func() { _ = c.SetReadDeadline(time.Now()) })()
+	x := h.parts.piece(name)
+	release, err := h.parts.hold(r.Context(), x)
+	if err != nil {
+		return refuse(503, "Something went wrong on the server.") // whoever sent it is gone
+	}
+	defer release()
 	if f, ok := h.parts.came(name); ok {
 		answer(w, 200, f)
 		return nil
 	}
-	have, err := h.parts.add(name, me.User, at, io.LimitReader(body, size-at))
-	if err != nil {
-		if r.Context().Err() != nil || errors.Is(err, io.ErrUnexpectedEOF) {
-			return refuse(400, "That is not the JSON this expects.") // it broke off, and nobody hears this
-		}
+	broke := false
+	from, done := h.parts.reading(x, readerFunc(func(b []byte) (int, error) {
+		n, err := body.Read(b)
+		broke = err != nil && err != io.EOF
+		return n, err
+	}), func() { _ = c.SetReadDeadline(time.Now()) })
+	have, err := h.parts.add(name, me.User, at, io.LimitReader(from, size-at))
+	if done() {
+		// The server gives up a connection that was stopped like this, so nobody may use it again
+		w.Header().Set("Connection", "close")
+		return refuse(503, "Something went wrong on the server.")
+	}
+	if err != nil && broke {
+		return refuse(503, "Something went wrong on the server.") // the page tries again
+	} else if err != nil {
 		return err
 	}
 	if have < size {

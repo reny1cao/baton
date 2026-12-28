@@ -1,11 +1,14 @@
 package server
 
 import (
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -105,4 +108,58 @@ func (b *broken) Read(p []byte) (int, error) {
 	n := copy(p, b.rest)
 	b.rest = b.rest[n:]
 	return n, nil
+}
+
+// Two windows of one browser may send the same file. Neither is told something wrong, and the connections
+// they came on, which a proxy also uses for others, stay good.
+func TestPiecesFromTwoWindows(t *testing.T) {
+	_, _, hub := harbor(t)
+	renyi := at(t, hub, "renyi", "/")
+	data, key := strings.Repeat("0123456789", 20000), strings.Repeat("k", 20)
+	var wg sync.WaitGroup
+	ends := make(chan string, 6)
+	for range 6 {
+		wg.Go(func() {
+			line := &http.Client{Transport: &http.Transport{MaxConnsPerHost: 1}} // like a proxy that keeps it
+			post := func(at int, piece string) (int, string) {
+				r, _ := http.NewRequest("POST", fmt.Sprintf("%s/api/upload?name=a.txt&key=%s&at=%d&size=%d", hub.URL, key, at, len(data)), strings.NewReader(piece))
+				r.Header.Set("Cookie", renyi.cookie)
+				r.Header.Set("Sec-Fetch-Site", "same-origin")
+				a, err := line.Do(r)
+				if err != nil {
+					return 0, err.Error()
+				}
+				defer a.Body.Close()
+				b, _ := io.ReadAll(a.Body)
+				return a.StatusCode, string(b)
+			}
+			for from := 0; ; {
+				code, text := post(from, data[from:min(from+16000, len(data))])
+				var d struct {
+					At     int
+					BlobID string `json:"blobId"`
+				}
+				if code != 200 || json.Unmarshal([]byte(text), &d) != nil {
+					t.Error(code, text)
+					return
+				}
+				if d.BlobID != "" {
+					ends <- d.BlobID
+					return
+				}
+				from = d.At
+			}
+		})
+	}
+	wg.Wait()
+	close(ends)
+	first := ""
+	for id := range ends {
+		if first == "" {
+			first = id
+		}
+		if id != first {
+			t.Error("the file went to the mail server twice")
+		}
+	}
 }

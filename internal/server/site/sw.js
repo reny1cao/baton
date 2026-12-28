@@ -1,13 +1,14 @@
 // Runs when the page is closed: shows notifications, sends what is answered in one,
 // and has the conversations as they were last, so that they are there before the network is.
-const keep = 'baton-@S@', kept = 'baton-kept'
+const keep = 'baton-@S@', kept = 'baton-kept', out = 'baton-out'
 self.addEventListener('install', (e) => e.waitUntil(caches.open(keep).then((c) => c.addAll(['/offline', '@S@/app.css', '@S@/app.js', '@S@/site.js', '@S@/baton.js', '@S@/pictures.js', '@S@/icon.svg'])).then(() => self.skipWaiting())))
-self.addEventListener('activate', (e) => e.waitUntil(caches.keys().then((all) => Promise.all(all.filter((k) => k !== keep && k !== kept).map((k) => caches.delete(k)))).then(() => self.clients.claim())))
+self.addEventListener('activate', (e) => e.waitUntil(caches.keys().then((all) => Promise.all(all.filter((k) => ![keep, kept, out].includes(k)).map((k) => caches.delete(k)))).then(() => self.clients.claim())))
 self.addEventListener('fetch', (e) => {
   const u = new URL(e.request.url)
   if (e.request.mode === 'navigate' && e.request.method === 'GET') e.respondWith(page(e, u))
-  // Signed out, or in another language: what was kept is not right any more
-  else if (e.request.mode === 'navigate') e.respondWith(caches.open(kept).then((c) => u.pathname === '/out' ? forget() : c.delete('/')).then(() => fetch(e.request)).catch(() => caches.match('/offline')))
+  else if (e.request.mode === 'navigate' && u.pathname === '/out') e.respondWith(caches.open(out).then(forget).then(() => Response.redirect('/', 303)))
+  // In another language: what was kept is not right any more
+  else if (e.request.mode === 'navigate') e.respondWith(caches.open(kept).then((c) => c.delete('/')).then(() => fetch(e.request)).catch(() => caches.match('/offline')))
   else if (u.origin === location.origin && u.pathname.startsWith('@S@/')) e.respondWith(caches.match(e.request).then((r) => r ?? fetch(e.request)))
   else if (e.request.keepalive) e.respondWith(fetch(e.request)) // left to the browser, it is lost when the page ends just then
 })
@@ -16,10 +17,17 @@ const forget = () => Promise.all([caches.delete(kept), new Promise((yes) => {
   const r = indexedDB.open('baton-last', 1), all = ['talks', 'pictures']; r.onerror = yes; r.onupgradeneeded = () => all.forEach((x) => r.result.createObjectStore(x))
   r.onsuccess = () => { const t = r.result.transaction(all, 'readwrite'); all.forEach((x) => t.objectStore(x).clear()); t.oncomplete = t.onabort = () => { r.result.close(); yes() } }
 })])
+// Whoever signs out may have no connection. Then nothing opens here before the hub has heard of it. It may not
+// have been heard that it did, and then it does not know this browser any more.
+const quit = () => fetch('/out', { method: 'POST', headers: { 'Baton-Kept': 'gone' }, redirect: 'manual', signal: AbortSignal.timeout(20000) }).then((r) => (r.type === 'opaqueredirect' || r.status < 500) && caches.delete(out)).catch(() => false)
 const plain = (r) => { const h = new Headers(r.headers); h.delete('Content-Encoding'); h.delete('Content-Length'); return h }
 // What was kept comes first, and the page itself asks what is new since (site.js: renew). Nobody waits for
 // a network that may say nothing for minutes. An address that ends in ?now is asked of the server.
 const page = async (e, u) => {
+  if (await caches.has(out)) {
+    const done = quit(); e.waitUntil(done)
+    if (!await Promise.race([done, new Promise((yes) => setTimeout(yes, 5000))])) return caches.match('/offline')
+  }
   const talks = /^\/(c\/.*|m\/[^/]+|team)?$/.test(u.pathname) && !u.search
   // An iPhone always opens the app on its Home Screen at the invite it was put there with
   const r = (talks || u.pathname === '/join' && u.search === '?app') && await Promise.race([caches.match('/', { cacheName: kept }), new Promise((yes) => setTimeout(yes, 1500))])

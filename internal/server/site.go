@@ -795,7 +795,10 @@ func (h *Hub) members(w http.ResponseWriter, r *http.Request, route string, v *v
 	case "POST /out":
 		// Ends this browser's access, not only its cookie.
 		http.SetCookie(w, h.cookie("", -time.Second))
-		w.Header().Set("Clear-Site-Data", `"storage"`) // what was written and not sent
+		// What was written and not sent. A worker that asks has done it, and could not finish if it went too (sw.js)
+		if r.Header.Get("Baton-Kept") == "" {
+			w.Header().Set("Clear-Site-Data", `"storage"`)
+		}
 		if id := thisDevice(r); id != "" {
 			if _, err := h.signOut(ctx, me.User, id); err != nil {
 				return err

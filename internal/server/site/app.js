@@ -266,6 +266,7 @@ const Baton = (root, host) => {
     const at = spot()
     patch(box, days); pictures(box); snug(box); $('.log .say').hidden = !!c.shut
     cut($('.log .net')); if (iphone) head(c) // there the name says it
+    if (gliding) return
     at?.()
     if (pin) { bottom(); if (early(c)) return }
     if (!still) see()
@@ -310,13 +311,16 @@ const Baton = (root, host) => {
   const head = (c) => { const e = $('.log .who'), now = $('.who', make(conversation(c))); if (e.innerHTML !== now.innerHTML) e.innerHTML = now.innerHTML }
   const cur = () => { const p = stack.at(-1); return p?.kind === 'c' ? chats.get(p.arg) : null }
   const scroller = () => stack.at(-1)?.kind === 'c' ? $('.scroll', stack.at(-1).el) : null
-  const bottom = (smooth) => { const s = scroller(); s?.scrollTo({ top: s.scrollHeight, behavior: smooth ? 'smooth' : 'instant' }) }
+  const bottom = (smooth) => { const s = scroller(); if (smooth) glides(); s?.scrollTo({ top: s.scrollHeight, behavior: smooth ? 'smooth' : 'instant' }) }
+  // While it moves to the end by itself nothing else moves it, and more may come meanwhile
+  let gliding = 0
+  const glides = () => { clearTimeout(gliding); gliding = setTimeout(() => { gliding = 0; if (scroller()) { pin = true; bottom(); see() } }, 200) }, halt = () => { clearTimeout(gliding); gliding = 0 }
   // Seen is what was in front of the person, not what was loaded
   function see() {
     const c = cur(), s = scroller(); if (!c || !s || c.waiting) return
     const rest = s.scrollHeight - s.scrollTop - s.clientHeight
     // The field below has just grown, and nobody scrolled: whoever was at the end goes there again, see grow
-    if (!pin || s.tall === s.clientHeight) pin = rest < 30
+    if (!gliding && (!pin || s.tall === s.clientHeight)) pin = rest < 30
     s.tall = s.clientHeight; stick(s)
     const low = $('.low'), n = $('.n', low), say = () => { low.hidden = rest < (c.nw.length ? 30 : 160); n.hidden = !c.nw.length; n.textContent = c.named?.length ? '@' : c.nw.length > 99 ? '99+' : c.nw.length }; say()
     if (!c.nw.length || !host.awake()) return
@@ -331,7 +335,7 @@ const Baton = (root, host) => {
   }
   // A date that floats over the messages is only there while they move, as in WhatsApp
   let still = 0, moved = -1e9
-  for (const e of ['wheel', 'touchmove', 'keydown']) root.addEventListener(e, (ev) => { if (!ev.key || /^(Page|Home|End|Arrow)/.test(ev.key) && !ev.target.matches('textarea,input')) { moved = performance.now(); put = null } }, { passive: true })
+  for (const e of ['wheel', 'touchmove', 'keydown']) root.addEventListener(e, (ev) => { if (!ev.key || /^(Page|Home|End|Arrow)/.test(ev.key) && !ev.target.matches('textarea,input')) { moved = performance.now(); put = null; halt() } }, { passive: true })
   function stick(s) {
     const top = s.getBoundingClientRect().top
     all('.day', s).forEach((d) => { const y = d.getBoundingClientRect().top; d.classList.toggle('stuck', d.parentNode.getBoundingClientRect().top + 14 < y - 1 && y - top < 160) })
@@ -677,10 +681,10 @@ const Baton = (root, host) => {
     root.addEventListener('mousedown', (ev) => { if (ev.target.closest('.home [data-a=clear]')) ev.preventDefault() })
     root.addEventListener('focusin', (ev) => { if (ev.target.type === 'search') seeking() }); root.addEventListener('focusout', (ev) => { if (ev.target.type === 'search' || ev.target.dataset.a === 'clear') setTimeout(seeking, 300) })
   }
-  root.addEventListener('scroll', (ev) => { const s = ev.target; if (s.parentNode === stack[0].el && os === 'ios' && !iphone) $('.top').classList.toggle('slid', s.scrollTop > 34); if (s !== scroller()) return; see(); const c = cur(); if (s.scrollTop < 300 && c.more && c.asked && !c.filling) older(c) }, true)
+  root.addEventListener('scroll', (ev) => { const s = ev.target; if (s.parentNode === stack[0].el && os === 'ios' && !iphone) $('.top').classList.toggle('slid', s.scrollTop > 34); if (s !== scroller()) return; if (gliding) glides(); see(); const c = cur(); if (s.scrollTop < 300 && c.more && c.asked && !c.filling) older(c) }, true)
   // A picture has come that nobody knew the size of. Until somebody moves, a conversation stays where it was opened.
   for (const e of ['load', 'error']) root.addEventListener(e, (ev) => { if (!ev.target.closest?.('.msgs')) return; if (put) put(); else if (pin) bottom(); see() }, true)
-  root.addEventListener('pointerdown', () => { put = null }, true)
+  root.addEventListener('pointerdown', () => { put = null; halt() }, true)
   root.addEventListener('keydown', (ev) => {
     if (ev.isComposing || ev.keyCode === 229) return
     const k = shut && ev.key === 'Tab' ? (ev.shiftKey ? 'ArrowUp' : 'ArrowDown') : ev.key, e = ev.target, box = e.closest('.menu,.rows'), names = $('.up [role=option]')

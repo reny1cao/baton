@@ -111,15 +111,40 @@ server.listen(0, () => {
     const [p3] = await anew(quick, '/m/n-weak000001'); await until('a message that is new here is found', () => p3.locator('.log .m.look, .log .m', { hasText: '通知里的这一条' }).first().isVisible())
     const [p4] = await anew(quick, '/m/n-nobodyhas1'); p4.fails = true; await until('and of one that is not there, it is said', async () => (await p4.locator('h1').first().innerText()).includes('页面不公开'), 8000); await p4.close(); await p3.close()
 
+    // ---- An answer to a picture that is still on its way does not arrive before it, also when the app is left
+    line.slow = (q) => q.url.startsWith('/api/upload') ? 1200 : 0
+    await dana.locator('.log input[type=file]').setInputFiles({ ...file, name: 'vier.jpg' }); await dana.locator('.send').click(); await dana.waitForTimeout(200)
+    const about = await last(dana).getAttribute('data-id');
+    await dana.evaluate((id) => { const m = document.querySelector(`.log .m[data-id="${id}"] .mm`); m.click() }, about); await dana.locator('[data-a=reply]').first().click(); await say(dana, '这一张？')
+    await dana.evaluate(() => { Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true }); document.dispatchEvent(new Event('visibilitychange')); delete document.visibilityState })
+    await dana.waitForTimeout(600); line.slow = () => 0
+    // Another window of the same browser sends the same picture meanwhile
+    const [twin] = await anew(dana.context(), '/c/lin')
+    await until('the picture and what is about it arrive', () => sent(dana), 20000)
+    const said = await dana.evaluate(() => fetch('/api/chat?id=lin').then((r) => r.json()).then((d) => d.msgs.slice(-2).map((m) => [m.id, m.x, m.re, m.files?.length])))
+    ok('in this order, and it still says what it is about', said[0][0] === about && said[1][1] === '这一张？' && said[1][2] === about, said)
+    ok('nothing is said to have failed in either window', await dana.locator('.log .bad').count() + await twin.locator('.log .bad').count() === 0); await twin.close()
+
     // ---- To save a picture, an iPhone has a sheet, and one stays where one is
     const home = await quick.newPage(); await home.addInitScript(() => { Object.defineProperty(navigator, 'standalone', { value: true }); navigator.share = async (d) => { window.gave = d.files?.map((f) => [f.name, f.type, f.size]); throw new DOMException('', 'AbortError') } })
     await home.goto(HOST + '/c/dana'); await home.waitForSelector('.log .pic'); await home.locator('.log .pic').last().click(); await until('the picture is open', () => home.evaluate(() => document.querySelector('.photo img')?.naturalWidth === 2048)); await home.waitForTimeout(400)
     await home.locator('.photo [data-a=save]').click(); await until('the sheet gets the picture itself', () => home.evaluate(() => window.gave?.[0]?.[1] === 'image/jpeg' && window.gave[0][2] > 100000))
     ok('and it is still there', await home.locator('.photo').count() === 1); await home.locator('.photo [data-a=back]').first().click(); await until('with the conversation below it', async () => await home.locator('.photo').count() === 0 && await home.locator('.page.log').count() === 1)
 
+    // ---- To the newest, over more than anybody reads
+    await home.goto(HOST + '/team') // whoever looks at them here has seen them
+    await dana.evaluate(async () => { for (let i = 0; i < 60; i++) await fetch('/api/send', { method: 'POST', body: JSON.stringify({ id: 'n-many' + String(i).padStart(6, 'a').replace(/[01]/g, 'b'), c: 'lin', x: '第 ' + i + ' 条' }) }) })
+    const [far] = await anew(quick, '/c/dana'); await until('they begin where one was', () => far.locator('.fresh').isVisible(), 8000); await far.waitForTimeout(500)
+    await far.locator('.low').click(); await until('one tap leads to the end', () => far.evaluate(() => { const s = document.querySelector('.log .scroll'); return s.scrollHeight - s.scrollTop - s.clientHeight < 3 }), 5000)
+    await far.waitForTimeout(700); ok('and it stays there', await far.evaluate(() => { const s = document.querySelector('.log .scroll'); return s.scrollHeight - s.scrollTop - s.clientHeight < 3 }) && !await far.locator('.low').isVisible()); await far.close()
+
     // ---- Whoever signs out leaves nothing here
     ok('there is something to leave', (await kept(home, 'pictures')).length > 3 && (await kept(home, 'talks')).length === 1)
-    home.on('dialog', (d) => d.accept()); await p2.close(); await home.goto(HOST + '/team'); await home.locator('form[action="/out"] button').click(); await until('they are out', () => home.locator('h1').first().isVisible())
+    home.on('dialog', (d) => d.accept()); await p2.close(); await home.goto(HOST + '/team'); await home.locator('form[action="/out"] button').waitFor(); silent(true); await home.locator('form[action="/out"] button').click()
+    // Also when nothing answers just then
+    await until('that there is no connection can be seen', () => home.locator('.sheet[data-again]').isVisible(), 9000); ok('and nothing of them', await home.locator('.row').count() === 0)
+    const [early] = await anew(quick, '/c/dana'); await early.waitForTimeout(1500); ok('nor in another window', await early.locator('.row,.log .m').count() === 0); await early.close()
+    silent(false); await until('they are out as soon as it is back', async () => await home.locator('h1').first().isVisible() && await home.locator('[data-again]').count() === 0, 40000)
     await home.waitForTimeout(1000)
     ok('no conversation and no picture is left', !(await kept(home, 'pictures')).length && !(await kept(home, 'talks')).length && await home.evaluate(async () => !await caches.match('/', { cacheName: 'baton-kept' }) && !Object.keys(localStorage).some((k) => k.startsWith('draft'))))
     const [p5] = await anew(quick, '/'); await p5.waitForTimeout(800); ok('and none is shown', await p5.locator('.row').count() === 0)
