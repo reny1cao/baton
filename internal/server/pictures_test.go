@@ -139,6 +139,21 @@ func TestPicturesInAConversation(t *testing.T) {
 			t.Error("a stranger gets it", code)
 		}
 	}
+	// A pass is good for that, for whoever it was given to, and for nothing else
+	_, text = alex.ask("/api/pass", map[string]any{})
+	pass := into[struct{ Pass string }](t, text).Pass
+	if code, again, _ := surf(t, "GET", hub.URL+small, "", "", passHeader, pass); code != 200 || again != got {
+		t.Error("the pass is not good:", code)
+	}
+	for _, x := range [][3]string{{"GET", small, pass + "x"}, {"GET", "/api/open", pass}, {"GET", "/team", pass}, {"GET", "/c/renyi", pass}, {"POST", "/api/send", pass}, {"GET", "/events", pass}} {
+		if code, _, _ := surf(t, x[0], hub.URL+x[1], "", "", passHeader, x[2]); code != 401 {
+			t.Error(x[1], code)
+		}
+	}
+	_, theirs := at(t, hub, "dana", "/").ask("/api/pass", map[string]any{})
+	if code, _, _ := surf(t, "GET", hub.URL+small, "", "", passHeader, into[struct{ Pass string }](t, theirs).Pass); code != 404 {
+		t.Error("Dana gets it with a pass", code)
+	}
 	// It goes on where it stopped
 	r, _ := http.NewRequest("GET", hub.URL+f.URL, nil)
 	r.Header.Set("Cookie", alex.cookie)

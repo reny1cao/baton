@@ -17,7 +17,7 @@ const person = async (user, os, size, o = {}) => {
   const c = await browser.newContext({ userAgent: agent[os], viewport: { width: size[0], height: size[1] }, hasTouch: phone, isMobile: phone, locale: 'zh-CN', timezoneId: 'Asia/Shanghai', permissions: ['clipboard-read', 'clipboard-write'], ...o })
   const p = await c.newPage()
   p.on('pageerror', (e) => ok(`${user}: no error`, false, e.stack))
-  p.on('console', (m) => { if (m.type() === 'error' && !/ERR_INTERNET_DISCONNECTED|ERR_NETWORK|ERR_UPLOAD_FILE_CHANGED|ERR_FAILED|status of/.test(m.text())) ok(`${user}: a quiet console`, false, m.text()) })
+  p.on('console', (m) => { if (m.type() === 'error' && !/ERR_INTERNET_DISCONNECTED|ERR_NETWORK|ERR_UPLOAD_FILE_CHANGED|ERR_FAILED|ERR_CONTENT_LENGTH_MISMATCH|ERR_EMPTY_RESPONSE|ERR_CONNECTION|ERR_INCOMPLETE|status of/.test(m.text())) ok(`${user}: a quiet console`, false, m.text()) })
   p.on('response', async (r) => { if (r.status() >= 400 && r.status() !== 401 && !p.fails) ok(`${user}: nothing is refused`, false, `${r.status()} ${r.url()} ${r.request().postData()} ${await r.text().catch(() => '')}`) })
   if (user) await p.goto(HOST + '/demo/as/' + user)
   return p

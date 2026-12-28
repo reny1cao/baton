@@ -368,11 +368,15 @@ func (h *Hub) sorry(w http.ResponseWriter, r *http.Request, no *refusal) {
 
 // browser finds the member whose cookie this is.
 func (h *Hub) browser(r *http.Request) (*client.Member, string, error) {
-	c, err := r.Cookie(cookieName)
-	if err != nil {
+	auth := ""
+	if c, err := r.Cookie(cookieName); err == nil {
+		auth = "Basic " + login64(c.Value)
+	} else if r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/m/") {
+		auth = h.passes.auth(r)
+	}
+	if auth == "" {
 		return nil, "", refuse(401, "Not signed in.")
 	}
-	auth := "Basic " + login64(c.Value)
 	as := r.Clone(r.Context())
 	as.Header.Set("Authorization", auth)
 	me, err := h.who(as)

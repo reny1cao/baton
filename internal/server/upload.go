@@ -1,6 +1,7 @@
 package server
 
 import (
+	"crypto/rand"
 	"errors"
 	"io"
 	"net/http"
@@ -145,6 +146,10 @@ func (p *parts) add(name, user string, at int64, from io.Reader) (int64, error) 
 // upload takes a file, or with a key a piece of it, that begins at a place in the whole.
 func (h *Hub) upload(w http.ResponseWriter, r *http.Request) error {
 	auth := r.Header.Get("Authorization")
+	if a := h.passes.auth(r); a != "" && auth == "" { // no other website can send that along
+		auth = a
+		r.Header.Set("Authorization", auth)
+	}
 	if c, err := r.Cookie(cookieName); err == nil && auth == "" {
 		if h.sameSite.Check(r) != nil {
 			return refuse(403, "This came from another website, so nothing was done.")
@@ -233,4 +238,50 @@ func (h *Hub) uploaded(r *http.Request, auth string, q url.Values, data []byte) 
 		h.pics.keep(uploadKey(me.User, f.BlobID), data)
 	}
 	return f, nil
+}
+
+// ---- A connection of their own ----------------------------------------------------------
+
+// On a bad connection whatever got lost holds up all that comes after it. So pictures and files
+// go over another one than the words, and a browser makes that only for requests without a cookie.
+// Those bring a pass instead. It is good for files, for as long as the page that asked for it is
+// signed in, and the hub forgets it when it stops.
+const passHeader = "Baton-Pass"
+
+type passes struct {
+	mu  sync.Mutex // guards what follows
+	all map[string]pass
+}
+
+type pass struct {
+	login string
+	until time.Time
+}
+
+// give makes a pass for whoever sent this.
+func (p *passes) give(auth string) string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for k, x := range p.all {
+		if time.Now().After(x.until) {
+			delete(p.all, k)
+		}
+	}
+	key := rand.Text()
+	p.all[sha(key)] = pass{auth, time.Now().Add(24 * time.Hour)}
+	return key
+}
+
+// auth is the login that a request's pass stands for, or "". Whether it is still good is for who to find out.
+func (p *passes) auth(r *http.Request) string {
+	key := r.Header.Get(passHeader)
+	if key == "" {
+		return ""
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if x, ok := p.all[sha(key)]; ok && time.Now().Before(x.until) {
+		return x.login
+	}
+	return ""
 }

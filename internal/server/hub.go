@@ -148,8 +148,9 @@ type Hub struct {
 
 	joins sync.Mutex // one join or removal at a time, so one invite can never create two devices
 
-	pics  *pictures
-	parts *parts
+	pics   *pictures
+	parts  *parts
+	passes passes
 
 	wrote sync.Mutex               // guards what follows
 	looks map[string]template.HTML // what AI tools wrote, as it looks
@@ -174,6 +175,7 @@ func NewHub(o Options) (*Hub, error) {
 	}
 	h.pics = newPictures(filepath.Join(o.Data, "pictures"))
 	h.parts = newParts(filepath.Join(o.Data, "uploads"))
+	h.passes.all = map[string]pass{}
 	h.record = h.readsRecord()
 	if h.files, h.shim, err = downloads(o.PublicURL); err != nil {
 		return nil, err

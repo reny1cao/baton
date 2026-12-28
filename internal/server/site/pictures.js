@@ -2,7 +2,7 @@
 // then a small one, and whoever opens it gets it as it was sent. What breaks off goes on where
 // it stopped, again and again, and what was here once stays on the device.
 'use strict'
-const Pictures = ({ as, away, icon, t }) => {
+const Pictures = ({ get, away, icon, t }) => {
   const blank = 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg"/%3E', most = 100 << 20 // so much is kept of them
   const all = new Map(), queue = []
   let running = 0
@@ -60,12 +60,12 @@ const Pictures = ({ as, away, icon, t }) => {
   }
   async function load(p) {
     const stop = p.stop = new AbortController()
-    let quiet
+    let quiet, more = 0
     const heard = () => { p.heard = performance.now(); clearTimeout(quiet); quiet = setTimeout(() => stop.abort(), 12000) }
     heard()
     try {
       p.parts ??= []; p.size ??= 0
-      const r = await fetch(p.path, { cache: 'no-store', priority: 'low', signal: stop.signal, headers: { ...as, ...p.size && p.tag ? { Range: `bytes=${p.size}-`, 'If-Range': p.tag } : {} } })
+      const r = await get(p.path, { cache: 'no-store', priority: 'low', signal: stop.signal, headers: p.size && p.tag ? { Range: `bytes=${p.size}-`, 'If-Range': p.tag } : {} })
       heard()
       if (r.status === 401) return away()
       if (r.status === 416) { p.parts = null; p.size = 0; throw new Error() }
@@ -76,7 +76,7 @@ const Pictures = ({ as, away, icon, t }) => {
       for (const from = r.body.getReader(); ;) {
         const { done, value } = await from.read(); heard()
         if (done) break
-        p.parts.push(value); p.size += value.length; p.tries = 0
+        p.parts.push(value); p.size += value.length; if ((more += value.length) > 2000) p.tries = 0
       }
       const blob = new Blob(p.parts, { type }); p.size = 0
       done(p, blob); lay(p.key, blob)

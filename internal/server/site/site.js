@@ -40,7 +40,17 @@
   // Not signed in here any more
   let ended = false
   const away = async () => { ended = true; await forget(); location.replace('/') }
-  const pictures = Pictures({ as, away, t, icon: '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.520 0 4.930 1 6.740 2.740L21 8"/><path d="M21 3v5h-5"/></svg>' })
+  // On a bad connection whatever got lost holds up all that comes after it. Pictures and files go over another one
+  // than the words: a browser makes that for what goes without a cookie, and the hub gives a pass for it (upload.go).
+  let pass = null
+  const aside = async (path, o) => {
+    for (let last = false; ; last = true) {
+      const p = await (pass ??= ask('/api/pass', {}).then((d) => d.pass, (e) => { pass = null; throw e })), r = await fetch(path, { ...o, credentials: 'omit', headers: { ...as, ...o.headers, 'Baton-Pass': p } })
+      if (r.status !== 401 || last) return r
+      pass = null // the hub was started again
+    }
+  }
+  const pictures = Pictures({ get: aside, away, t, icon: '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.520 0 4.930 1 6.740 2.740L21 8"/><path d="M21 3v5h-5"/></svg>' })
   const why = (e) => app.tip(e.status ? e.message : t('Could not reach the server.'))
 
   // ---- What is new
@@ -80,7 +90,7 @@
     try {
       tell()
       const d = await ask('/api/open', { ...to?.what ?? app.place, have: app.have })
-      skew = d.now - Date.now(); trying = 1000
+      pass = Promise.resolve(d.pass); skew = d.now - Date.now(); trying = 1000
       app.anew(took(d.news)); at.tab = d.tab; last = 0; here(); remember()
       if (to && goal === to) { goal = null; if (!(touched > to.at)) lead(d.open, to.path) }
       if (d.version !== mark) late = d.version
@@ -127,27 +137,27 @@
   let wait = 1000, again = 0
   // A file goes in pieces, each about as large as gets through in half a second, so that words need not wait
   // behind it. The hub keeps what arrived (upload.go), and after a break it goes on from there.
-  let words = 0, piece = 32 << 10
+  let words = 0, piece = 16 << 10
   const upload = async (f, m) => {
     if (!f.key) { f.key = host.id().slice(2) + host.id().slice(2); if (out.includes(m)) keep(m) }
     for (let at = 0, bad = 0; ;) {
-      for (let n = 0; words && n < 60; n++) await new Promise((yes) => setTimeout(yes, 100))
+      for (let n = 0; (words || app.typing) && n < 80; n++) await new Promise((yes) => setTimeout(yes, 100))
       if (m.off || !out.includes(m)) return
       const began = performance.now(), size = Math.min(piece, f.raw.size - at)
       let d
       try {
         const body = await f.raw.slice(at, at + size).arrayBuffer().catch(() => { throw Object.assign(new Error(t('%s was changed or is gone. Add it again.', f.n)), { status: 1 }) })
-        const r = await fetch('/api/upload?' + new URLSearchParams({ name: f.n, key: f.key, at, size: f.raw.size }), { method: 'POST', headers: as, body, signal: AbortSignal.timeout(15000 + size / 8) })
+        const r = await aside('/api/upload?' + new URLSearchParams({ name: f.n, key: f.key, at, size: f.raw.size }), { method: 'POST', body, signal: AbortSignal.timeout(15000 + size / 8) })
         if (r.status === 401) await away()
         d = await failed(r); bad = 0
       } catch (e) {
-        piece = 16 << 10
+        piece = 8 << 10
         if (e.status && e.status < 500 || navigator.onLine === false || ++bad > 3) throw e
         await new Promise((yes) => setTimeout(yes, 400 * 2 ** bad)); continue
       }
       if (d.blobId) return d
       const took = performance.now() - began
-      if (d.at === at + size) piece = Math.max(16 << 10, Math.min(1 << 20, took < 700 ? piece * 2 : took > 1500 ? piece / 2 : piece)) | 0
+      if (d.at === at + size) piece = Math.max(4 << 10, Math.min(1 << 20, took < 600 ? piece * 2 : took > 1000 ? piece / 2 : piece)) | 0
       at = d.at
     }
   }
@@ -370,7 +380,7 @@
       return link(b ? URL.createObjectURL(b) : f.url)
     }
     try {
-      const b = f.raw ?? ready.get(key) ?? (f.pic ? pictures.has(id, i, f) ?? await pictures.whole(id, i, f) : await fetch(f.url, { headers: as, signal: AbortSignal.timeout(120000) }).then((r) => { if (!r.ok) throw Object.assign(new Error(t('Something went wrong on the server.')), { status: r.status }); return r.blob() }))
+      const b = f.raw ?? ready.get(key) ?? (f.pic ? pictures.has(id, i, f) ?? await pictures.whole(id, i, f) : await aside(f.url, { signal: AbortSignal.timeout(120000) }).then((r) => { if (!r.ok) throw Object.assign(new Error(t('Something went wrong on the server.')), { status: r.status }); return r.blob() }))
       ready.clear(); ready.set(key, b)
       await navigator.share({ files: [new File([b], f.n, { type: f.pic ? b.type : types[/\.(\w+)$/.exec(f.n)?.[1].toLowerCase()] ?? b.type })] })
     } catch (e) {

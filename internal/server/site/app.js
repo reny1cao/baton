@@ -363,11 +363,11 @@ const Baton = (root, host) => {
       (d.files?.length ? `<div class="got">${d.files.map((f, i) => `<div class="${f.pic ? 'pc' : 'fl'}">${f.pic ? `<img src="${f.url}" alt="${esc(f.n)}">` : `${badge(f.n)}<span class="in"><span class="cut">${esc(f.n)}</span><small>${bytes(f.s)}</small></span>`}<button type="button" class="ib" data-a="drop" data-i="${i}" aria-label="${t('Remove')}">${icon.x}</button></div>`).join('')}</div>` : ''), box = $('.with')
     if (box.was !== h) box.innerHTML = box.was = h
   }
-  function typed() {
+  function typed(elsewhere) {
     const el = $('.say textarea'), d = draft()
     d.x = el.value; $('.send').disabled = !d.x.trim() && !d.files?.length
     if (!CSS.supports('field-sizing', 'content')) { el.style.height = 'auto'; el.style.height = el.scrollHeight + 'px' }
-    jot(); above()
+    if (!elsewhere) jot(); above()
   }
   function add(files) {
     const d = draft(), all = [...(d.files ?? []).map((f) => f.s), ...[...files].map((f) => f.size)]
@@ -612,7 +612,7 @@ const Baton = (root, host) => {
   function drafted(id, was, now) {
     const d = write[id], c = cur(); if (!d || (d.x ?? '') !== (was?.x ?? '')) return
     Object.assign(d, { x: now?.x ?? '', re: now?.re, q: now?.q })
-    if (c?.id === id) { $('.say textarea').value = d.x; typed() }
+    if (c?.id === id) { $('.say textarea').value = d.x; typed(true) } // that window has it down, and may be further by now
     list()
   }
   const tip = (s) => { $('.tip')?.remove(); const e = make(`<div class="tip" role="status">${esc(s)}</div>`); root.append(e); clearTimeout(wrote); wrote = setTimeout(() => e.remove(), 2200) }
@@ -731,6 +731,8 @@ const Baton = (root, host) => {
       if (again && c?.more && !c.asked) fill(c).then((ok) => { if (ok && cur() === c) talk(c) })
     }, anew, get place() { const c = cur(); return { c: c?.id ?? '', to: c?.asked ? of(c.id).find((m) => !m.wait && !m.fail)?.id ?? '' : '' } }, get at() { const p = stack.at(-1); return { kind: p.kind, arg: p.arg } }, get unsent() { return [...msgs.values()].filter((m) => m.wait || m.fail) }, msg: (id) => msgs.get(id), has: (id) => chats.has(id),
     // What there is to read when this is opened without a connection
+    // Somebody writes, and what they write is about to go out
+    get typing() { return performance.now() - typedAt < 2500 && !!$('.say textarea')?.value },
     get known() { return { people: Object.values(people), chats: [...chats.values()].map(({ filling, waiting, asked, joins, era, whole, ...c }) => ({ ...c, whole: asked || whole, more: c.more || of(c.id).length > 40 })), msgs: [...chats.values()].flatMap((c) => of(c.id).filter((m) => !m.wait && !m.fail).slice(-40)).map((m) => m.files ? { ...m, files: m.files.map(({ local, ...f }) => f) } : m) } },
     // And what of it there is, for the hub to say what is missing
     get have() { return Object.fromEntries([...chats.values()].filter((c) => c.asked || c.whole).map((c) => [c.id, of(c.id).filter((m) => !m.wait && !m.fail)]).filter(([, l]) => l.length).map(([id, l]) => [id, { first: l[0].id, last: l.at(-1).id, sum: sum(l.map((m) => m.v ?? '').join('')) }])) } }

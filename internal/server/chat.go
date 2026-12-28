@@ -852,10 +852,12 @@ type saying struct {
 // chatAPI answers what the page asks for a person's conversations. It is nil, nil when this is something else.
 func (h *Hub) chatAPI(r *http.Request, me *client.Member, readBody func(any) error) (any, error) {
 	route, q := r.Method+" "+r.URL.Path, r.URL.Query()
-	if !slices.Contains([]string{"GET /api/chat", "POST /api/send", "POST /api/seen", "POST /api/unsay", "GET /api/files", "GET /api/find", "GET /api/who", "POST /api/got", "POST /api/project", "POST /api/project/add", "POST /api/project/leave", "GET /api/open", "POST /api/open", "POST /api/missed", "GET /api/face", "POST /api/face"}, route) {
+	if !slices.Contains([]string{"GET /api/chat", "POST /api/send", "POST /api/seen", "POST /api/unsay", "GET /api/files", "GET /api/find", "GET /api/who", "POST /api/got", "POST /api/project", "POST /api/project/add", "POST /api/project/leave", "GET /api/open", "POST /api/open", "POST /api/pass", "POST /api/missed", "GET /api/face", "POST /api/face"}, route) {
 		return nil, nil
 	}
 	switch route {
+	case "POST /api/pass":
+		return map[string]string{"pass": h.passes.give(r.Header.Get("Authorization"))}, nil
 	case "GET /api/face": // which are taken, but not by whom
 		all := h.numbers()
 		delete(all, me.User)
@@ -938,7 +940,7 @@ func (h *Hub) chatAPI(r *http.Request, me *client.Member, readBody func(any) err
 			}
 		}
 		tab, n := l.opened(s.C, s.To, s.Have)
-		return map[string]any{"tab": tab, "news": n, "now": time.Now().UnixMilli(), "version": h.site.mark, "lang": v.Lang, "open": map[string]string{"c": s.C, "m": s.To}}, nil
+		return map[string]any{"tab": tab, "news": n, "now": time.Now().UnixMilli(), "version": h.site.mark, "lang": v.Lang, "pass": h.passes.give(r.Header.Get("Authorization")), "open": map[string]string{"c": s.C, "m": s.To}}, nil
 	case "GET /api/chat":
 		l, err := now()
 		if err != nil {
