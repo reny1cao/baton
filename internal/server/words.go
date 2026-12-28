@@ -62,6 +62,16 @@ func gapped(sentence string, args []any) string {
 
 var chinese = map[string]string{
 	// The pages around the conversations
+	"How good is the line?": "线路怎么样？",
+	"Turn off a VPN first. It takes about a minute, and nothing of it is sent anywhere.": "请先关掉 VPN。大约要一分钟，结果只在这台设备上，不会发到任何地方。",
+	"Baton now":              "现在的 Baton",
+	"Singapore":              "新加坡",
+	"Hong Kong":              "香港",
+	"Tokyo":                  "东京",
+	"Place":                  "地点",
+	"Usually":                "通常",
+	"Got stuck":              "卡住",
+	"Measure":                "开始测",
 	"No invite yet?":         "还没有邀请？",
 	"added %s":               "%s添加",
 	"What is Baton?":         "Baton 是什么？",

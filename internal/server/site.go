@@ -323,7 +323,11 @@ func (h *Hub) render(w http.ResponseWriter, status int, name string, v *view) er
 	head.Set("X-Content-Type-Options", "nosniff")
 	head.Set("X-Frame-Options", "DENY")
 	head.Set("X-Robots-Tag", "noindex")
-	head.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; script-src 'self'; font-src 'self'; img-src 'self' blob: data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+	reach := "'self'"
+	if name == "line" { // line.js asks how far these are
+		reach += " https://*.amazonaws.com https://*.aliyuncs.com https://*.myqcloud.com"
+	}
+	head.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; script-src 'self'; font-src 'self'; img-src 'self' blob: data:; connect-src "+reach+"; manifest-src 'self'; worker-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
 	w.WriteHeader(status)
 	_, _ = w.Write(out)
 	return nil
@@ -480,7 +484,7 @@ func (h *Hub) visit(user, auth, ip string) (*client.Baton, error) {
 
 func isPage(p string) bool {
 	switch p {
-	case "/", "/join", "/in", "/out", "/lang", "/start", "/projects", "/arrivals", "/team", "/team/me", "/search", "/events", "/push", "/sw.js", "/app.webmanifest", "/favicon.ico", "/offline":
+	case "/", "/join", "/in", "/out", "/lang", "/start", "/projects", "/arrivals", "/team", "/team/me", "/search", "/events", "/push", "/sw.js", "/app.webmanifest", "/favicon.ico", "/offline", "/line":
 		return true
 	}
 	return strings.HasPrefix(p, "/p/") || strings.HasPrefix(p, "/c/") || strings.HasPrefix(p, "/m/") || strings.HasPrefix(p, "/static/") || strings.HasPrefix(p, "/team/devices/") || strings.HasPrefix(p, "/team/invites/")
@@ -509,6 +513,10 @@ func (h *Hub) page(w http.ResponseWriter, r *http.Request) error {
 		return nil
 	case p == "/offline":
 		return h.render(w, 200, "offline", h.view(r, nil))
+	case p == "/line":
+		v := h.view(r, nil)
+		v.Title = v.say("How good is the line?")
+		return h.render(w, 200, "line", v)
 	}
 	if r.Method != "GET" && r.Method != "HEAD" {
 		// Another site must not act with this person's cookie.

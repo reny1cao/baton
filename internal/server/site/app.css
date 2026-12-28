@@ -298,3 +298,4 @@ font:400 var(--t)/var(--lh) var(--font);color:var(--ink);background:var(--bg);po
 .whole>.app{position:fixed;inset:0 0 auto;height:var(--tall,100dvh)}.whole>.app.typing{--sb:0px}
 .whole noscript{display:block;max-width:32em;margin:20vh auto;padding:0 20px;font:16px/1.5 system-ui}
 @media (prefers-color-scheme:dark){.whole{background:#141312;color:#f3efec}}
+#line{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;text-align:right}#line th{color:var(--soft);font-weight:400;font-size:var(--s)}#line th,#line td{padding:6px 0 6px 8px}#line th:first-child,#line td:first-child{text-align:left;padding-left:0}
