@@ -411,7 +411,11 @@
     send: (m) => { own(m); if (!out.some((x) => x.id === m.id)) out.push(m); keep(m).then(() => prepare(m)); flush() },
     drop: (id) => {
       const m = out.find((m) => m.id === id)
-      if (m) { m.off = true; keep(m, { off: true }); return flush() } // it may have arrived, or another window is about to send it
+      if (m) {
+        // It may have arrived, or another window is about to send it. What is on its way now is not waited for
+        m.off = true; keep(m, { off: true }); flush(); if (busy.has(m.c)) ask('/api/unsay', { id }).catch(() => {})
+        return
+      }
       store((s) => s.delete(id))
     },
     unsay: (m) => {

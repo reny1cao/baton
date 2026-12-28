@@ -344,7 +344,7 @@ const Baton = (root, host) => {
   }
   async function jump(id, at) { // at: at once, for whoever comes from elsewhere
     const c = cur()
-    if (!msgs.has(id)) { if (!await reach(c, id) || cur() !== c) return; talk(c) }
+    if (!msgs.has(id)) { const here = await reach(c, id); if (cur() !== c) return; if (!here) return off && tip(t('Could not reach the server.')); talk(c) }
     const e = $(`.m[data-id="${CSS.escape(id)}"]`), s = scroller(); if (!e) return
     const way = () => { const e = $(`.m[data-id="${CSS.escape(id)}"]`), s = scroller(); return e && s ? e.getBoundingClientRect().top - s.getBoundingClientRect().top - Math.max(90, (s.clientHeight - e.offsetHeight) / 3) : 0 }, go = () => { scroller().scrollTop += way() }
     halt(); pin = false; put = at ? go : null
