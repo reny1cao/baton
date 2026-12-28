@@ -117,5 +117,30 @@ final class Person: XCTestCase {
         XCUIDevice.shared.press(.home); Thread.sleep(forTimeInterval: 1)
         _ = get("/demo/more"); picture("17-rings", after: 9); write("board", board)
         ok("a message rings", find(board, ["今天下午能上线吗？"], 2) != nil || board.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "上线")).count > 0)
+
+        // A picture from somebody goes to the sheet that puts it into the album, and one is still there afterwards
+        baton.activate(); _ = find(baton, ["返回", "Back"], 30); tap(baton, "返回", "Back", wait: 2); tap(baton, "Dana", wait: 20)
+        mac("photo"); picture("18-photo", after: 12); write("photo", baton)
+        tap(baton, "看大图", "See the picture"); picture("19-large", after: 4); write("large", baton)
+        tap(baton, "保存", "Save", wait: 4)
+        if find(baton, ["存储图像", "Save Image"], 12) == nil { tap(baton, "保存", "Save", wait: 2) }
+        let sheet = find(baton, ["存储图像", "Save Image"], 30); picture("20-sheet", after: 1); write("sheet", baton)
+        ok("a picture can be put into the album", sheet != nil)
+        if let sheet { sheet.tap(); if let yes = find(board, ["允许", "Allow", "好", "OK"], 8) { yes.tap() } } else { baton.swipeDown() }
+        picture("21-saved", after: 3); write("saved", baton)
+        ok("and one is still in Baton", find(baton, ["返回", "Back"], 8) != nil)
+
+        // Opened again while the server says nothing
+        Thread.sleep(forTimeInterval: 5); mac("silent"); Thread.sleep(forTimeInterval: 2)
+        baton.terminate(); XCUIDevice.shared.press(.home); Thread.sleep(forTimeInterval: 2)
+        for _ in 0 ..< 3 where find(board, ["Baton"], 6) == nil { board.swipeLeft() }
+        let tapped = Date(); tap(board, "Baton", wait: 10)
+        let shown = find(baton, ["结账改版"], 30); say("    it was there \(Int(Date().timeIntervalSince(tapped))) s after the tap"); picture("22-silent", after: 0.5); write("silent", baton)
+        ok("what was there last opens without a server", shown != nil)
+        tap(baton, "Dana", wait: 5); picture("23-silent-talk", after: 3)
+        if let field = find(baton, ["发消息", "Message"], 4) ?? Optional(baton.textViews.firstMatch), field.exists { field.tap(); baton.typeText("In a tunnel"); tap(baton, "发送", "Send") }
+        picture("24-waits", after: 2); mac("back"); var came = false
+        for _ in 0 ..< 12 where !came { Thread.sleep(forTimeInterval: 3); came = get("/api/chat?id=dana").contains("In a tunnel") }
+        picture("25-back", after: 1); ok("what is written meanwhile goes out by itself", came)
     }
 }
