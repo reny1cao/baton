@@ -95,7 +95,7 @@ const Pictures = ({ get, away, icon, t }) => {
     if (![...p.on].some((i) => i.isConnected) && !p.then?.length) { p.asked = false; return }
     if (!p.url && !p.stop && !queue.includes(p)) { queue.push(p); step() }
   }
-  const near = new IntersectionObserver((l) => l.forEach((e) => { if (e.isIntersecting) { near.unobserve(e.target); want(e.target.pic.small) } }), { rootMargin: '800px 0px' })
+  const near = new IntersectionObserver((l) => l.forEach((e) => { if (e.isIntersecting) { near.unobserve(e.target); want(e.target.pic.small) } }), { rootMargin: '800px 0px', scrollMargin: '800px 0px' })
   const one = (key, path, whole) => { let p = all.get(key); if (!p) all.set(key, p = { key, path, whole, on: new Set(), state: '' }); return p }
   // So little is not made smaller (pictures.go)
   const both = (id, n, f) => { const small = one(`${id}/${n}`, f.url.replace('?look', '?small')); return [small, f.s <= 100 << 10 ? small : one(`${id}/${n}/full`, f.url, true)] }

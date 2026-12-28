@@ -197,7 +197,7 @@ const bell = (alerts, after) => {
 
 // ---- When something is down, try again by itself
 if ($('[data-again]')) {
-  const h = $('[data-on]'); if (h && navigator.onLine) h.textContent = h.dataset.on
+  const h = $('[data-down]'); if (h && navigator.onLine) h.textContent = h.dataset.down
   let wait = 3000
   const again = async () => {
     try { if ((await fetch(location.href, { headers: { Accept: 'text/html' }, cache: 'no-store', signal: AbortSignal.timeout(20000) })).ok) return location.reload() } catch { /* not yet */ }
