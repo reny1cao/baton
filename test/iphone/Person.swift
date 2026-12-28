@@ -123,8 +123,8 @@ final class Person: XCTestCase {
         mac("photo"); picture("18-photo", after: 12); write("photo", baton)
         tap(baton, "看大图", "See the picture"); picture("19-large", after: 4); write("large", baton)
         tap(baton, "保存", "Save", wait: 4)
-        if find(baton, ["存储图像", "Save Image"], 12) == nil { tap(baton, "保存", "Save", wait: 2) }
-        let sheet = find(baton, ["存储图像", "Save Image"], 30); picture("20-sheet", after: 1); write("sheet", baton)
+        if find(baton, ["保存图像", "存储图像", "Save Image"], 12) == nil { tap(baton, "保存", "Save", wait: 2) }
+        let sheet = find(baton, ["保存图像", "存储图像", "Save Image"], 30); picture("20-sheet", after: 1); write("sheet", baton)
         ok("a picture can be put into the album", sheet != nil)
         if let sheet { sheet.tap(); if let yes = find(board, ["允许", "Allow", "好", "OK"], 8) { yes.tap() } } else { baton.swipeDown() }
         picture("21-saved", after: 3); write("saved", baton)
