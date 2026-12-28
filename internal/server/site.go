@@ -101,7 +101,7 @@ func newSite() (*site, error) {
 		}
 	}
 	for said := range chinese {
-		if quoted := "'" + strings.ReplaceAll(said, "'", `\'`) + "'"; bytes.Contains(files["app.js"], []byte(quoted)) || bytes.Contains(files["site.js"], []byte(quoted)) {
+		if quoted := "'" + strings.ReplaceAll(said, "'", `\'`) + "'"; bytes.Contains(files["app.js"], []byte(quoted)) || bytes.Contains(files["site.js"], []byte(quoted)) || bytes.Contains(files["pictures.js"], []byte(quoted)) {
 			s.says = append(s.says, said)
 		}
 	}
@@ -864,19 +864,37 @@ func (h *Hub) file(w http.ResponseWriter, r *http.Request, b *client.Baton, boar
 	if m == nil || err != nil || n < 0 || n >= len(m.Files) || board.TakenBack(m.Env.ID) != nil {
 		return refuse(404, "Not found.")
 	}
-	data, err := b.File(r.Context(), m, m.Files[n])
-	if err != nil {
-		return err
-	}
-	h.measure(m.Files[n].BlobID, data)
 	head := w.Header()
-	if kind := picture(data); kind != "" && r.URL.Query().Has("look") {
+	key, q := pictureKey(m.From, m.Env.ID, n), r.URL.Query()
+	show := func(data []byte, kind string) error {
 		head.Set("Content-Type", kind)
 		head.Set("Content-Security-Policy", "sandbox; default-src 'none'")
 		head.Set("X-Content-Type-Options", "nosniff")
 		head.Set("Cache-Control", "private, max-age=3600")
-		_, _ = w.Write(data)
+		h.piece(w, r, data)
 		return nil
+	}
+	if q.Has("small") {
+		if data, kind := h.pics.small(key); kind != "" {
+			return show(data, kind)
+		}
+	}
+	data, err := b.File(r.Context(), m, m.Files[n])
+	if err != nil {
+		return err
+	}
+	kind := picture(data)
+	if kind != "" && isPicture(m.Files[n].Name, len(data)) {
+		h.pics.keep(key, data)
+	}
+	if kind != "" && q.Has("small") {
+		if small, as := h.pics.small(key); as != "" {
+			data, kind = small, as
+		}
+		return show(data, kind)
+	}
+	if kind != "" && q.Has("look") {
+		return show(data, kind)
 	}
 	if r.URL.Query().Has("text") {
 		if !readable(m.Files[n]) || !utf8.Valid(data) {
@@ -896,8 +914,14 @@ func (h *Hub) file(w http.ResponseWriter, r *http.Request, b *client.Baton, boar
 	head.Set("Content-Security-Policy", "sandbox")
 	head.Set("X-Content-Type-Options", "nosniff")
 	head.Set("Cache-Control", "private, no-store")
-	_, _ = w.Write(data)
+	h.piece(w, r, data)
 	return nil
+}
+
+// piece sends a file, or what a page still lacks of it after its connection broke.
+func (h *Hub) piece(w http.ResponseWriter, r *http.Request, data []byte) {
+	w.Header().Set("ETag", `"`+sha(string(data))[:32]+`"`)
+	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(data))
 }
 
 // table is a file with values in rows as people read it, or "" when it is none.

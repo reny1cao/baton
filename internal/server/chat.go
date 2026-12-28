@@ -1,18 +1,13 @@
 package server
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"hash/crc32"
+	"hash/fnv"
 	"html"
 	"html/template"
-	"image"
-	_ "image/gif"
-	_ "image/jpeg"
-	_ "image/png"
-	"io"
 	"maps"
 	"net/http"
 	"net/url"
@@ -57,6 +52,8 @@ type chat struct {
 	More *bool `json:"more,omitempty"`
 	// With this it has all from the oldest of these messages on.
 	Asked bool `json:"asked,omitempty"`
+	// These messages go with those that the page has already, see kept.
+	Joins bool `json:"joins,omitempty"`
 	// Nobody reads what would be written here.
 	Shut bool     `json:"shut,omitempty"`
 	Left []string `json:"left,omitempty"`
@@ -70,6 +67,8 @@ type attached struct {
 	URL string `json:"url"`
 	W   int    `json:"w,omitempty"`
 	H   int    `json:"h,omitempty"`
+	// What it looks like from afar, see pictures.go.
+	Tiny string `json:"tiny,omitempty"`
 }
 
 type line struct {
@@ -95,7 +94,8 @@ type line struct {
 	Got  int `json:"got"`
 	Seen int `json:"seen"`
 	// The page may not have it, and then it need not know.
-	Old bool `json:"old,omitempty"`
+	Old bool   `json:"old,omitempty"`
+	V   string `json:"v"` // a fingerprint of all of the above but Old
 }
 
 type quoted struct {
@@ -249,6 +249,8 @@ func (l *looking) lines(x *client.Talk, from, to int) []line {
 		if m.Mine {
 			l.marks(&y, m, key)
 		}
+		data, _ := json.Marshal(y)
+		y.V = sha(string(data))[:8]
 		out = append(out, y)
 	}
 	return out
@@ -307,14 +309,16 @@ func (l *looking) line(m, before *wire.Msg, x *client.Talk) line {
 	}
 	y.Fixed = m.Mine && !client.CanUnsay(m)
 	if y.Gone = l.b.TakenBack(e.ID) != nil; y.Gone {
+		l.pics.dropAll(m)
 		return y
 	}
 	for n, f := range m.Files {
 		a := attached{N: f.Name, S: f.Size, URL: "/m/" + e.ID + "/" + strconv.Itoa(n)}
-		if a.Pic = slices.Contains(pictures, strings.ToLower(path.Ext(f.Name))) && f.Size <= 10<<20; a.Pic {
+		if a.Pic = isPicture(f.Name, f.Size); a.Pic {
 			a.URL += "?look"
-			size := l.size(f.BlobID)
-			a.W, a.H = size[0], size[1]
+			if p := l.pics.look(pictureKey(m.From, e.ID, n)); p != nil {
+				a.W, a.H, a.Tiny = p.W, p.H, p.Tiny
+			}
 		}
 		a.Txt = readable(f)
 		y.Files = append(y.Files, a)
@@ -488,7 +492,10 @@ func (h *Hub) html(text string) template.HTML {
 	return out
 }
 
-var pictures = []string{".png", ".jpg", ".jpeg", ".gif", ".webp"}
+// isPicture is whether a file is shown as a picture. Larger ones are for a program that is made for them.
+func isPicture(name string, size int) bool {
+	return slices.Contains([]string{".png", ".jpg", ".jpeg", ".gif", ".webp"}, strings.ToLower(path.Ext(name))) && size <= 10<<20
+}
 
 // ---- What an open page is told ------------------------------------------------------
 
@@ -545,17 +552,63 @@ func (l *looking) start() (string, news) {
 	return l.live.open(l.me(), t.told, l.newest()), n
 }
 
+// kept is what a page still has of a conversation from the last time: its first and
+// last message, and a fingerprint of all from the one to the other.
+type kept struct {
+	First string `json:"first"`
+	Last  string `json:"last"`
+	Sum   uint32 `json:"sum"`
+}
+
 // opened is what a page starts with. One conversation in it may be there with all that is to be seen first.
-func (l *looking) opened(talk, reach string) (string, news) {
+// Of those that the page has already, it gets only what it does not have.
+func (l *looking) opened(talk, reach string, have map[string]kept) (string, news) {
 	tab, n := l.start()
-	if x := l.talk(talk); x != nil {
-		// It is there at once, and need not be asked for.
-		p := l.part(x, "", reach)
-		i := slices.IndexFunc(n.Chats, func(c chat) bool { return c.ID == x.ID })
+	for i, c := range n.Chats {
+		x := l.talk(c.ID)
+		p, ok := l.joins(x, reach, have[c.ID])
+		if !ok {
+			if c.ID != talk {
+				continue
+			}
+			p = l.part(x, "", reach) // it is there at once, and need not be asked for
+		}
 		n.Chats[i] = p.Chats[0]
 		n.Msgs = append(slices.DeleteFunc(n.Msgs, func(y line) bool { return y.C == x.ID }), p.Msgs...)
 	}
 	return tab, n
+}
+
+// joins is what a page lacks of a conversation that it has kept. It is not ok when that does not go together.
+func (l *looking) joins(x *client.Talk, reach string, k kept) (n news, ok bool) {
+	at := func(id string) int { return slices.IndexFunc(x.Msgs, func(m *wire.Msg) bool { return m.Env.ID == id }) }
+	from, last := at(k.First), at(k.Last)
+	unread := slices.IndexFunc(x.Msgs, func(m *wire.Msg) bool { return l.b.Unread(m, l.me()) })
+	if i := at(reach); from < 0 || last < from || len(x.Msgs)-from > most || i >= 0 && i < from || unread >= 0 && unread < from {
+		return n, false
+	}
+	all, sum := l.lines(x, from, len(x.Msgs)), fnv.New32a()
+	for _, y := range all[:last+1-from] {
+		_, _ = sum.Write([]byte(y.V))
+	}
+	if sum.Sum32() == k.Sum {
+		all = all[last+1-from:]
+	}
+	c, more := l.chat(x), from > 0
+	c.More, c.Asked, c.Joins = &more, true, true
+	return news{Chats: []chat{c}, Msgs: all}, true
+}
+
+// leads is the conversation, and maybe the message in it, that an address is about.
+func (l *looking) leads(id string) (talk, message string) {
+	m := l.b.ByID[id]
+	if t := l.b.Tasks[id]; t != nil {
+		m = t.History[0]
+	}
+	if m == nil {
+		return "", ""
+	}
+	return l.b.TalkOf(m, l.me(), l.team), m.Env.ID
 }
 
 // newest is the place up to which whoever is told now has everything.
@@ -799,7 +852,7 @@ type saying struct {
 // chatAPI answers what the page asks for a person's conversations. It is nil, nil when this is something else.
 func (h *Hub) chatAPI(r *http.Request, me *client.Member, readBody func(any) error) (any, error) {
 	route, q := r.Method+" "+r.URL.Path, r.URL.Query()
-	if !slices.Contains([]string{"GET /api/chat", "POST /api/send", "POST /api/seen", "POST /api/unsay", "GET /api/files", "GET /api/find", "GET /api/who", "POST /api/got", "POST /api/project", "POST /api/project/add", "POST /api/project/leave", "GET /api/open", "POST /api/missed", "GET /api/face", "POST /api/face"}, route) {
+	if !slices.Contains([]string{"GET /api/chat", "POST /api/send", "POST /api/seen", "POST /api/unsay", "GET /api/files", "GET /api/find", "GET /api/who", "POST /api/got", "POST /api/project", "POST /api/project/add", "POST /api/project/leave", "GET /api/open", "POST /api/open", "POST /api/missed", "GET /api/face", "POST /api/face"}, route) {
 		return nil, nil
 	}
 	switch route {
@@ -862,15 +915,30 @@ func (h *Hub) chatAPI(r *http.Request, me *client.Member, readBody func(any) err
 		return news{Msgs: []line{}}, nil
 	}
 	switch route {
-	case "GET /api/open":
-		// A page goes on after the hub was started again, or after it was opened without a connection.
+	case "GET /api/open", "POST /api/open":
+		// A page goes on after the hub was started again, or begins with what was kept of the last time (sw.js).
+		s := struct {
+			C, To string
+			M     string // or the message that its address is about
+			Have  map[string]kept
+		}{C: q.Get("c"), To: q.Get("to")}
+		if r.Method == "POST" {
+			if err := readBody(&s); err != nil {
+				return nil, err
+			}
+		}
 		l, err := now()
 		if err != nil {
 			return nil, err
 		}
 		l.note(false, "")
-		tab, n := l.opened(q.Get("c"), q.Get("to"))
-		return map[string]any{"tab": tab, "news": n, "now": time.Now().UnixMilli(), "version": h.site.mark}, nil
+		if s.M != "" {
+			if s.C, s.To = l.leads(s.M); s.C == "" {
+				return nil, refuse(404, "Not found.")
+			}
+		}
+		tab, n := l.opened(s.C, s.To, s.Have)
+		return map[string]any{"tab": tab, "news": n, "now": time.Now().UnixMilli(), "version": h.site.mark, "lang": v.Lang, "open": map[string]string{"c": s.C, "m": s.To}}, nil
 	case "GET /api/chat":
 		l, err := now()
 		if err != nil {
@@ -990,6 +1058,9 @@ func (h *Hub) chatAPI(r *http.Request, me *client.Member, readBody func(any) err
 			if _, no := h.unsaid.Load(me.User + " " + s.ID); no {
 				return nil, refuse(410, "This was taken back.")
 			}
+			for n, f := range s.Files {
+				h.pics.sent(uploadKey(me.User, f.BlobID), pictureKey(me.User, s.ID, n))
+			}
 			return b.Say(ctx, client.Said{ID: s.ID, Talk: s.C, Text: s.X, Re: s.Re, Names: s.At, Files: s.Files})
 		}
 		if len(s.All) > 0 {
@@ -1094,59 +1165,6 @@ func plain(err error) error {
 	return &refusal{status: 400, message: err.Error(), format: err.Error()}
 }
 
-// size is how large a picture is, if the hub has had it in its hands.
-func (h *Hub) size(blob string) [2]int {
-	h.wrote.Lock()
-	defer h.wrote.Unlock()
-	return h.sizes[blob]
-}
-
-func (h *Hub) measure(blob string, data []byte) {
-	if c, _, err := image.DecodeConfig(bytes.NewReader(data)); err == nil && c.Width > 0 && c.Height > 0 {
-		h.wrote.Lock()
-		defer h.wrote.Unlock()
-		h.sizes[blob] = [2]int{c.Width, c.Height}
-	}
-}
-
-// upload takes one file for a message that is being written.
-func (h *Hub) upload(w http.ResponseWriter, r *http.Request) error {
-	auth := r.Header.Get("Authorization")
-	if c, err := r.Cookie(cookieName); err == nil && auth == "" {
-		if h.sameSite.Check(r) != nil {
-			return refuse(403, "This came from another website, so nothing was done.")
-		}
-		auth = "Basic " + login64(c.Value)
-		r.Header.Set("Authorization", auth)
-	}
-	if _, err := h.who(r); err != nil {
-		return err
-	}
-	name := path.Base(strings.ReplaceAll(r.URL.Query().Get("name"), "\\", "/"))
-	c := http.NewResponseController(w)
-	_ = c.SetReadDeadline(time.Now().Add(10 * time.Minute))
-	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 20<<20))
-	if err != nil {
-		return refuse(413, "The files are over 20 MB together. Share a link instead. Nothing was sent.")
-	}
-	_ = c.SetReadDeadline(time.Time{})
-	me, err := h.who(r) // it may have taken long, and they may have been removed since
-	if err != nil {
-		return err
-	}
-	b, err := h.visit(me.User, auth, h.clientIP(r))
-	if err != nil {
-		return err
-	}
-	f, err := b.Upload(r.Context(), name, data)
-	if err = refused(err); err != nil {
-		return plain(err)
-	}
-	h.measure(f.BlobID, data)
-	answer(w, 200, f)
-	return nil
-}
-
 // ---- The page itself ---------------------------------------------------------------------
 
 // place is where a conversation is, as an address.
@@ -1169,20 +1187,15 @@ func (h *Hub) app(w http.ResponseWriter, r *http.Request, v *view, b *client.Bat
 		open["p"] = "team"
 	}
 	if id, ok := strings.CutPrefix(p, "/m/"); ok {
-		m := board.ByID[id]
-		if t := board.Tasks[id]; t != nil {
-			m = t.History[0]
-		}
-		if m == nil {
+		if open["c"], open["m"] = l.leads(id); open["c"] == "" {
 			return refuse(404, "Not found.")
 		}
-		open["c"], open["m"] = board.TalkOf(m, v.Me.User, l.team), m.Env.ID
 	} else if id, ok := strings.CutPrefix(p, "/c/"); ok {
 		if open["c"] = id; l.talk(id) == nil {
 			return refuse(404, "Not found.")
 		}
 	}
-	tab, n := l.opened(open["c"], open["m"])
+	tab, n := l.opened(open["c"], open["m"], nil)
 	have, err := h.computers(r.Context(), v.Me.User)
 	if err != nil {
 		return err

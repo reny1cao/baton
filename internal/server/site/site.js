@@ -6,7 +6,8 @@
   const at = JSON.parse(document.getElementById('state').textContent), root = document.getElementById('app'), ua = navigator.userAgent
   const os = /iPhone|iPad|iPod/.test(ua) || /Mac/.test(ua) && navigator.maxTouchPoints > 1 ? 'ios' : /Android/.test(ua) ? 'android' : /Mac/.test(ua) ? 'mac' : 'win'
   const phone = os === 'ios' || os === 'android', shell = /BatonDesk/.test(ua)
-  const old = 'kept' in document.documentElement.dataset // from the last time, because there is no connection now (sw.js)
+  const old = 'kept' in document.documentElement.dataset // from the last time, and what is new since comes after it (sw.js)
+  const mark = /static\/(\w+)/.exec($('script[src]').src)?.[1] // which Baton this is
   let app, skew = old ? 0 : at.now - Date.now()
   const t = (s, ...a) => put(at.words[s] ?? s, / ?%[sd] ?/, a)
   const failed = async (r) => { const d = await r.json().catch(() => ({})); if (!r.ok) throw Object.assign(new Error(d.error || t('Something went wrong on the server.')), { status: r.status }); return d }
@@ -22,63 +23,96 @@
   }
   // Somebody else may have signed in with this browser since. What is done here is only ever done as who the page is for.
   const as = { 'Baton-Me': at.me }, json = { ...as, 'Content-Type': 'application/json' }
+  const calls = new Set()
   const ask = async (path, body) => {
-    const since = performance.now(), data = JSON.stringify(body)
-    asking++
+    const since = performance.now(), data = JSON.stringify(body), stop = new AbortController(), call = { stop, since }
+    // A connection that says nothing any more is given up, and the next one tried
+    const slow = setTimeout(() => stop.abort(), 20000)
+    asking++; calls.add(call)
     try {
-      // A connection that says nothing any more is given up, and the next one tried
-      const r = await fetch(path, { signal: AbortSignal.timeout(20000), ...body === undefined ? { cache: 'no-store', headers: as } : { method: 'POST', headers: json, body: data, keepalive: path === '/api/seen' } })
-      if (r.status === 401) location.replace('/')
+      const r = await fetch(path, { signal: stop.signal, ...body === undefined ? { cache: 'no-store', headers: as } : { method: 'POST', headers: json, body: data, keepalive: path === '/api/seen' } })
+      if (r.status === 401) await away()
       return sift(await failed(r), since)
-    } finally { if (!--asking) heard.clear() }
+    } finally { clearTimeout(slow); calls.delete(call); if (!--asking) heard.clear() }
   }
+  // What was asked before the network was gone gets no answer any more
+  const hurry = () => { trying = wait = 1000; for (const c of calls) if (performance.now() - c.since > 3000) c.stop.abort(); pictures.hurry() }
+  // Not signed in here any more
+  let ended = false
+  const away = async () => { ended = true; await forget(); location.replace('/') }
+  const pictures = Pictures({ as, away, t, icon: '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.520 0 4.930 1 6.740 2.740L21 8"/><path d="M21 3v5h-5"/></svg>' })
   const why = (e) => app.tip(e.status ? e.message : t('Could not reach the server.'))
 
   // ---- What is new
   const saw = new Set(), local = new Map() // what was looked at here, and pictures that are on this device anyway
+  const undone = new Set()
   const took = (d) => {
+    const back = []
     for (const c of d.chats ?? []) { for (const k of ['nw', 'hits', 'named']) c[k] = c[k].filter((id) => !saw.has(id)) }
-    for (const m of d.msgs ?? []) m.files?.forEach((f, i) => { if (f.pic) f.url = local.get(m.id)?.[i] ?? f.url })
+    for (const m of d.msgs ?? []) { m.files?.forEach((f, i) => { if (f.pic && local.get(m.id)?.[i]) f.local = local.get(m.id)[i] }); if (m.gone && !undone.has(m.id)) { undone.add(m.id); back.push(m.id) } }
+    if (back.length && keeps) pictures.drop(back)
     return d
   }
   let es, beat = 0, last = 0, lost = 0, waiting = []
+  const silent = (ms) => { lost ||= setTimeout(() => app.line(false), ms) }, here = () => { beat = Date.now(); clearTimeout(lost); lost = 0; app.line(true) }
   function listen() {
     if (!at.tab) return renew()
-    es?.close(); beat = Date.now(); lost ||= setTimeout(() => app.line(false), 5000)
+    es?.close(); beat = Date.now(); silent(5000)
     es = new EventSource(`/events?tab=${at.tab}&last=${last}`)
-    const here = () => { beat = Date.now(); clearTimeout(lost); lost = 0; app.line(true) }
-    es.onopen = () => { here(); flush(); look(); adopt(true); setTimeout(adopt, 5000) }
+    es.onopen = () => { here(); pictures.hurry(); wait = 1000; flush(); look(); adopt(true); setTimeout(adopt, 5000) }
     es.addEventListener('here', here)
     es.addEventListener('again', fresh)
     es.onmessage = (e) => { here(); last = +e.lastEventId; const d = took(JSON.parse(e.data))
       if (asking) { const at = performance.now(); d.msgs.forEach((x) => heard.set(x.id, { at, x })); d.chats?.forEach((x) => heard.set('c ' + x.id, { at, x })) }
       app.take(d); remember(); if (d.msgs.some((m) => m.f !== at.me)) ask('/api/got', { tab: at.tab, n: last }).catch(() => {}); tidy(); waiting.splice(0).forEach((f) => f()) }
     es.onerror = () => {
-      lost ||= setTimeout(() => app.line(false), 3000)
+      silent(3000)
       if (es.readyState === 2) setTimeout(() => ask('/api/got', { tab: at.tab, n: last }).then(listen, (e) => e.status === 401 || listen()), 4000)
     }
   }
   // The hub does not know this page any more, or the page is one that was kept. It goes on with what there is now.
-  let renewing = false, late = false
+  let renewing = false, late = '', trying = 1000, retry = 0, goal = null, joining = []
   const fresh = () => { at.tab = ''; listen() }
   async function renew() {
     if (renewing) return
-    renewing = true; es?.close(); es = null
+    clearTimeout(retry); renewing = true; es?.close(); es = null; silent(5000)
+    const to = goal
     try {
-      await tell()
-      const d = await ask('/api/open?' + new URLSearchParams(app.place))
-      late = d.version !== at.version; skew = d.now - Date.now()
-      await app.anew(took(d.news)); at.tab = d.tab; last = 0; remember()
-    } catch (e) { app.line(false); if (e.status !== 401) setTimeout(listen, 4000) }
-    renewing = false
+      tell()
+      const d = await ask('/api/open', { ...to?.what ?? app.place, have: app.have })
+      skew = d.now - Date.now(); trying = 1000
+      app.anew(took(d.news)); at.tab = d.tab; last = 0; here(); remember()
+      if (to && goal === to) { goal = null; if (!(touched > to.at)) lead(d.open, to.path) }
+      if (d.version !== mark) late = d.version
+      if (keeps && (d.version !== at.version || d.lang !== zhOrEn)) shelve().catch(() => {})
+    } catch (e) {
+      if (e.status === 401 || e.status === 403) return away()
+      if (e.status === 404 && to) { goal = null; return location.assign(to.path + '?now') }
+      app.line(false); retry = setTimeout(listen, trying = Math.min(trying * 1.6, 15000))
+    } finally { renewing = false; joining.splice(0).forEach((f) => f()) }
     if (at.tab) listen()
   }
-  // Baton itself is newer now. What is being written is kept, except for files.
-  setInterval(() => { if (late && !app.busy && !out.length) location.reload() }, 3000)
-  const alive = () => { if (es && document.visibilityState === 'visible' && (es.readyState === 2 || Date.now() - beat > 22000)) listen() }
+  // Where an address leads that was not known here before
+  let touched = 0
+  addEventListener('pointerdown', () => { touched = performance.now() }, true)
+  const lead = ({ c, m }, path) => { if (!app.has(c)) return location.assign(path + '?now'); app.go('c', c, m ? { m } : {}) }
+  // Baton itself is newer now. That waits until nobody looks, and until the worker has it (sw.js).
+  // What is being written is kept, except for files.
+  let looked = 0
+  setInterval(async () => {
+    if (!late || app.busy || out.length || document.visibilityState === 'visible' && performance.now() - Math.max(touched, 0) < 60000) return
+    if (keeps && navigator.serviceWorker?.controller) {
+      if (Date.now() - looked > 60000) { looked = Date.now(); await (await navigator.serviceWorker.getRegistration())?.update().catch(() => {}) }
+      const has = (await caches.keys()).filter((k) => k.startsWith('baton-/'))
+      if (has.length !== 1 || has[0] !== 'baton-/static/' + late) return
+    }
+    location.reload()
+  }, 3000)
+  const alive = () => { if (es && document.visibilityState === 'visible' && (es.readyState === 2 || Date.now() - beat > 22000)) { hurry(); listen() } }
   setInterval(alive, 5000)
-  addEventListener('online', () => listen()); addEventListener('offline', () => app.line(false))
-  addEventListener('pageshow', (e) => { if (e.persisted) listen() })
+  const back = () => { hurry(); if (at.tab || !renewing) listen(); flush() }
+  addEventListener('online', back); addEventListener('offline', () => app.line(false))
+  addEventListener('pageshow', (e) => { if (e.persisted) back() })
 
   // ---- What was seen
   const seen = new Map()
@@ -87,26 +121,72 @@
   const look = () => { soon ||= setTimeout(tell, 150) }
 
   // ---- What was written. It is kept on the device until the hub has it, also when the page is closed.
-  const keep = async (m, more) => { m.kept = !!await store((s) => s.put({ id: m.id, me: at.me, ...more, m: { ...m, files: m.files?.map(({ n, s, pic, raw, up }) => ({ n, s, pic, raw, up })) } })) || m.kept }
+  const keep = async (m, more) => { m.kept = !!await store((s) => s.put({ id: m.id, me: at.me, ...more, m: { ...m, made: undefined, files: m.files?.map(({ n, s, pic, raw, up, key, fit }) => ({ n, s, pic, raw, up, key, fit })) } })) || m.kept }
   const out = [] // what waits to be sent
   const busy = new Set() // the conversations in which something is on its way
   let wait = 1000, again = 0
-  const upload = async (f) => {
-    const r = await fetch('/api/upload?name=' + encodeURIComponent(f.n), { method: 'POST', headers: as, body: f.raw, signal: AbortSignal.timeout(30000 + f.s / 20) }).catch(async (e) => {
-      // Either there is no network, or the file is not what it was when it was chosen
-      if (await f.raw.arrayBuffer().then(() => true, () => false)) throw e
-      throw Object.assign(new Error(t('%s was changed or is gone. Add it again.', f.n)), { status: 1 })
-    })
-    return failed(r)
+  // A file goes in pieces, each about as large as gets through in half a second, so that words need not wait
+  // behind it. The hub keeps what arrived (upload.go), and after a break it goes on from there.
+  let words = 0, piece = 32 << 10
+  const upload = async (f, m) => {
+    if (!f.key) { f.key = host.id().slice(2) + host.id().slice(2); if (out.includes(m)) keep(m) }
+    for (let at = 0, bad = 0; ;) {
+      for (let n = 0; words && n < 60; n++) await new Promise((yes) => setTimeout(yes, 100))
+      if (m.off || !out.includes(m)) return
+      const began = performance.now(), size = Math.min(piece, f.raw.size - at)
+      let d
+      try {
+        const body = await f.raw.slice(at, at + size).arrayBuffer().catch(() => { throw Object.assign(new Error(t('%s was changed or is gone. Add it again.', f.n)), { status: 1 }) })
+        const r = await fetch('/api/upload?' + new URLSearchParams({ name: f.n, key: f.key, at, size: f.raw.size }), { method: 'POST', headers: as, body, signal: AbortSignal.timeout(15000 + size / 8) })
+        if (r.status === 401) await away()
+        d = await failed(r); bad = 0
+      } catch (e) {
+        piece = 16 << 10
+        if (e.status && e.status < 500 || navigator.onLine === false || ++bad > 3) throw e
+        await new Promise((yes) => setTimeout(yes, 400 * 2 ** bad)); continue
+      }
+      if (d.blobId) return d
+      const took = performance.now() - began
+      if (d.at === at + size) piece = Math.max(16 << 10, Math.min(1 << 20, took < 700 ? piece * 2 : took > 1500 ? piece / 2 : piece)) | 0
+      at = d.at
+    }
   }
+  // A phone's camera makes far more of a photo than one sees in a conversation, and it would be on its way for
+  // minutes. What goes out is as large as with other messengers. A computer sends every file as it is.
+  const drawn = async (img, side, quality) => {
+    const k = Math.min(1, side / Math.max(img.naturalWidth, img.naturalHeight)), c = document.createElement('canvas')
+    c.width = Math.max(1, Math.round(img.naturalWidth * k)); c.height = Math.max(1, Math.round(img.naturalHeight * k))
+    const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(img, 0, 0, c.width, c.height)
+    if (img.png) { const all = x.getImageData(0, 0, c.width, c.height).data; for (let i = 3; i < all.length; i += 4) if (all[i] < 255) return null }
+    return new Promise((yes) => c.toBlob(yes, 'image/jpeg', quality))
+  }
+  const fit = async (f) => {
+    const type = f.raw?.type, img = new Image()
+    if (!f.pic || f.fit || !type || type === 'image/gif') return
+    f.fit = true
+    try {
+      img.src = f.local ?? URL.createObjectURL(f.raw); await img.decode(); img.png = type === 'image/png'
+      if (phone && f.raw.size > (img.png ? 600 : 300) << 10) {
+        const b = await drawn(img, 2048, .85)
+        if (b && b.size < f.raw.size * .8) { f.raw = new File([b], f.n = f.n.replace(/\.\w+$/, '') + '.jpg', { type: b.type }); f.s = b.size }
+      }
+      if (f.raw.size > 100 << 10) return await drawn(img, 800, .7)
+    } catch { /* it goes as it is */ }
+  }
+  // It is on this device, and so it stays there to be seen
+  const prepare = (m) => m.made ??= m.files?.some((f) => f.pic) && (async () => {
+    for (const [i, f] of m.files.entries()) { const small = await fit(f); if (keeps && f.pic) await pictures.keep(m.id, i, small ?? f.raw, small && f.raw) }
+    if (out.includes(m)) await keep(m)
+  })()
   const parcel = (m) => ({ id: m.id, c: m.c, x: m.x, re: m.re, at: m.at, files: m.files?.map((f) => f.up) })
   const gone = (m) => { const i = out.indexOf(m); if (i >= 0) out.splice(i, 1) }
-  // One after the other in each conversation. A file that takes long holds up only what comes after it there.
-  const flush = () => { clearTimeout(again); for (const c of new Set(out.map((m) => m.c))) carry(c) }
-  async function carry(c) {
-    if (busy.has(c)) return
-    busy.add(c)
-    for (let m; (m = out.find((m) => m.c === c));) {
+  // One after the other in each conversation. What has a file with it takes long, and words overtake it, unless they are about it.
+  const flush = () => { clearTimeout(again); for (const c of new Set(out.map((m) => m.c))) { carry(c, false); carry(c, true) } }
+  async function carry(c, large) {
+    const lane = c + (large ? ' files' : '')
+    if (busy.has(lane)) return
+    busy.add(lane)
+    for (let m; (m = out.find((m) => m.c === c && large === !!m.files?.length && !out.some((x) => x.id === m.re)));) {
       try {
         const kept = await store((s) => s.get(m.id))
         // Another page of this browser may have sent it, or taken it back. Not so on a device that is
@@ -114,13 +194,15 @@
         if (kept === undefined && m.kept) { gone(m); if (app.msg(m.id)?.wait) app.take({ drop: [m.id] }); continue }
         if (kept?.off) m.off = true
         if (!m.off) {
-          for (const f of m.files ?? []) if (!f.up) { f.up = await upload(f); if (out.includes(m)) keep(m) }
+          if (large) { await prepare(m); for (const f of m.files) if (!f.up && !m.off) { f.up = await upload(f, m); if (out.includes(m)) keep(m) } }
           if (!out.includes(m)) continue
+          if (m.off && !m.tried) { gone(m); store((s) => s.delete(m.id)); continue }
           m.tried = true
-          const d = await ask('/api/send', parcel(m))
+          words++
+          const d = await ask('/api/send', parcel(m)).finally(() => { words-- })
           wait = 1000
           if (!m.off) {
-            gone(m); store((s) => s.delete(m.id)); app.take(took(d)); if (d.missed) app.tip(t('%s did not get this message.', d.missed))
+            gone(m); store((s) => s.delete(m.id)); app.take(took(d)); remember(); if (d.missed) app.tip(t('%s did not get this message.', d.missed))
             continue
           }
         }
@@ -137,12 +219,13 @@
         app.take({ msgs: [{ ...app.msg(m.id), wait: undefined, fail: true }] }); why(e); keep(m, { fail: true })
       }
     }
-    busy.delete(c)
+    busy.delete(lane)
+    if (large && out.some((m) => m.c === c && !m.files?.length)) carry(c, false) // what was about it
   }
   // The page may end here, so all that can go goes at once. If it is there again, it asks whether that arrived.
   let left = ''
   const leave = () => {
-    tell()
+    tell(); if (later) write()
     const all = out.filter((m) => !m.off && (m.files ?? []).every((f) => f.up)), which = all.map((m) => m.id).join()
     if (left === which) return // it is told twice that the page ends
     left = which; setTimeout(() => { left = '' }, 2000)
@@ -151,13 +234,14 @@
   }
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') leave() })
   addEventListener('pagehide', leave)
-  const pictures = (m) => local.set(m.id, m.files?.map((f) => f.pic && (f.url ??= URL.createObjectURL(f.raw))))
+  const own = (m) => local.set(m.id, m.files?.map((f) => f.pic && (f.local = f.url ??= URL.createObjectURL(f.raw))))
 
   // What was written here before, or in another window that is closed by now, goes out from this one.
   // What was answered in a notification (sw.js) has no window, and goes out at once.
   const adopt = (now) => store((s) => s.getAll()).then((all) => {
     for (let { m, me, fail, off, rung } of (all ?? []).sort((a, b) => a.m.t - b.m.t)) {
-      if (me !== at.me || now && !rung || out.some((x) => x.id === m.id)) continue
+      if (me !== at.me) { store((s) => s.delete(m.id)); continue } // of whoever was signed in here before
+      if (now && !rung || out.some((x) => x.id === m.id)) continue
       const had = app.msg(m.id)
       if (had?.fail && !off) continue
       if (had && !off) { store((s) => s.delete(m.id)); continue } // it did arrive
@@ -166,15 +250,23 @@
       if (old) keep(m, { fail })
       if (!fail) out.push(Object.assign(m, { tried: true, off, kept: true }))
       if (off) app.take(m.sent ? { msgs: [{ ...m, gone: true }] } : { drop: [m.id] })
-      else { pictures(m); app.take({ msgs: [{ ...m, wait: fail ? undefined : true, fail }] }) }
+      else { own(m); app.take({ msgs: [{ ...m, wait: fail ? undefined : true, fail }] }) }
     }
     flush()
   })
 
-  // ---- What was said last can be read without a connection too
-  const shelf = 'caches' in window && !shell && (() => caches.open('baton-kept'))
+  // ---- What was said last is there at once the next time, also without a connection
+  const keeps = 'caches' in window && !shell, zhOrEn = zh ? 'zh' : 'en'
   let later = 0
-  const remember = (soon) => { if (shelf) later ||= setTimeout(() => { later = 0; shelf().then((c) => c.put('/messages', new Response(JSON.stringify({ me: at.me, ...app.known })))).catch(() => {}) }, soon ? 200 : 3000) }
+  const write = () => { clearTimeout(later); later = 0; if (!ended) shelf('talks', (s) => s.put({ me: at.me, ...app.known }, 'last')) }
+  const remember = (soon) => { if (keeps) later ||= setTimeout(write, soon ? 200 : 3000) }
+  const plain = (r) => { const h = new Headers(r.headers); h.delete('Content-Encoding'); h.delete('Content-Length'); return h }
+  // And the page they stand on, as the server makes it now
+  const shelve = async () => {
+    const r = await fetch('/', { headers: { Accept: 'text/html' }, signal: AbortSignal.timeout(60000) }), text = await r.text(), d = JSON.parse(new DOMParser().parseFromString(text, 'text/html').getElementById('state')?.textContent ?? 'null')
+    if (d?.me !== at.me || ended) return
+    await (await caches.open('baton-kept')).put('/', new Response(text, { headers: plain(r) })); Object.assign(at.words, d.words); at.version = d.version; at.push = d.push; at.computers = d.computers
+  }
 
   // ---- The address. The list is at the bottom of the history, a conversation on it, and what belongs to one on that.
   const where = (kind, arg) => kind === 'c' ? '/c/' + arg.split('/').map(encodeURIComponent).join('/') : location.pathname
@@ -198,7 +290,7 @@
     if (!kind) return deep && history.go(-deep)
     const there = () => kind === 'c' ? app.has(id) : app.msg(id)
     if (!there()) await new Promise((yes) => { waiting.push(yes); setTimeout(yes, 1500); alive() })
-    if (!there()) location.href = path
+    if (!there()) { goal = { what: { [kind]: id }, path, at: performance.now() }; fresh() }
     else if (kind === 'c') app.go('c', id); else app.go('c', app.msg(id).c, { m: id })
   }
 
@@ -244,7 +336,7 @@
     try {
       const r = await fetch(form?.getAttribute('action') ?? '/team', { method: form ? 'POST' : 'GET', headers: { ...as, Accept: 'text/html', 'Baton-Part': '1' }, body: form && new URLSearchParams(new FormData(form)), signal: AbortSignal.timeout(20000) })
       const d = new DOMParser().parseFromString(await r.text(), 'text/html'), info = $('.info', d), box = $('.info', el)
-      if (r.status === 401 || r.ok && !info) return location.replace('/')
+      if (r.status === 401 || r.ok && !info) return away()
       if (!r.ok) throw Object.assign(new Error($('.sheet p', d)?.textContent || t('Something went wrong on the server.')), { status: r.status })
       for (const x of info.querySelectorAll('[data-user]')) x.replaceWith(app.face(x.dataset.user))
       box.replaceChildren(...info.children)
@@ -257,24 +349,46 @@
     const f = e.target, to = f.getAttribute('action') ?? ''
     if (to !== '/out' && !to.startsWith('/team/')) return
     e.preventDefault(); e.stopPropagation()
-    if (to === '/out') return store((s) => s.getAll()).then((all) => {
+    if (to === '/out') return store((s) => s.getAll()).then(async (all) => {
       // Also what was written in another window of this browser
       const n = all?.filter((x) => x.me === at.me).length ?? app.unsent.length
-      if (confirm(n ? t('Not sent yet: %d. Whoever signs out here loses that. Sign out?', n) : f.dataset.sure)) f.submit()
+      if (!confirm(n ? t('Not sent yet: %d. Whoever signs out here loses that. Sign out?', n) : f.dataset.sure)) return
+      ended = true
+      for (const c of [forget(), store((s) => s.clear())]) await c
+      try { Object.keys(localStorage).filter((k) => k === 'me' || k.startsWith('draft ')).forEach((k) => localStorage.removeItem(k)) } catch { /* nothing is kept */ }
+      f.submit()
     })
     if (!f.dataset.sure || confirm(f.dataset.sure)) team(f.closest('.page'), f)
   })
+  // The app on an iPhone's Home Screen shows a download as a page without a way back. So the file goes to the sheet
+  // that also puts pictures into the album. That opens only right after a tap, and what took long to come needs another.
+  const ready = new Map()
+  const file = async (f, id, i) => {
+    const link = (href) => Object.assign(document.createElement('a'), { href, download: f.n }).click(), key = id + '/' + i
+    if (!(os === 'ios' && navigator.standalone && navigator.share)) {
+      const b = !shell && f.pic && !f.local && pictures.has(id, i, f)
+      return link(b ? URL.createObjectURL(b) : f.url)
+    }
+    try {
+      const b = f.raw ?? ready.get(key) ?? (f.pic ? pictures.has(id, i, f) ?? await pictures.whole(id, i, f) : await fetch(f.url, { headers: as, signal: AbortSignal.timeout(120000) }).then((r) => { if (!r.ok) throw Object.assign(new Error(t('Something went wrong on the server.')), { status: r.status }); return r.blob() }))
+      ready.clear(); ready.set(key, b)
+      await navigator.share({ files: [new File([b], f.n, { type: f.pic ? b.type : types[/\.(\w+)$/.exec(f.n)?.[1].toLowerCase()] ?? b.type })] })
+    } catch (e) {
+      if (e.name === 'NotAllowedError') app.tip(t('It is here now. Tap once more to save it.')); else if (e.name !== 'AbortError') why(e)
+    }
+  }
+  const types = { pdf: 'application/pdf', txt: 'text/plain', md: 'text/plain', csv: 'text/csv', json: 'application/json', zip: 'application/zip', mp4: 'video/mp4', mov: 'video/quicktime', mp3: 'audio/mpeg', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' }
   const links = { somebody: { open: true, shown: true }, computer: { user: at.me, use: 'computer' }, phone: { user: at.me, use: 'phone' } }
   const say = (...what) => { window.webkit?.messageHandlers?.baton?.postMessage(what); window.chrome?.webview?.postMessage(what) }
   let asked = ''
   const host = {
-    os, me: at.me, t, shell, lang: at.lang || navigator.language, invites: true,
+    os, me: at.me, t, shell, pictures, lang: at.lang || navigator.language, invites: true,
     now: () => Date.now() + skew, awake: () => document.visibilityState === 'visible' && (phone || shell || document.hasFocus()),
     id: () => 'n-' + Array.from(crypto.getRandomValues(new Uint8Array(10)), (x) => 'abcdefghijklmnopqrstuvwxyz234567'[x & 31]).join(''),
     hello, push, back: () => { mine = true; history.back() }, hide: () => say('hide'),
     count: (n, open) => { document.title = n ? `(${n}) Baton` : 'Baton'; navigator[n ? 'setAppBadge' : 'clearAppBadge']?.(n).catch(() => {}); say('count', n); unseen = open },
     keep: (c, { x, re, q }) => { try { if (x || re) localStorage.setItem(draft(c), JSON.stringify({ x, re, q })); else localStorage.removeItem(draft(c)) } catch { /* nothing is kept */ } }, kept: (c) => { try { return parse(localStorage.getItem(draft(c))) } catch { return null } },
-    send: (m) => { pictures(m); if (!out.some((x) => x.id === m.id)) out.push(m); keep(m); flush() },
+    send: (m) => { own(m); if (!out.some((x) => x.id === m.id)) out.push(m); keep(m).then(() => prepare(m)); flush() },
     drop: (id) => {
       const m = out.find((m) => m.id === id)
       if (m?.tried) { m.off = true; keep(m, { off: true }); return flush() } // it may have arrived
@@ -285,7 +399,9 @@
       const x = out.find((x) => x.id === m.id) ?? { ...m }; Object.assign(x, { off: true, sent: true }) // the answer to sending it may still be on its way
       if (!out.includes(x)) out.push(x); keep(x, { off: true }); flush()
     },
-    seen: (c, ids) => { const all = seen.get(c) ?? new Set(); seen.set(c, all); ids.forEach((id) => { all.add(id); saw.add(id) }); look(); tidy(unseen.filter((id) => id !== c)) },
+    seen: (c, ids) => { const all = seen.get(c) ?? new Set(); seen.set(c, all); ids.forEach((id) => { all.add(id); saw.add(id) }); look(); remember(); tidy(unseen.filter((id) => id !== c)) },
+    // Until it is certain what is new, nothing is asked for twice
+    joined: () => at.tab ? null : new Promise((yes) => joining.push(yes)),
     older: async (id, before, to) => { const d = took(await ask('/api/chat?' + new URLSearchParams({ id, before: before ?? '', to: to ?? '' }))); remember(); return d },
     files: async (id) => (await ask('/api/files?' + new URLSearchParams({ id }))).msgs,
     find: async (q) => { asked = q; await new Promise((yes) => setTimeout(yes, 140)); return asked === q ? (await ask('/api/find?' + new URLSearchParams({ q }))).msgs : [] },
@@ -294,7 +410,7 @@
     link: (kind, room) => ask('/api/invites', { ...links[kind], room }),
     // Until now an invite was only looked at, and nobody else sees it in the list
     share: async (l) => { ask('/api/invites/given', { link: l.link }).catch(() => {}); if (phone && navigator.share) try { return void await navigator.share({ url: l.link }) } catch (e) { if (e.name === 'AbortError') return } await copy(l.link); return 'copied' },
-    copy, file: (f) => { const a = Object.assign(document.createElement('a'), { href: f.url, download: f.n }); a.click() },
+    copy, file,
     text: (f) => ask(f.url + '?text'),
     project: async (name, who) => { const d = await ask('/api/project', { name, who }); app.take(took({ chats: d.chats })); return d.id },
     added: async (id, who) => app.take(took({ chats: (await ask('/api/project/add', { id, who })).chats })),
@@ -309,12 +425,13 @@
   app = window.baton = Object.assign(Baton(root, host), { open })
   if (!old) app.take(took(at.news))
   else {
-    // What was kept last is newer than the page
-    const d = await shelf().then((c) => c.match('/messages')).then((r) => r?.json()).catch(() => null)
+    // What was kept last is newer than the page. That there is no connection is said only when it is certain.
+    const d = await shelf('talks', (s) => s.get('last'))
     app.take(d?.me === at.me ? d : took(at.news))
     const [, kind, id] = /^\/([cm])\/(.+)/.exec(location.pathname) ?? [], what = id && decodeURIComponent(id)
-    at.open = kind === 'c' && app.has(what) ? { c: what } : kind === 'm' && app.msg(what) ? { c: app.msg(what).c, m: what } : {}
-    at.tab = ''; app.line(false)
+    at.open = kind === 'c' && app.has(what) ? { c: what } : kind === 'm' && app.msg(what) ? { c: app.msg(what).c, m: what } : location.pathname === '/team' ? { p: 'team' } : {}
+    if (what && !at.open.c) goal = { what: { [kind]: what }, path: location.pathname, at: performance.now() }
+    at.tab = ''
   }
   const again2 = history.state?.n === 1 && history.state.kind === 'c' && at.open.c === history.state.arg // loaded once more: the list lies under it already
   // So it does under any other page, which is not there any more
@@ -323,11 +440,13 @@
   if (at.open.p) { app.go(at.open.p, undefined, { still: true }); push(at.open.p) }
   if (at.open.c) { app.go('c', at.open.c, { m: at.open.m, still: true }); if (again2) deep = 1; else push('c', at.open.c) }
   adopt()
+  // Whoever was here before leaves nothing, also not in another window
+  try { localStorage.setItem('me', at.me); addEventListener('storage', (e) => { if (e.key === 'me' && e.newValue !== at.me) away() }); Object.keys(localStorage).filter((k) => k.startsWith('draft ') && !k.startsWith(draft(''))).forEach((k) => localStorage.removeItem(k)) } catch { /* nothing is kept */ }
   // It is opened without a connection some day, perhaps the next time
-  if (shelf && !old && 'serviceWorker' in navigator) { remember(true); shelf().then(async (c) => { if (!await c.match('/')) { const r = await fetch('/', { headers: { Accept: 'text/html' } }); if (r.headers.get('Baton-App')) await c.put('/', r) } }).catch(() => {}) }
+  if (keeps && !old && 'serviceWorker' in navigator) { remember(true); caches.match('/', { cacheName: 'baton-kept' }).then((r) => r || shelve()).catch(() => {}) }
   listen(); if (at.tab) app.ready(); tidy(); if (able) told2()
   if (!phone && document.activeElement === document.body) $('.home', root).focus({ preventScroll: true }) // so that the keys work from the start
-  for (const e of ['visibilitychange', 'focus']) (e === 'focus' ? window : document).addEventListener(e, () => { if (host.awake()) { app.see(); alive() } })
+  for (const e of ['visibilitychange', 'focus']) (e === 'focus' ? window : document).addEventListener(e, () => { if (host.awake()) { app.see(); alive(); if (!at.tab) { trying = 1000; listen() } } })
   // A window that opens gives the keyboard to the first field there is. It belongs to the conversation, or to nobody.
   if (shell) addEventListener('focus', () => setTimeout(() => { const f = root.querySelector('.say textarea'), on = document.activeElement; if (f) { if (on === document.body || on?.type === 'search') f.focus() } else if (on?.type === 'search' && !on.value) on.blur() }))
   // Safari lays its keyboard over the page. An app on the Home Screen may also say that the window is smaller

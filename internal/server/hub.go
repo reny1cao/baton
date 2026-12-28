@@ -8,6 +8,7 @@ package server
 import (
 	"bytes"
 	"cmp"
+	"compress/gzip"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -147,9 +148,11 @@ type Hub struct {
 
 	joins sync.Mutex // one join or removal at a time, so one invite can never create two devices
 
+	pics  *pictures
+	parts *parts
+
 	wrote sync.Mutex               // guards what follows
 	looks map[string]template.HTML // what AI tools wrote, as it looks
-	sizes map[string][2]int        // of pictures, by blob
 
 	health   sync.Mutex // guards what follows
 	healthAt time.Time
@@ -159,7 +162,7 @@ type Hub struct {
 func NewHub(o Options) (*Hub, error) {
 	h := &Hub{
 		o: o, mail: newStalwart(o.StalwartURL, adminUser, o.AdminPassword), http: &http.Client{Timeout: 10 * time.Second},
-		logins: map[string]cachedLogin{}, claims: map[string]claim{}, open: map[*context.CancelFunc]string{}, listen: map[string]int{}, heard: map[string]time.Time{}, active: map[string]time.Time{}, visits: map[string]*visit{}, looks: map[string]template.HTML{}, sizes: map[string][2]int{}, sameSite: http.NewCrossOriginProtection(), arrived: make(chan struct{}),
+		logins: map[string]cachedLogin{}, claims: map[string]claim{}, open: map[*context.CancelFunc]string{}, listen: map[string]int{}, heard: map[string]time.Time{}, active: map[string]time.Time{}, visits: map[string]*visit{}, looks: map[string]template.HTML{}, sameSite: http.NewCrossOriginProtection(), arrived: make(chan struct{}),
 		state: state{Team: o.Team, Members: []client.Member{}, Invites: []invite{}},
 	}
 	data, err := os.ReadFile(h.statePath())
@@ -169,6 +172,8 @@ func NewHub(o Options) (*Hub, error) {
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("%s: %w", h.statePath(), err)
 	}
+	h.pics = newPictures(filepath.Join(o.Data, "pictures"))
+	h.parts = newParts(filepath.Join(o.Data, "uploads"))
 	h.record = h.readsRecord()
 	if h.files, h.shim, err = downloads(o.PublicURL); err != nil {
 		return nil, err
@@ -602,6 +607,9 @@ func (h *Hub) who(r *http.Request) (*client.Member, error) {
 		defer res.Body.Close()
 		if res.StatusCode == 429 {
 			return nil, refuse(429, "Too many attempts. Wait a little.")
+		}
+		if res.StatusCode >= 500 { // that says nothing about the password, and a page that hears 401 forgets everything
+			return nil, refuse(502, "The mail server is not running.")
 		}
 		var s struct{ Username string }
 		if res.StatusCode != 200 || json.NewDecoder(res.Body).Decode(&s) != nil {
@@ -1325,8 +1333,68 @@ func (h *Hub) isHealthy() bool {
 }
 
 func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") && !isMail(r.URL.Path) {
+		z := &zipping{ResponseWriter: w}
+		defer z.close()
+		w = z
+	}
 	if err := h.handle(w, r); err != nil {
 		h.problem(w, r, err)
+	}
+}
+
+// zipping makes pages and answers a quarter of their size on the way, which counts on a phone with a bad connection.
+type zipping struct {
+	http.ResponseWriter
+	to     *gzip.Writer
+	status int
+	begun  bool
+}
+
+func (z *zipping) WriteHeader(status int) {
+	if !z.begun {
+		z.status = status // it goes out with the first words, when it is certain how they are written
+	}
+}
+
+func (z *zipping) begin(size int) {
+	if z.begun {
+		return
+	}
+	z.begun = true
+	head := z.Header()
+	kind, _, _ := strings.Cut(head.Get("Content-Type"), ";")
+	if (kind == "text/html" || kind == "application/json") && size > 1000 && head.Get("Content-Encoding") == "" {
+		head.Set("Content-Encoding", "gzip")
+		head.Add("Vary", "Accept-Encoding")
+		head.Del("Content-Length")
+		z.to = gzip.NewWriter(z.ResponseWriter)
+	}
+	if z.status != 0 {
+		z.ResponseWriter.WriteHeader(z.status)
+	}
+}
+
+func (z *zipping) Write(p []byte) (int, error) {
+	z.begin(len(p))
+	if z.to != nil {
+		return z.to.Write(p)
+	}
+	return z.ResponseWriter.Write(p)
+}
+
+// FlushError is for what is told little by little, see events.
+func (z *zipping) FlushError() error {
+	z.begin(0)
+	return http.NewResponseController(z.ResponseWriter).Flush()
+}
+
+func (z *zipping) Unwrap() http.ResponseWriter { return z.ResponseWriter }
+
+func (z *zipping) close() {
+	z.begin(0)
+	if z.to != nil {
+		_ = z.to.Close()
 	}
 }
 

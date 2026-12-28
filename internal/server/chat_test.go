@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"hash/fnv"
 	"image"
 	"image/png"
 	"net/http"
@@ -790,6 +791,71 @@ func TestAPageGoesOnAfterTheHubStarted(t *testing.T) {
 	renyi.tab, renyi.last = d.Tab, "0"
 	mail.deliver(wire.Envelope{ID: "n-aaaaaaaa", Kind: wire.Note, From: "alex", To: []string{"renyi"}, Body: "One"})
 	renyi.listen(func(n news) bool { return n.line("n-aaaaaaaa") != nil })
+}
+
+// A page that was kept from the last time gets only what it does not have.
+func TestAPageGoesOnFromWhatWasKept(t *testing.T) {
+	mail, _, hub := harbor(t)
+	say := func(id, from, to string) {
+		mail.deliver(wire.Envelope{ID: id, Kind: wire.Note, From: from, To: []string{to}, Body: "x"})
+	}
+	for i := range 60 {
+		say("n-many"+fmt.Sprintf("%04d", i), "renyi", "alex")
+	}
+	renyi := at(t, hub, "renyi", "/")
+	_, text := renyi.get("/api/chat?id=alex")
+	had := into[news](t, text).Msgs
+	sum := func(l []line) uint32 {
+		h := fnv.New32a()
+		for _, y := range l {
+			_, _ = h.Write([]byte(y.V))
+		}
+		return h.Sum32()
+	}
+	open := func(k kept) (chat, []line) {
+		t.Helper()
+		code, text := renyi.ask("/api/open", map[string]any{"have": map[string]kept{"alex": k}})
+		if code != 200 {
+			t.Fatal(code, text)
+		}
+		n := into[struct{ News news }](t, text).News
+		return *n.chat("alex"), slices.DeleteFunc(n.Msgs, func(y line) bool { return y.C != "alex" })
+	}
+	all := kept{had[0].ID, had[len(had)-1].ID, sum(had)}
+	if c, l := open(all); !c.Joins || !c.Asked || !*c.More || len(l) != 0 {
+		t.Error("nothing is new:", c, len(l))
+	}
+	say("n-aaaaaaaa", "renyi", "alex")
+	if c, l := open(all); !c.Joins || len(l) != 1 || l[0].ID != "n-aaaaaaaa" {
+		t.Error("one is new:", c, len(l))
+	}
+	// Something about what the page has is different now
+	if c, l := open(kept{all.First, all.Last, all.Sum + 1}); !c.Joins || len(l) != len(had)+1 || l[0].ID != all.First {
+		t.Error("all of it again:", c, len(l))
+	}
+	// It has something that is not there, or so little that much would be missing between
+	for _, k := range []kept{{"n-gone0001", all.Last, 1}, {all.First, "n-gone0001", 1}, {}} {
+		if c, l := open(k); c.Joins || c.Asked || len(l) != 1 {
+			t.Error("only the last one:", c, len(l))
+		}
+	}
+	for i := range most {
+		say("n-more"+fmt.Sprintf("%04d", i), "renyi", "alex")
+	}
+	if c, l := open(all); c.Joins || len(l) != 1 {
+		t.Error("too much is new:", c, len(l))
+	}
+	// Where an address leads
+	code, text := renyi.ask("/api/open", map[string]any{"m": "n-many0005"})
+	if d := into[struct {
+		Open struct{ C, M string }
+		News news
+	}](t, text); code != 200 || d.Open.C != "alex" || d.Open.M != "n-many0005" || d.News.line("n-many0005") == nil {
+		t.Error(code, d.Open)
+	}
+	if code, _ := renyi.ask("/api/open", map[string]any{"m": "n-secret01"}); code != 404 {
+		t.Error(code)
+	}
 }
 
 func TestTwoProjectsWithOneName(t *testing.T) {

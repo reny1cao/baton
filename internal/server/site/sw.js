@@ -1,27 +1,39 @@
 // Runs when the page is closed: shows notifications, sends what is answered in one,
-// and has the conversations as they were last when there is no connection.
+// and has the conversations as they were last, so that they are there before the network is.
 const keep = 'baton-@S@', kept = 'baton-kept'
-self.addEventListener('install', (e) => e.waitUntil(caches.open(keep).then((c) => c.addAll(['/offline', '@S@/app.css', '@S@/app.js', '@S@/site.js', '@S@/baton.js', '@S@/icon.svg'])).then(() => self.skipWaiting())))
+self.addEventListener('install', (e) => e.waitUntil(caches.open(keep).then((c) => c.addAll(['/offline', '@S@/app.css', '@S@/app.js', '@S@/site.js', '@S@/baton.js', '@S@/pictures.js', '@S@/icon.svg'])).then(() => self.skipWaiting())))
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys().then((all) => Promise.all(all.filter((k) => k !== keep && k !== kept).map((k) => caches.delete(k)))).then(() => self.clients.claim())))
 self.addEventListener('fetch', (e) => {
   const u = new URL(e.request.url)
-  if (e.request.mode === 'navigate' && e.request.method === 'GET') e.respondWith(page(e, u.pathname))
+  if (e.request.mode === 'navigate' && e.request.method === 'GET') e.respondWith(page(e, u))
+  // Signed out, or in another language: what was kept is not right any more
+  else if (e.request.mode === 'navigate') e.respondWith(caches.open(kept).then((c) => u.pathname === '/out' ? forget() : c.delete('/')).then(() => fetch(e.request)).catch(() => caches.match('/offline')))
   else if (u.origin === location.origin && u.pathname.startsWith('@S@/')) e.respondWith(caches.match(e.request).then((r) => r ?? fetch(e.request)))
   else if (e.request.keepalive) e.respondWith(fetch(e.request)) // left to the browser, it is lost when the page ends just then
 })
-const page = async (e, path) => {
-  const talks = /^\/(c\/.*|m\/[^/]+|team)?$/.test(path)
-  try {
-    const r = await fetch(e.request)
-    // Whoever is not signed in any more leaves nothing here.
-    if (talks && r.headers.get('Baton-App')) { const copy = r.clone(); e.waitUntil(caches.open(kept).then((c) => c.put('/', copy))) } else if (path === '/') e.waitUntil(caches.delete(kept))
-    return r
-  } catch {
-    const r = talks && await (await caches.open(kept)).match('/')
-    if (!r) return caches.match('/offline')
-    const head = new Headers(r.headers); head.delete('Content-Encoding'); head.delete('Content-Length')
-    return new Response((await r.text()).replace('<html ', '<html data-kept '), { headers: head })
+// The pages have the same (baton.js)
+const forget = () => Promise.all([caches.delete(kept), new Promise((yes) => {
+  const r = indexedDB.open('baton-last', 1), all = ['talks', 'pictures']; r.onerror = yes; r.onupgradeneeded = () => all.forEach((x) => r.result.createObjectStore(x))
+  r.onsuccess = () => { const t = r.result.transaction(all, 'readwrite'); all.forEach((x) => t.objectStore(x).clear()); t.oncomplete = t.onabort = () => { r.result.close(); yes() } }
+})])
+const plain = (r) => { const h = new Headers(r.headers); h.delete('Content-Encoding'); h.delete('Content-Length'); return h }
+// What was kept comes first, and the page itself asks what is new since (site.js: renew). Nobody waits for
+// a network that may say nothing for minutes. An address that ends in ?now is asked of the server.
+const page = async (e, u) => {
+  const talks = /^\/(c\/.*|m\/[^/]+|team)?$/.test(u.pathname) && !u.search
+  // An iPhone always opens the app on its Home Screen at the invite it was put there with
+  const r = (talks || u.pathname === '/join' && u.search === '?app') && await Promise.race([caches.match('/', { cacheName: kept }), new Promise((yes) => setTimeout(yes, 1500))])
+  if (r) {
+    // It may be from before an update, and what belongs to it is here only as it is now
+    return new Response((await r.text()).replace('<html ', '<html data-kept ').replace(/\/static\/[0-9a-f]{12}\//g, '@S@/'), { headers: plain(r) })
   }
+  const stop = new AbortController(), slow = setTimeout(() => stop.abort(), 20000)
+  try {
+    const r = await fetch(e.request, { signal: stop.signal })
+    if (r.headers.get('Baton-App')) { const copy = r.clone(); e.waitUntil(copy.text().then(async (x) => (await caches.open(kept)).put('/', new Response(x, { headers: plain(r) }))).catch(() => {})) }
+    else if (u.pathname === '/' && r.ok || r.status === 401) e.waitUntil(forget()) // whoever is not signed in any more leaves nothing here
+    return r
+  } catch { return caches.match('/offline') } finally { clearTimeout(slow) }
 }
 self.addEventListener('push', (e) => {
   const d = e.data.json(), n = d.notification, x = n.data ?? {}

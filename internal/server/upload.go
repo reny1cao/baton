@@ -1,0 +1,236 @@
+package server
+
+import (
+	"errors"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/reny1cao/baton/internal/wire"
+)
+
+// A file on its way to a message that is being written. It comes in pieces, and what
+// arrived of one stays here when the connection breaks, so that it goes on from there.
+// Nobody has to begin a photo again because of a tunnel.
+
+const (
+	largestUpload = 20 << 20
+	keepParts     = 24 * time.Hour
+	partsEach     = 40 // so many of one person may be unfinished
+)
+
+type parts struct {
+	dir string
+
+	mu   sync.Mutex // guards what follows
+	busy map[string]*piece
+	// What came whole. Its sender may not have heard so, and asks once more.
+	done map[string]whole
+}
+
+type whole struct {
+	file wire.File
+	at   time.Time
+}
+
+func newParts(dir string) *parts {
+	return &parts{dir: dir, busy: map[string]*piece{}, done: map[string]whole{}}
+}
+
+var partKey = regexp.MustCompile(`^[a-z0-9]{16,64}$`)
+
+// piece is whoever writes to a file now.
+type piece struct {
+	writing sync.Mutex
+	stop    func() // guarded by parts.mu
+}
+
+// hold is for one piece of a file at a time. When another one comes, the page has given up the one before it,
+// which may still wait for a connection that is gone.
+func (p *parts) hold(name string, stop func()) (release func()) {
+	p.mu.Lock()
+	x := p.busy[name]
+	if x == nil {
+		x = &piece{}
+		p.busy[name] = x
+	}
+	if x.stop != nil {
+		x.stop()
+	}
+	p.mu.Unlock()
+	x.writing.Lock()
+	p.mu.Lock()
+	x.stop = stop
+	p.mu.Unlock()
+	return func() {
+		p.mu.Lock()
+		x.stop = nil
+		p.mu.Unlock()
+		x.writing.Unlock()
+	}
+}
+
+func (p *parts) came(name string) (wire.File, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	w, ok := p.done[name]
+	return w.file, ok
+}
+
+func (p *parts) finish(name string, f wire.File) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for k, w := range p.done {
+		if time.Since(w.at) > keepParts {
+			delete(p.done, k)
+			delete(p.busy, k)
+		}
+	}
+	p.done[name] = whole{f, time.Now()}
+	_ = os.Remove(filepath.Join(p.dir, name))
+}
+
+// room clears away what nobody goes on with, and says whether this person may begin another one.
+func (p *parts) room(user string) bool {
+	all, _ := os.ReadDir(p.dir)
+	n := 0
+	for _, e := range all {
+		if i, err := e.Info(); err == nil && time.Since(i.ModTime()) > keepParts {
+			_ = os.Remove(filepath.Join(p.dir, e.Name()))
+		} else if strings.HasPrefix(e.Name(), partsOf(user)) {
+			n++
+		}
+	}
+	return n < partsEach
+}
+
+func partsOf(user string) string { return sha(user)[:16] + "-" }
+
+// add writes a piece that begins at a place in the file, and says how much of the file there is then.
+// What was here before, or would leave a gap, is not taken.
+func (p *parts) add(name, user string, at int64, from io.Reader) (int64, error) {
+	if err := os.MkdirAll(p.dir, 0o700); err != nil {
+		return 0, err
+	}
+	file := filepath.Join(p.dir, name)
+	i, err := os.Stat(file)
+	if errors.Is(err, os.ErrNotExist) {
+		if at > 0 {
+			return 0, nil
+		}
+		if !p.room(user) {
+			return 0, refuse(429, "Too many attempts. Wait a little.")
+		}
+	} else if err != nil {
+		return 0, err
+	} else if i.Size() != at {
+		return i.Size(), nil
+	}
+	f, err := os.OpenFile(file, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return 0, err
+	}
+	n, err := io.Copy(f, from)
+	return at + n, errors.Join(err, f.Close())
+}
+
+// upload takes a file, or with a key a piece of it, that begins at a place in the whole.
+func (h *Hub) upload(w http.ResponseWriter, r *http.Request) error {
+	auth := r.Header.Get("Authorization")
+	if c, err := r.Cookie(cookieName); err == nil && auth == "" {
+		if h.sameSite.Check(r) != nil {
+			return refuse(403, "This came from another website, so nothing was done.")
+		}
+		auth = "Basic " + login64(c.Value)
+		r.Header.Set("Authorization", auth)
+	}
+	me, err := h.who(r)
+	if err != nil {
+		return err
+	}
+	q := r.URL.Query()
+	c := http.NewResponseController(w)
+	_ = c.SetReadDeadline(time.Now().Add(10 * time.Minute))
+	defer func() { _ = c.SetReadDeadline(time.Time{}) }()
+	body := http.MaxBytesReader(w, r.Body, largestUpload)
+	tooMuch := refuse(413, "The files are over 20 MB together. Share a link instead. Nothing was sent.")
+	if !q.Has("key") { // from a page that was opened before they came in pieces
+		data, err := io.ReadAll(body)
+		if err != nil {
+			return tooMuch
+		}
+		f, err := h.uploaded(r, auth, q, data)
+		if err == nil {
+			answer(w, 200, f)
+		}
+		return err
+	}
+	at, err1 := strconv.ParseInt(q.Get("at"), 10, 64)
+	size, err2 := strconv.ParseInt(q.Get("size"), 10, 64)
+	if err1 != nil || err2 != nil || at < 0 || size < at || !partKey.MatchString(q.Get("key")) {
+		return refuse(400, "That is not the JSON this expects.")
+	}
+	if size > largestUpload {
+		return tooMuch
+	}
+	name := partsOf(me.User) + q.Get("key")
+	defer h.parts.hold(name, func() { _ = c.SetReadDeadline(time.Now()) })()
+	if f, ok := h.parts.came(name); ok {
+		answer(w, 200, f)
+		return nil
+	}
+	have, err := h.parts.add(name, me.User, at, io.LimitReader(body, size-at))
+	if err != nil {
+		if r.Context().Err() != nil || errors.Is(err, io.ErrUnexpectedEOF) {
+			return refuse(400, "That is not the JSON this expects.") // it broke off, and nobody hears this
+		}
+		return err
+	}
+	if have < size {
+		answer(w, 200, map[string]int64{"at": have})
+		return nil
+	}
+	data, err := os.ReadFile(filepath.Join(h.parts.dir, name))
+	if err != nil {
+		return err
+	}
+	f, err := h.uploaded(r, auth, q, data)
+	if err != nil {
+		if no := (*refusal)(nil); errors.As(err, &no) && no.status < 500 {
+			_ = os.Remove(filepath.Join(h.parts.dir, name)) // it must not go out as it is
+		}
+		return err
+	}
+	h.parts.finish(name, *f)
+	answer(w, 200, f)
+	return nil
+}
+
+// uploaded gives a file that is here to the mail server.
+func (h *Hub) uploaded(r *http.Request, auth string, q url.Values, data []byte) (*wire.File, error) {
+	me, err := h.who(r) // it may have taken long, and they may have been removed since
+	if err != nil {
+		return nil, err
+	}
+	b, err := h.visit(me.User, auth, h.clientIP(r))
+	if err != nil {
+		return nil, err
+	}
+	name := path.Base(strings.ReplaceAll(q.Get("name"), "\\", "/"))
+	f, err := b.Upload(r.Context(), name, data)
+	if err = refused(err); err != nil {
+		return nil, plain(err)
+	}
+	if isPicture(name, len(data)) {
+		h.pics.keep(uploadKey(me.User, f.BlobID), data)
+	}
+	return f, nil
+}

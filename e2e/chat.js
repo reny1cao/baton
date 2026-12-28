@@ -212,11 +212,11 @@ run(async () => {
   await until('the page goes on', async () => (await last(lin3).innerText()).includes('重启之后说的'))
   ok('and what was being written is there, with its picture', again < 0 && await lin3.locator('.with .pc').count() === 1 && await lin3.locator('.say textarea').inputValue() === '图在这里')
   await lin3.locator('.send').click(); await until('it can be sent', async () => await last(lin3).locator('.pic img').count() === 1 && await last(lin3).locator('.tk.wait').count() === 0)
-  await lin3.goto(HOST + '/'); await lin3.keyboard.press('Control+k'); await lin3.keyboard.type('海报.png')
+  await lin3.goto(HOST + '/'); await lin3.waitForSelector('.home .row'); await lin3.keyboard.press('Control+k'); await lin3.keyboard.type('海报.png')
   await until('a file is found by its name', async () => (await lin3.locator('.home .row').count()) === 1)
   // Somebody else signs in with the same browser
   const both = await mei2.context().newPage(); await both.goto(HOST + '/demo/as/dana')
-  await mei2.locator('.say textarea').fill('谁写的？').catch(() => {}); await mei2.locator('.send').click().catch(() => {})
+  await mei2.locator('.say textarea').fill('谁写的？', { timeout: 1500 }).catch(() => {}); await mei2.locator('.send').click({ timeout: 1500 }).catch(() => {})
   await until('nothing is said in another’s name', async () => (await mei2.locator('.row[data-id="mei"]').count()) === 1, 8000)
   ok('and it was not', !(await row(alex, 'dana').innerText()).includes('谁写的'))
 
