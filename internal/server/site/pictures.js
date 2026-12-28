@@ -5,7 +5,7 @@
 const Pictures = ({ get, away, icon, t }) => {
   const blank = 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg"/%3E', most = 100 << 20 // so much is kept of them
   const all = new Map(), queue = []
-  let running = 0
+  let running = 0, down = false
   const wait = (n) => Math.min(1000 * 1.7 ** n, 30000)
 
   // ---- What is kept on the device, with a list of what it is, by age
@@ -60,8 +60,8 @@ const Pictures = ({ get, away, icon, t }) => {
   }
   async function load(p) {
     const stop = p.stop = new AbortController()
-    let quiet, more = 0
-    const heard = () => { p.heard = performance.now(); clearTimeout(quiet); quiet = setTimeout(() => stop.abort(), 12000); if (p.state === 'lost' && p.size) tell(p, 'busy') }
+    let quiet, soon, more = 0
+    const heard = () => { p.heard = performance.now(); clearTimeout(quiet); clearTimeout(soon); soon = setTimeout(() => down && tell(p, 'lost'), 4000); quiet = setTimeout(() => stop.abort(), 12000); if (p.state === 'lost' && p.size) tell(p, 'busy') }
     heard()
     try {
       p.parts ??= []; p.size ??= 0
@@ -87,7 +87,7 @@ const Pictures = ({ get, away, icon, t }) => {
       p.tries = (p.tries ?? 0) + 1
       if (p.tries > 1 || navigator.onLine === false) tell(p, 'lost')
       clearTimeout(p.timer); p.timer = setTimeout(again, wait(p.tries), p)
-    } finally { clearTimeout(quiet); p.stop = null }
+    } finally { clearTimeout(quiet); clearTimeout(soon); p.stop = null }
   }
   const again = (p) => {
     clearTimeout(p.timer); p.timer = 0
@@ -115,9 +115,9 @@ const Pictures = ({ get, away, icon, t }) => {
     whole: (id, n, f) => new Promise((yes) => { const p = both(id, n, f)[1]; if (p.blob) return yes(p.blob); (p.then ??= []).push(yes); p.tries = 0; if (p.asked) again(p); else want(p) }),
     has: (id, n, f) => both(id, n, f)[1].blob,
     // There is a connection again
-    hurry() { for (const p of all.values()) if (p.timer) { p.tries = 0; again(p) } else if (p.stop && performance.now() - p.heard > 3000) { p.tries = 0; p.stop.abort() } },
+    hurry() { down = false; for (const p of all.values()) if (p.timer) { p.tries = 0; again(p) } else if (p.stop && performance.now() - p.heard > 3000) { p.tries = 0; p.stop.abort() } },
     // There is none. It goes on trying, and that can be seen.
-    lost() { for (const p of all.values()) if (p.stop && performance.now() - p.heard > 4000) tell(p, 'lost') },
+    lost() { down = true; for (const p of all.values()) if (p.stop && performance.now() - p.heard > 4000) tell(p, 'lost') },
     // What was sent from here is here
     keep: async (id, n, small, full) => { if (small) await lay(`${id}/${n}`, small); if (full) await lay(`${id}/${n}/full`, full) },
     drop: (ids) => listed((s, l) => { for (const k in l) if (ids.includes(k.split('/')[0])) { s.delete(k); delete l[k] } }),

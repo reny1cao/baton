@@ -1060,6 +1060,9 @@ func (h *Hub) chatAPI(r *http.Request, me *client.Member, readBody func(any) err
 			if _, no := h.unsaid.Load(me.User + " " + s.ID); no {
 				return nil, refuse(410, "This was taken back.")
 			}
+			if slices.ContainsFunc(s.Files, func(f wire.File) bool { return f.BlobID == "" }) {
+				return nil, refuse(400, "That is not the JSON this expects.")
+			}
 			for n, f := range s.Files {
 				h.pics.sent(uploadKey(me.User, f.BlobID), pictureKey(me.User, s.ID, n))
 			}

@@ -132,8 +132,17 @@
   const look = () => { soon ||= setTimeout(tell, 150) }
 
   // ---- What was written. It is kept on the device until the hub has it, also when the page is closed.
-  const keep = async (m, more) => { m.kept = !!await store((s) => s.put({ id: m.id, me: at.me, ...more, m: { ...m, made: undefined, files: m.files?.map(({ n, s, pic, raw, up, key, fit }) => ({ n, s, pic, raw, up, key, fit })) } })) || m.kept }
+  // What another window has sent or taken back meanwhile does not come back by this one.
+  const keep = async (m, more) => { m.kept = await store((s) => { const r = s.get(m.id); r.onsuccess = () => { if (r.result || !m.kept || more?.off) s.put({ id: m.id, me: at.me, off: r.result?.off, ...more, m: { ...m, made: undefined, files: m.files?.map(({ n, s, pic, raw, up, key, fit }) => ({ n, s, pic, raw, up, key, fit })) } }) }; return r }) !== null || m.kept }
   const out = [] // what waits to be sent
+  // Another window of this browser may have sent it, or taken it back. Not so on a device that is
+  // full: that keeps nothing, and this window has it alone.
+  const settled = async (m) => {
+    const kept = await store((s) => s.get(m.id)), had = app.msg(m.id)?.wait
+    if (kept === undefined && m.kept) { gone(m); if (had) app.take({ drop: [m.id] }); return true }
+    if (kept?.off && !m.off) { m.off = true; if (had) app.take({ drop: [m.id] }) }
+    return m.off
+  }
   const busy = new Set() // the conversations in which something is on its way
   let wait = 1000, again = 0
   // A file goes in pieces, each about as large as gets through in a second, so that words need not wait
@@ -143,7 +152,7 @@
     if (!f.key) { f.key = host.id().slice(2) + host.id().slice(2); if (out.includes(m)) keep(m) }
     for (let at = 0, bad = 0; ;) {
       for (let n = 0; (words || app.typing) && n < 80; n++) await new Promise((yes) => setTimeout(yes, 100))
-      if (m.off || !out.includes(m)) return
+      if (!out.includes(m) || await settled(m)) return
       const began = performance.now(), size = Math.min(piece, f.raw.size - at)
       const stop = new AbortController(), call = { stop, since: began }, slow = setTimeout(() => stop.abort(), 15000 + size / 8)
       let d
@@ -191,6 +200,8 @@
     for (const [i, f] of m.files.entries()) { const small = await fit(f); if (keeps && f.pic) await pictures.keep(m.id, i, small ?? f.raw, small && f.raw) }
     if (out.includes(m)) await keep(m)
   })()
+  // What a photo is here is not what it will be when it goes out
+  const weighs = (f) => phone && /^image\/(jpe?g|webp)$/.test(f.type) ? Math.min(f.size, 1 << 20) : f.size
   const parcel = (m) => ({ id: m.id, c: m.c, x: m.x, re: m.re, at: m.at, files: m.files?.map((f) => f.up) })
   const gone = (m) => { const i = out.indexOf(m); if (i >= 0) out.splice(i, 1) }
   // One after the other in each conversation. What has a file with it takes long, and words overtake it, unless they are about it.
@@ -201,16 +212,10 @@
     busy.add(lane)
     for (let m; (m = out.find((m) => m.c === c && large === !!m.files?.length && !out.some((x) => x.id === m.re)));) {
       try {
-        const kept = await store((s) => s.get(m.id))
-        // Another page of this browser may have sent it, or taken it back. Not so on a device that is
-        // full: that keeps nothing, and this page has it alone.
-        if (kept === undefined && m.kept) { gone(m); if (app.msg(m.id)?.wait) app.take({ drop: [m.id] }); continue }
-        if (kept?.off) m.off = true
+        if (!await settled(m) && large) { await prepare(m); for (const f of m.files) if (!f.up && !m.off && out.includes(m)) { f.up = await upload(f, m); if (out.includes(m)) await keep(m) } }
+        if (out.includes(m)) await settled(m)
+        if (!out.includes(m)) continue
         if (!m.off) {
-          if (large) { await prepare(m); for (const f of m.files) if (!f.up && !m.off) { f.up = await upload(f, m); if (out.includes(m)) keep(m) } }
-          if (!out.includes(m)) continue
-          if (m.off && !m.tried) { gone(m); store((s) => s.delete(m.id)); continue }
-          m.tried = true
           words++
           const d = await ask('/api/send', parcel(m)).finally(() => { words-- })
           wait = 1000
@@ -245,7 +250,6 @@
     const which = all.map((m) => m.id).join()
     if (left === which) return // it is told twice that the page ends
     left = which; setTimeout(() => { left = '' }, 2000)
-    all.forEach((m) => { m.tried = true })
     fetch('/api/send', { method: 'POST', headers: json, body: JSON.stringify({ all: all.map(parcel) }), keepalive: true }).catch(() => {}); flush()
   }
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') leave() })
@@ -264,7 +268,7 @@
       // What was answered so long ago may not be meant any more. It is there to be sent with a tap.
       const old = rung && Date.now() - m.t > 432e5; fail ||= old
       if (old) keep(m, { fail })
-      if (!fail) out.push(Object.assign(m, { tried: true, off, kept: true }))
+      if (!fail) out.push(Object.assign(m, { off, kept: true }))
       if (off) app.take(m.sent ? { msgs: [{ ...m, gone: true }] } : { drop: [m.id] })
       else { own(m); app.take({ msgs: [{ ...m, wait: fail ? undefined : true, fail }] }) }
     }
@@ -367,7 +371,7 @@
     e.preventDefault(); e.stopPropagation()
     if (to === '/out') return store((s) => s.getAll()).then(async (all) => {
       // Also what was written in another window of this browser
-      const n = all?.filter((x) => x.me === at.me).length ?? app.unsent.length
+      const n = all?.filter((x) => x.me === at.me && !x.off).length ?? app.unsent.length
       if (!confirm(n ? t('Not sent yet: %d. Whoever signs out here loses that. Sign out?', n) : f.dataset.sure)) return
       ended = true
       for (const c of [forget(), store((s) => s.clear())]) await c
@@ -398,7 +402,7 @@
   const say = (...what) => { window.webkit?.messageHandlers?.baton?.postMessage(what); window.chrome?.webview?.postMessage(what) }
   let asked = ''
   const host = {
-    os, me: at.me, t, shell, pictures, lang: at.lang || navigator.language, invites: true,
+    os, me: at.me, t, shell, pictures, weighs, lang: at.lang || navigator.language, invites: true,
     now: () => Date.now() + skew, awake: () => document.visibilityState === 'visible' && (phone || shell || document.hasFocus()),
     id: () => 'n-' + Array.from(crypto.getRandomValues(new Uint8Array(10)), (x) => 'abcdefghijklmnopqrstuvwxyz234567'[x & 31]).join(''),
     hello, push, back: () => { mine = true; history.back() }, hide: () => say('hide'),
@@ -407,8 +411,7 @@
     send: (m) => { own(m); if (!out.some((x) => x.id === m.id)) out.push(m); keep(m).then(() => prepare(m)); flush() },
     drop: (id) => {
       const m = out.find((m) => m.id === id)
-      if (m?.tried) { m.off = true; keep(m, { off: true }); return flush() } // it may have arrived
-      if (m) gone(m)
+      if (m) { m.off = true; keep(m, { off: true }); return flush() } // it may have arrived, or another window is about to send it
       store((s) => s.delete(id))
     },
     unsay: (m) => {

@@ -19,7 +19,7 @@ const forget = () => Promise.all([caches.delete(kept), new Promise((yes) => {
 })])
 // Whoever signs out may have no connection. Then nothing opens here before the hub has heard of it. It may not
 // have been heard that it did, and then it does not know this browser any more.
-const quit = () => fetch('/out', { method: 'POST', headers: { 'Baton-Kept': 'gone' }, redirect: 'manual', signal: AbortSignal.timeout(20000) }).then((r) => (r.type === 'opaqueredirect' || r.status < 500) && caches.delete(out)).catch(() => false)
+const quit = () => fetch('/out', { method: 'POST', headers: { 'Baton-Kept': 'gone' }, redirect: 'manual', signal: AbortSignal.timeout(20000) }).then((r) => (r.type === 'opaqueredirect' || r.status < 500) && caches.delete(out).then(() => true)).catch(() => false)
 const plain = (r) => { const h = new Headers(r.headers); h.delete('Content-Encoding'); h.delete('Content-Length'); return h }
 // What was kept comes first, and the page itself asks what is new since (site.js: renew). Nobody waits for
 // a network that may say nothing for minutes. An address that ends in ?now is asked of the server.

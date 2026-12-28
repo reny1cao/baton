@@ -138,6 +138,33 @@ server.listen(0, () => {
     await far.locator('.low').click(); await until('one tap leads to the end', () => far.evaluate(() => { const s = document.querySelector('.log .scroll'); return s.scrollHeight - s.scrollTop - s.clientHeight < 3 }), 5000)
     await far.waitForTimeout(700); ok('and it stays there', await far.evaluate(() => { const s = document.querySelector('.log .scroll'); return s.scrollHeight - s.scrollTop - s.clientHeight < 3 }) && !await far.locator('.low').isVisible()); await far.close()
 
+    // ---- A notification leads to its message, also where there is much from before it
+    await dana.evaluate(async () => { for (let i = 2; i < 5; i++) await fetch('/api/send', { method: 'POST', body: JSON.stringify({ id: 'n-later0000' + 'abcde'[i] + 'a', c: 'lin', x: '后来的 ' + i }) }) })
+    line.slow = () => 150; const [ring] = await anew(quick, '/m/n-later0000ca'), sees = (id) => ring.evaluate((id) => { const r = document.querySelector(`.log .m[data-id="${id}"]`)?.getBoundingClientRect(); return !!r && r.top > 60 && r.bottom < innerHeight }, id)
+    await until('it is in sight', () => sees('n-later0000ca'), 8000); await ring.waitForTimeout(1500); ok('and stays there', await sees('n-later0000ca'))
+    // Who goes on while older ones come stays where they are
+    line.slow = (q) => q.url.startsWith('/api/chat') ? 900 : 0; const was = await ring.locator('.log .m').count(), rest = () => ring.evaluate(() => { const s = document.querySelector('.log .scroll'); return s.scrollHeight - s.scrollTop - s.clientHeight })
+    await ring.evaluate(() => { document.querySelector('.log .scroll').scrollTop = 200 }); await ring.waitForTimeout(200); await ring.evaluate(() => { const s = document.querySelector('.log .scroll'); s.scrollTop = s.scrollHeight - s.clientHeight - 300 }); const stood = await rest()
+    await until('older ones come', async () => await ring.locator('.log .m').count() > was, 5000); ok('and nobody is thrown back', Math.abs(await rest() - stood) < 3, [await rest(), stood]); await ring.close(); line.slow = () => 0
+
+    // ---- What is taken back while it is on its way never arrives, whichever window sends it, also after it was opened again
+    line.slow = (q) => q.url.startsWith('/api/upload') ? 3000 : 0
+    const many = await dana.locator('.log .m').count()
+    for (const again of [true, false]) {
+      await dana.locator('.log input[type=file]').setInputFiles({ ...file, name: 'nein.jpg' }); await dana.locator('.log textarea').fill('doch nicht'); await dana.locator('.send').click(); await dana.waitForTimeout(500)
+      const id = await last(dana).getAttribute('data-id'), [other] = again ? [null] : await anew(dana.context(), '/c/lin')
+      if (again) await dana.reload(); else await other.waitForTimeout(6500)
+      await dana.waitForSelector(`.log .m[data-id="${id}"]`); await dana.waitForTimeout(800)
+      await dana.evaluate((id) => document.querySelector(`.log .m[data-id="${id}"] .mm`).click(), id); await dana.locator('[data-a=unsay]').first().click(); await dana.waitForTimeout(300); line.slow = () => 0
+      await dana.waitForTimeout(3500); ok('it never arrived' + (again ? ' after a reload' : ' from the other window'), !(await dana.evaluate(() => fetch('/api/chat?id=lin').then((r) => r.json()))).msgs.some((m) => m.id === id), id)
+      ok('and nobody still shows it', !await dana.locator(`.log .m[data-id="${id}"]`).count() && !(await other?.locator(`.log .m[data-id="${id}"]`).count())); await other?.close(); line.slow = (q) => q.url.startsWith('/api/upload') ? 3000 : 0
+    }
+    line.slow = () => 0
+    // As many photos as a phone makes small enough
+    const heavy = { ...file, buffer: Buffer.concat([photo, Buffer.alloc(Math.max(0, 4e6 - photo.length))]) }
+    await dana.locator('.log input[type=file]').setInputFiles([1, 2, 3, 4, 5, 6].map((i) => ({ ...heavy, name: `foto${i}.jpg` }))); await dana.waitForTimeout(400); await dana.locator('.send').click()
+    await until('six photos go into one message', async () => await sent(dana) && (await last(dana).locator('.pic').count()) === 6 && !await dana.locator('.log .bad').count(), 20000)
+
     // ---- Whoever signs out leaves nothing here
     ok('there is something to leave', (await kept(home, 'pictures')).length > 3 && (await kept(home, 'talks')).length === 1)
     home.on('dialog', (d) => d.accept()); await p2.close(); await home.goto(HOST + '/team'); await home.locator('form[action="/out"] button').waitFor(); silent(true); await home.locator('form[action="/out"] button').click()

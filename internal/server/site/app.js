@@ -311,10 +311,10 @@ const Baton = (root, host) => {
   const head = (c) => { const e = $('.log .who'), now = $('.who', make(conversation(c))); if (e.innerHTML !== now.innerHTML) e.innerHTML = now.innerHTML }
   const cur = () => { const p = stack.at(-1); return p?.kind === 'c' ? chats.get(p.arg) : null }
   const scroller = () => stack.at(-1)?.kind === 'c' ? $('.scroll', stack.at(-1).el) : null
-  const bottom = (smooth) => { const s = scroller(); if (smooth) glides(); s?.scrollTo({ top: s.scrollHeight, behavior: smooth ? 'smooth' : 'instant' }) }
-  // While it moves to the end by itself nothing else moves it, and more may come meanwhile
-  let gliding = 0
-  const glides = () => { clearTimeout(gliding); gliding = setTimeout(() => { gliding = 0; if (scroller()) { pin = true; bottom(); see() } }, 200) }, halt = () => { clearTimeout(gliding); gliding = 0 }
+  const bottom = (smooth) => { const s = scroller(); if (smooth) glides(() => { pin = true; bottom() }); s?.scrollTo({ top: s.scrollHeight, behavior: smooth ? 'smooth' : 'instant' }) }
+  // While it moves by itself, to the end or to a message, nothing else moves it. More may come meanwhile, so it lands exactly there
+  let gliding = 0, land = null
+  const glides = (to = land) => { land = to; clearTimeout(gliding); gliding = setTimeout(() => { gliding = 0; if (scroller()) { land(); see() } }, 200) }, halt = () => { clearTimeout(gliding); gliding = 0 }
   // Seen is what was in front of the person, not what was loaded
   function see() {
     const c = cur(), s = scroller(); if (!c || !s || c.waiting) return
@@ -323,7 +323,7 @@ const Baton = (root, host) => {
     if (!gliding && (!pin || s.tall === s.clientHeight)) pin = rest < 30
     s.tall = s.clientHeight; stick(s)
     const low = $('.low'), n = $('.n', low), say = () => { low.hidden = rest < (c.nw.length ? 30 : 160); n.hidden = !c.nw.length; n.textContent = c.named?.length ? '@' : c.nw.length > 99 ? '99+' : c.nw.length }; say()
-    if (!c.nw.length || !host.awake()) return
+    if (!c.nw.length || !host.awake() || gliding && !pin) return // what it flies past is not seen
     const end = s.getBoundingClientRect().bottom - ($('.say').offsetHeight * (os === 'ios')), was = c.nw.length
     // What stands below a picture that is still on its way is about to be pushed out of sight
     const late = all('.pic img[data-wait]:not([width])', s).find((i) => i.getBoundingClientRect().bottom >= s.getBoundingClientRect().top)
@@ -342,12 +342,13 @@ const Baton = (root, host) => {
     if (performance.now() - moved > 1200) return
     s.classList.add('moved', 'scrolling'); clearTimeout(still); still = setTimeout(() => s.classList.remove('scrolling'), 900)
   }
-  async function jump(id) {
+  async function jump(id, at) { // at: at once, for whoever comes from elsewhere
     const c = cur()
     if (!msgs.has(id)) { if (!await reach(c, id) || cur() !== c) return; talk(c) }
     const e = $(`.m[data-id="${CSS.escape(id)}"]`), s = scroller(); if (!e) return
-    pin = false; put = null
-    s.scrollTo({ top: s.scrollTop + e.getBoundingClientRect().top - s.getBoundingClientRect().top - Math.max(90, (s.clientHeight - e.offsetHeight) / 3), behavior: 'smooth' })
+    const way = () => { const e = $(`.m[data-id="${CSS.escape(id)}"]`), s = scroller(); return e && s ? e.getBoundingClientRect().top - s.getBoundingClientRect().top - Math.max(90, (s.clientHeight - e.offsetHeight) / 3) : 0 }, go = () => { scroller().scrollTop += way() }
+    halt(); pin = false; put = at ? go : null
+    if (at || Math.abs(way()) > 3 * s.clientHeight) go(); else { glides(go); s.scrollTo({ top: s.scrollTop + way(), behavior: 'smooth' }) }
     e.classList.remove('look'); void e.offsetWidth; e.classList.add('look')
   }
 
@@ -374,7 +375,7 @@ const Baton = (root, host) => {
     if (!elsewhere) jot(); above()
   }
   function add(files) {
-    const d = draft(), all = [...(d.files ?? []).map((f) => f.s), ...[...files].map((f) => f.size)]
+    const d = draft(), all = [...(d.files ?? []).map((f) => host.weighs?.(f.raw) ?? f.s), ...[...files].map((f) => host.weighs?.(f) ?? f.size)]
     if (all.length > 20) return tip(t('Up to 20 files go into one message.'))
     if (all.reduce((a, b) => a + b, 0) > 20 << 20) return tip(t('Together they are over 20 MB. Send a link instead.'))
     d.files = [...(d.files ?? []), ...[...files].map((f) => { const url = URL.createObjectURL(f), pic = /^image\/(png|jpe?g|gif|webp)$/.test(f.type); return { n: f.name || 'image.png', s: f.size, pic, raw: f, url, local: pic ? url : undefined } })]
@@ -531,7 +532,7 @@ const Baton = (root, host) => {
     mark = c.nw.length > 1 ? c.nw[0] : null; pin = !mark && !o.m
     // Until all of it is there, nothing counts as seen
     c.waiting = away || first && (!log.get(c.id)?.length || c.nw.some((id) => !msgs.has(id))); talk(c, true)
-    const place = () => { const f = $('.fresh'); put = f && !o.m ? () => { const f = $('.fresh'); if (f) begin(f) } : null; if (o.m && msgs.has(o.m)) jump(o.m); else if (f) begin(f); else bottom(); see() }
+    const place = () => { const f = $('.fresh'); put = f && !o.m ? () => { const f = $('.fresh'); if (f) begin(f) } : null; if (o.m && msgs.has(o.m)) jump(o.m, true); else if (f) begin(f); else bottom(); see() }
     place()
     if (!phone) el.focus({ preventScroll: true })
     if (!first && !away) return
@@ -554,8 +555,7 @@ const Baton = (root, host) => {
   })()
   const reach = async (c, id) => { await c.filling; return msgs.has(id) || await fill(c, id) && msgs.has(id) }
   async function older(c) {
-    const s = scroller(), h = s.scrollHeight, y = s.scrollTop
-    if (await fill(c) && cur() === c) { pin = false; put = null; talk(c); s.scrollTop = y + s.scrollHeight - h }
+    if (await fill(c) && cur() === c) { if (!gliding) put = null; talk(c) } // who reads there, or went on meanwhile, stays there
   }
 
   // ---- What comes in. Messages are never taken away by it, only changed.
@@ -569,7 +569,7 @@ const Baton = (root, host) => {
     const touched = new Set([...(d.chats ?? []).map((c) => c.id), ...(changed ? chats.keys() : [])]), fresh = []
     for (const x of d.people ?? []) { const c = chats.get(x.u); if (c) c.h = x.h }
     if (changed) for (const e of all('[data-user]')) e.innerHTML = make(face(people[e.dataset.user] ?? {})).innerHTML
-    for (const id of d.drop ?? []) { const m = msgs.get(id); if (m) { msgs.delete(id); touched.add(m.c); log.set(m.c, log.get(m.c).filter((x) => x !== id)) } }
+    for (const id of d.drop ?? []) { const m = msgs.get(id); if (m) { msgs.delete(id); touched.add(m.c); log.set(m.c, log.get(m.c).filter((x) => x !== id)); for (const x of of(m.c)) if (x.re === id) { delete x.re; delete x.q } } }
     for (const n of d.msgs ?? []) {
       const had = msgs.get(n.id), m = { ...had, ...n }
       if (!chats.has(n.c) || n.old && !had) continue
