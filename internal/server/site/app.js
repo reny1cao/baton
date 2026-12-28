@@ -245,8 +245,10 @@ const Baton = (root, host) => {
     const foot = `<span class="ft ${docs.length || !m.x && !m.h ? 'own' : ''}"><time>${clock(m.t)}</time>${my ? '<span class="tks"></span>' : ''}</span>`
     const side = crowd ? (final ? face(people[m.f] ?? {}) : '<span class="gap"></span>') : ''
     if (m.gone) return `<div class="m gone ${my ? 'me' : ''} ${first ? 'a' : ''} ${final ? 'z' : ''}" data-id="${m.id}">${side}<div class="b">${esc(flat(m))}${m.off ? `<span role="img" aria-label="${t('Not sent yet')}" title="${t('Not sent yet')}">${tick.wait}</span>` : ''}</div></div>`
-    return `<div class="m ${my ? 'me' : ''} ${first ? 'a' : ''} ${final ? 'z' : ''}" data-id="${m.id}">${side}${m.fail ? `<button class="bad" data-a="again" data-id="${m.id}" aria-label="${t('Not sent. Send again')}" title="${t('Not sent. Send again')}">${icon.bad}</button>` : ''}<div class="b ${m.long && !m.wide ? 'long' : ''}"><div class="bd ${docs.length || !m.x && !m.h ? '' : 'run'}">${my ? `<span class="sr">${t('You')}${t(': ')}</span>` : ''}${first && (crowd || m.ai) ? `<span class="nm ${tone(m.f)} cut">${esc(name(m))}</span>` : ''}${re ? quote(re) : ''}${pics.map((f) => `<button class="pic" data-a="pic" data-id="${m.id}" data-i="${m.files.indexOf(f)}" aria-label="${t('See the picture')}">${f.svg ?? `<img src="${esc(f.url)}" alt="${esc(f.n)}" ${f.w ? `width="${f.w}" height="${f.h}"` : ''} loading="lazy">`}</button>`).join('')}${m.kind ? `<span class="kind">${esc(m.kind)}</span>` : ''}${m.x || m.h ? `<div class="x ${m.h ? 'md' : ''}">${words(m)}</div>` : ''}${m.long && !m.wide ? `<button class="more" data-a="unfold" data-id="${m.id}">${t('Read more')}</button>` : ''}${docs.map((f) => file(f, m.files.indexOf(f), m.id)).join('')}${foot}</div></div><button class="mm" data-a="menu" data-id="${m.id}" aria-label="${t('More about this message')}" aria-haspopup="menu">${icon.down}</button></div>`
+    return `<div class="m ${my ? 'me' : ''} ${first ? 'a' : ''} ${final ? 'z' : ''}" data-id="${m.id}">${side}${m.fail ? `<button class="bad" data-a="again" data-id="${m.id}" aria-label="${t('Not sent. Send again')}" title="${t('Not sent. Send again')}">${icon.bad}</button>` : ''}<div class="b ${m.long && !m.wide ? 'long' : ''}"><div class="bd ${docs.length || !m.x && !m.h ? '' : 'run'}">${my ? `<span class="sr">${t('You')}${t(': ')}</span>` : ''}${first && (crowd || m.ai) ? `<span class="nm ${tone(m.f)} cut">${esc(name(m))}</span>` : ''}${re ? quote(re) : ''}${pics.map((f) => `<button class="pic" data-a="pic" data-id="${m.id}" data-i="${m.files.indexOf(f)}" aria-label="${t('See the picture')}">${f.svg ?? `<img data-p="${m.files.indexOf(f)}" alt="${esc(f.n)}" ${f.w ? `width="${f.w}" height="${f.h}"` : ''}>`}</button>`).join('')}${m.kind ? `<span class="kind">${esc(m.kind)}</span>` : ''}${m.x || m.h ? `<div class="x ${m.h ? 'md' : ''}">${words(m)}</div>` : ''}${m.long && !m.wide ? `<button class="more" data-a="unfold" data-id="${m.id}">${t('Read more')}</button>` : ''}${docs.map((f) => file(f, m.files.indexOf(f), m.id)).join('')}${foot}</div></div><button class="mm" data-a="menu" data-id="${m.id}" aria-label="${t('More about this message')}" aria-haspopup="menu">${icon.down}</button></div>`
   }
+  // A picture that is drawn anew is there at once if it was before
+  const pictures = (box) => all('.m img[data-p]', box).forEach((i) => { const id = i.closest('.m').dataset.id, f = msgs.get(id)?.files?.[i.dataset.p]; if (f && i.pic?.f !== f) host.pictures.show(i, id, i.dataset.p, f) })
   function talk(c, still) { // still: the place is not found yet, so nothing counts as seen
     const box = $('.msgs'); if (!box) return
     if (pin && !host.awake() && c.nw.length > 1 && !c.nw.includes(mark)) mark = c.nw[0]
@@ -261,10 +263,19 @@ const Baton = (root, host) => {
     })
     if (l.length && c.shut) days.push(['shut', `<p class="ended">${t('%s is not here any more.', esc(new Intl.ListFormat(host.lang).format(c.left ?? [c.n])))}</p>`])
     if (!l.length) days.push(['none', c.waiting ? ghosts() : `<div class="none">${face(c)}<b>${esc(c.n)}</b><span>${c.shut ? t('%s is not here any more.', esc(c.n)) : c.k === 'group' ? t('%s can see everything here.', esc(names(c))) : t('Only the two of you see what is written here.')}</span></div>`])
-    patch(box, days); snug(box); $('.log .say').hidden = !!c.shut
+    const at = spot()
+    patch(box, days); pictures(box); snug(box); $('.log .say').hidden = !!c.shut
     cut($('.log .net')); if (iphone) head(c) // there the name says it
+    if (gliding) return
+    at?.()
     if (pin) { bottom(); if (early(c)) return }
     if (!still) see()
+  }
+  // What somebody reads stays where it is, whatever comes above it. This gives what puts it back there.
+  function spot() {
+    const s = scroller(); if (!s || pin) return
+    const top = s.getBoundingClientRect().top + roof(), e = all('.m[data-id]', s).find((e) => e.getBoundingClientRect().bottom > top), y = e?.getBoundingClientRect().top
+    return e && (() => { const n = $(`.m[data-id="${CSS.escape(e.dataset.id)}"]`, s), d = n && n.getBoundingClientRect().top - y; if (Math.abs(d) >= 1) s.scrollTop += d })
   }
   // More came at once, or while nobody was looking, than there is room for. The place is then where it begins.
   function early(c) {
@@ -300,19 +311,22 @@ const Baton = (root, host) => {
   const head = (c) => { const e = $('.log .who'), now = $('.who', make(conversation(c))); if (e.innerHTML !== now.innerHTML) e.innerHTML = now.innerHTML }
   const cur = () => { const p = stack.at(-1); return p?.kind === 'c' ? chats.get(p.arg) : null }
   const scroller = () => stack.at(-1)?.kind === 'c' ? $('.scroll', stack.at(-1).el) : null
-  const bottom = (smooth) => { const s = scroller(); s?.scrollTo({ top: s.scrollHeight, behavior: smooth ? 'smooth' : 'instant' }) }
+  const bottom = (smooth) => { const s = scroller(); if (smooth) glides(() => { pin = true; bottom() }); s?.scrollTo({ top: s.scrollHeight, behavior: smooth ? 'smooth' : 'instant' }) }
+  // While it moves by itself, to the end or to a message, nothing else moves it. More may come meanwhile, so it lands exactly there
+  let gliding = 0, land = null
+  const glides = (to = land) => { land = to; clearTimeout(gliding); gliding = setTimeout(() => { gliding = 0; if (scroller()) { land(); see() } }, 200) }, halt = () => { clearTimeout(gliding); gliding = 0 }
   // Seen is what was in front of the person, not what was loaded
   function see() {
     const c = cur(), s = scroller(); if (!c || !s || c.waiting) return
     const rest = s.scrollHeight - s.scrollTop - s.clientHeight
     // The field below has just grown, and nobody scrolled: whoever was at the end goes there again, see grow
-    if (!pin || s.tall === s.clientHeight) pin = rest < 30
+    if (!gliding && (!pin || s.tall === s.clientHeight)) pin = rest < 30
     s.tall = s.clientHeight; stick(s)
     const low = $('.low'), n = $('.n', low), say = () => { low.hidden = rest < (c.nw.length ? 30 : 160); n.hidden = !c.nw.length; n.textContent = c.named?.length ? '@' : c.nw.length > 99 ? '99+' : c.nw.length }; say()
-    if (!c.nw.length || !host.awake()) return
+    if (!c.nw.length || !host.awake() || gliding && !pin) return // what it flies past is not seen
     const end = s.getBoundingClientRect().bottom - ($('.say').offsetHeight * (os === 'ios')), was = c.nw.length
     // What stands below a picture that is still on its way is about to be pushed out of sight
-    const late = all('.pic img:not([width])', s).find((i) => !i.complete && i.getBoundingClientRect().bottom >= s.getBoundingClientRect().top)
+    const late = all('.pic img[data-wait]:not([width])', s).find((i) => i.getBoundingClientRect().bottom >= s.getBoundingClientRect().top)
     const now = c.nw.filter((id) => { const e = $(`.m[data-id="${CSS.escape(id)}"] .b`); return e && e.getBoundingClientRect().top + Math.min(e.offsetHeight, 60) <= end + 1 && !(late && late.compareDocumentPosition(e) & 4) })
     if (!now.length) return
     for (const k of ['nw', 'hits', 'named']) c[k] = (c[k] ?? []).filter((id) => !now.includes(id))
@@ -321,19 +335,20 @@ const Baton = (root, host) => {
   }
   // A date that floats over the messages is only there while they move, as in WhatsApp
   let still = 0, moved = -1e9
-  for (const e of ['wheel', 'touchmove', 'keydown']) root.addEventListener(e, (ev) => { if (!ev.key || /^(Page|Home|End|Arrow)/.test(ev.key) && !ev.target.matches('textarea,input')) { moved = performance.now(); put = null } }, { passive: true })
+  for (const e of ['wheel', 'touchmove', 'keydown']) root.addEventListener(e, (ev) => { if (!ev.key || /^(Page|Home|End|Arrow)/.test(ev.key) && !ev.target.matches('textarea,input')) { moved = performance.now(); put = null; halt() } }, { passive: true })
   function stick(s) {
     const top = s.getBoundingClientRect().top
     all('.day', s).forEach((d) => { const y = d.getBoundingClientRect().top; d.classList.toggle('stuck', d.parentNode.getBoundingClientRect().top + 14 < y - 1 && y - top < 160) })
     if (performance.now() - moved > 1200) return
     s.classList.add('moved', 'scrolling'); clearTimeout(still); still = setTimeout(() => s.classList.remove('scrolling'), 900)
   }
-  async function jump(id) {
+  async function jump(id, at) { // at: at once, for whoever comes from elsewhere
     const c = cur()
-    if (!msgs.has(id)) { if (!await reach(c, id) || cur() !== c) return; talk(c) }
+    if (!msgs.has(id)) { const here = await reach(c, id); if (cur() !== c) return; if (!here) return off && tip(t('Could not reach the server.')); talk(c) }
     const e = $(`.m[data-id="${CSS.escape(id)}"]`), s = scroller(); if (!e) return
-    pin = false; put = null
-    s.scrollTo({ top: s.scrollTop + e.getBoundingClientRect().top - s.getBoundingClientRect().top - Math.max(90, (s.clientHeight - e.offsetHeight) / 3), behavior: 'smooth' })
+    const way = () => { const e = $(`.m[data-id="${CSS.escape(id)}"]`), s = scroller(); return e && s ? e.getBoundingClientRect().top - s.getBoundingClientRect().top - Math.max(90, (s.clientHeight - e.offsetHeight) / 3) : 0 }, go = () => { scroller().scrollTop += way() }
+    halt(); pin = false; put = at ? go : null
+    if (at || Math.abs(way()) > 3 * s.clientHeight) go(); else { glides(go); s.scrollTo({ top: s.scrollTop + way(), behavior: 'smooth' }) }
     e.classList.remove('look'); void e.offsetWidth; e.classList.add('look')
   }
 
@@ -353,17 +368,17 @@ const Baton = (root, host) => {
       (d.files?.length ? `<div class="got">${d.files.map((f, i) => `<div class="${f.pic ? 'pc' : 'fl'}">${f.pic ? `<img src="${f.url}" alt="${esc(f.n)}">` : `${badge(f.n)}<span class="in"><span class="cut">${esc(f.n)}</span><small>${bytes(f.s)}</small></span>`}<button type="button" class="ib" data-a="drop" data-i="${i}" aria-label="${t('Remove')}">${icon.x}</button></div>`).join('')}</div>` : ''), box = $('.with')
     if (box.was !== h) box.innerHTML = box.was = h
   }
-  function typed() {
+  function typed(elsewhere) {
     const el = $('.say textarea'), d = draft()
     d.x = el.value; $('.send').disabled = !d.x.trim() && !d.files?.length
     if (!CSS.supports('field-sizing', 'content')) { el.style.height = 'auto'; el.style.height = el.scrollHeight + 'px' }
-    jot(); above()
+    if (!elsewhere) jot(); above()
   }
   function add(files) {
-    const d = draft(), all = [...(d.files ?? []).map((f) => f.s), ...[...files].map((f) => f.size)]
+    const d = draft(), all = [...(d.files ?? []).map((f) => host.weighs?.(f.raw) ?? f.s), ...[...files].map((f) => host.weighs?.(f) ?? f.size)]
     if (all.length > 20) return tip(t('Up to 20 files go into one message.'))
     if (all.reduce((a, b) => a + b, 0) > 20 << 20) return tip(t('Together they are over 20 MB. Send a link instead.'))
-    d.files = [...(d.files ?? []), ...[...files].map((f) => ({ n: f.name || 'image.png', s: f.size, pic: /^image\/(png|jpe?g|gif|webp)$/.test(f.type), raw: f, url: URL.createObjectURL(f) }))]
+    d.files = [...(d.files ?? []), ...[...files].map((f) => { const url = URL.createObjectURL(f), pic = /^image\/(png|jpe?g|gif|webp)$/.test(f.type); return { n: f.name || 'image.png', s: f.size, pic, raw: f, url, local: pic ? url : undefined } })]
     typed(); $('.say textarea').focus()
   }
   function send(c, x, o = {}) {
@@ -452,10 +467,10 @@ const Baton = (root, host) => {
     install: () => page(t('Put it on the Home Screen'), `<p class="txt">${t('iPhone only lets an app on the Home Screen show notifications.')}</p><ol class="steps">${/Version\/(\d+)/.exec(navigator.userAgent)?.[1] >= 26 ? `<li>${t('Tap ⋯ at the bottom, then “Share”')}</li><li>${t('Tap “View More”, then “Add to Home Screen”')}</li>` : `<li><span>${t('Tap Share in the browser')}</span>${icon.share}</li><li>${t('Choose “Add to Home Screen”')}</li>`}<li>${t('Open Baton from the Home Screen')}</li></ol>`),
     doc: (id, i) => {
       const f = get(id).files[i]
-      host.text(f).then((d) => { const p = there('doc', id); if (p) $('.x', p).outerHTML = d.h ? `<div class="x md">${d.h}</div>` : `<pre class="x">${esc(d.x)}</pre>` }).catch((e) => { if (!there('doc', id)) return; if (e.status) { back(); host.file(f) } else tip(t('Could not reach the server.')) })
+      host.text(f).then((d) => { const p = there('doc', id); if (p) $('.x', p).outerHTML = d.h ? `<div class="x md">${d.h}</div>` : `<pre class="x">${esc(d.x)}</pre>` }).catch((e) => { if (!there('doc', id)) return; if (e.status) { back(); host.file(f, id, i) } else tip(t('Could not reach the server.')) })
       return page(esc(f.n), '<div class="x"></div>').replace('</header>', `<button class="ib glass" data-a="save" data-id="${id}" data-i="${i}" aria-label="${t('Save')}">${icon.save}</button></header>`)
     },
-    pic: (id, i) => { const f = get(id).files[i]; return `<section class="page photo" aria-label="${t('Picture')}"><header class="bar"><button class="ib" data-a="back" aria-label="${t('Back')}">${icon.back}</button><button class="ib" data-a="save" data-id="${id}" data-i="${i}" aria-label="${t('Save')}">${icon.save}</button></header><div class="fit" data-a="back">${f.svg ?? `<img data-a="zoom" src="${esc(f.url)}" alt="${esc(f.n)}">`}</div></section>` },
+    pic: (id, i) => { const f = get(id).files[i]; return `<section class="page photo" aria-label="${t('Picture')}"><header class="bar"><button class="ib" data-a="back" aria-label="${t('Back')}">${icon.back}</button><button class="ib" data-a="save" data-id="${id}" data-i="${i}" aria-label="${t('Save')}">${icon.save}</button></header><div class="fit" data-a="back">${f.svg ?? `<img data-a="zoom" data-p="${i}" alt="${esc(f.n)}">`}</div></section>` },
   }
   const kinds = { invite: 'somebody', add: 'somebody', device: phone ? 'computer' : 'phone' }
   // A link to invite somebody with is made once, however often it is looked at, until it is given to
@@ -491,6 +506,7 @@ const Baton = (root, host) => {
     stack.push({ kind, arg, el }); root.append(el); strip()
     if (!o.still) host.push?.(kind, arg, o.i)
     if (!o.still && !quiet()) { el.classList.add('in'); under?.el.classList.add('away'); el.addEventListener('animationend', (e) => { if (e.target === el) { el.classList.remove('in'); under?.el.classList.remove('away'); cover() } }) } else cover()
+    if (kind === 'pic') { const f = get(arg).files[o.i], i = $('img', el); if (i) { if (f.w) { i.style.setProperty('--w', f.w + 'px'); i.style.setProperty('--r', f.w / f.h) } host.pictures.show(i, arg, o.i, f, true) } }
     if (kind === 'c') enter(chats.get(arg), o)
     else { el.tabIndex = -1; (!phone && $('.line', el) || el).focus({ preventScroll: true }) }
     filled(stack.at(-1))
@@ -516,21 +532,30 @@ const Baton = (root, host) => {
     mark = c.nw.length > 1 ? c.nw[0] : null; pin = !mark && !o.m
     // Until all of it is there, nothing counts as seen
     c.waiting = away || first && (!log.get(c.id)?.length || c.nw.some((id) => !msgs.has(id))); talk(c, true)
-    const place = () => { const f = $('.fresh'); put = f && !o.m ? () => { const f = $('.fresh'); if (f) begin(f) } : null; if (o.m && msgs.has(o.m)) jump(o.m); else if (f) begin(f); else bottom(); see() }
+    const place = () => { const f = $('.fresh'); put = f && !o.m ? () => { const f = $('.fresh'); if (f) begin(f) } : null; if (o.m && msgs.has(o.m)) jump(o.m, true); else if (f) begin(f); else bottom(); see() }
     place()
     if (!phone) el.focus({ preventScroll: true })
     if (!first && !away) return
+    const blank = c.waiting, began = performance.now()
     await (away ? reach(c, o.m) : fill(c)); c.waiting = false
-    if (cur() === c) { talk(c, true); above(); place() }
+    if (cur() !== c) return
+    talk(c, true); above()
+    // Whoever reads already is not taken away from there
+    if (blank || o.m && moved < began) place(); else { put?.(); see() }
   }
   // What is known of a conversation is always its end, without a gap. This gets that, or a part from before it.
   const fill = (c, to) => c.filling ??= (async () => {
-    try { take(await host.older(c.id, c.asked ? of(c.id)[0]?.id : null, to), true); return c.asked = true } catch { return false } finally { c.filling = null }
+    try {
+      const had = c.asked; await host.joined?.()
+      if (c.asked && !had && !to) return true
+      const era = c.era, d = await host.older(c.id, c.asked ? of(c.id)[0]?.id : null, to)
+      if (c.era !== era) return false // what this goes on from is not there any more
+      take(d, true); return c.asked = true
+    } catch { return false } finally { c.filling = null }
   })()
   const reach = async (c, id) => { await c.filling; return msgs.has(id) || await fill(c, id) && msgs.has(id) }
   async function older(c) {
-    const s = scroller(), h = s.scrollHeight, y = s.scrollTop
-    if (await fill(c) && cur() === c) { pin = false; put = null; talk(c); s.scrollTop = y + s.scrollHeight - h }
+    if (await fill(c) && cur() === c) { if (!gliding) put = null; talk(c) } // who reads there, or went on meanwhile, stays there
   }
 
   // ---- What comes in. Messages are never taken away by it, only changed.
@@ -544,7 +569,7 @@ const Baton = (root, host) => {
     const touched = new Set([...(d.chats ?? []).map((c) => c.id), ...(changed ? chats.keys() : [])]), fresh = []
     for (const x of d.people ?? []) { const c = chats.get(x.u); if (c) c.h = x.h }
     if (changed) for (const e of all('[data-user]')) e.innerHTML = make(face(people[e.dataset.user] ?? {})).innerHTML
-    for (const id of d.drop ?? []) { const m = msgs.get(id); if (m) { msgs.delete(id); touched.add(m.c); log.set(m.c, log.get(m.c).filter((x) => x !== id)) } }
+    for (const id of d.drop ?? []) { const m = msgs.get(id); if (m) { msgs.delete(id); touched.add(m.c); log.set(m.c, log.get(m.c).filter((x) => x !== id)); for (const x of of(m.c)) if (x.re === id) { delete x.re; delete x.q } } }
     for (const n of d.msgs ?? []) {
       const had = msgs.get(n.id), m = { ...had, ...n }
       if (!chats.has(n.c) || n.old && !had) continue
@@ -569,24 +594,29 @@ const Baton = (root, host) => {
     if (c && touched.has(c.id)) { above(); head(c); talk(c); fresh.forEach((id) => { const m = msgs.get(id); if (!mine(m)) $(`.m[data-id="${CSS.escape(id)}"]`)?.classList.add('came') }) }
     list()
   }
-  // The hub does not know any more what this page has, and gives it the end of everything once more.
-  // What was written here and is not sent yet stays.
-  async function anew(d) {
-    await Promise.all([...chats.values()].map((c) => c.filling))
+  // The hub does not know any more what this page has, or this is from the last time. It gives the end of
+  // everything once more, or only what is missing. What was written here and is not sent yet stays.
+  function anew(d) {
     for (const c of chats.values()) {
+      const now = d.chats.find((x) => x.id === c.id)
+      if (now?.joins) continue
       const l = log.get(c.id) ?? [], stays = l.filter((id) => msgs.get(id).wait || msgs.get(id).fail)
-      l.forEach((id) => { if (!stays.includes(id)) msgs.delete(id) }); log.set(c.id, stays); c.asked = false
-      if (!d.chats.some((x) => x.id === c.id)) chats.delete(c.id)
+      l.forEach((id) => { if (!stays.includes(id)) msgs.delete(id) }); log.set(c.id, stays); c.asked = c.whole = false; c.era = (c.era ?? 0) + 1
+      if (!now) chats.delete(c.id)
     }
     found.clear()
     if (stack.at(-1).kind === 'c' && !cur()) back()
-    take(d); ready()
+    take(d)
+    const c = cur(); if (c?.more && !c.asked) fill(c).then((ok) => { if (ok && cur() === c) talk(c) })
+    ready()
   }
+  // The same as in the hub (chat.go: joins)
+  const sum = (s) => { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193); return h >>> 0 }
   // Another window of this browser wrote on what was the same here, or sent it
   function drafted(id, was, now) {
     const d = write[id], c = cur(); if (!d || (d.x ?? '') !== (was?.x ?? '')) return
     Object.assign(d, { x: now?.x ?? '', re: now?.re, q: now?.q })
-    if (c?.id === id) { $('.say textarea').value = d.x; typed() }
+    if (c?.id === id) { $('.say textarea').value = d.x; typed(true) } // that window has it down, and may be further by now
     list()
   }
   const tip = (s) => { $('.tip')?.remove(); const e = make(`<div class="tip" role="status">${esc(s)}</div>`); root.append(e); clearTimeout(wrote); wrote = setTimeout(() => e.remove(), 2200) }
@@ -600,7 +630,7 @@ const Baton = (root, host) => {
     zoom: (e, ev) => {
       if (phone && ev.timeStamp - tapped > 350) { tapped = ev.timeStamp; return }
       tapped = 0; const box = e.parentNode, r = e.getBoundingClientRect(), big = box.classList.toggle('big'), x = (ev.clientX - r.left) / r.width, y = (ev.clientY - r.top) / r.height
-      e.style.width = big ? `${Math.max(e.naturalWidth / devicePixelRatio, r.width * 2.5)}px` : ''
+      e.style.width = big ? `${Math.max((e.pic.f.w ?? e.naturalWidth) / devicePixelRatio, r.width * 2.5)}px` : ''
       const n = e.getBoundingClientRect(), b = box.getBoundingClientRect(); if (big) { box.scrollLeft += n.left + x * n.width - (b.left + b.width / 2); box.scrollTop += n.top + y * n.height - (b.top + b.height / 2) }
     },
     low: () => { const to = cur().named?.[0]; if (to) return jump(to); pin = true; mark = null; put = null; bottom(true) },
@@ -617,7 +647,7 @@ const Baton = (root, host) => {
     again: (e) => { const m = msgs.get(e.dataset.id); take({ msgs: [{ ...m, fail: undefined, wait: true }] }); host.send(msgs.get(m.id)) },
     name: (e) => { const el = $('.say textarea'), i = el.selectionStart, head = el.value.slice(0, i).replace(/@[^\s@]*$/, '@' + people[e.dataset.id].n + ' '); el.value = head + el.value.slice(i); el.focus(); el.setSelectionRange(head.length, head.length); typed() },
     attach: () => $('.say input[type=file]').click(), drop: (e) => { draft().files.splice(e.dataset.i, 1); typed() },
-    file: (e) => { const f = get(e.dataset.id).files[e.dataset.i]; if (f.txt) go('doc', e.dataset.id, { i: e.dataset.i }); else host.file(f) }, save: (e) => host.file(get(e.dataset.id).files[e.dataset.i]), pic: (e) => go('pic', e.dataset.id, { i: e.dataset.i }),
+    file: (e) => { const f = get(e.dataset.id).files[e.dataset.i]; if (f.txt) go('doc', e.dataset.id, { i: e.dataset.i }); else act.save(e) }, save: async (e) => { if (e.disabled) return; e.disabled = true; await host.file(get(e.dataset.id).files[e.dataset.i], e.dataset.id, e.dataset.i); e.disabled = false }, pic: (e) => go('pic', e.dataset.id, { i: e.dataset.i }), load: (e) => host.pictures.load($('img', e.parentNode)),
     share: async (e) => { if (await host.share(e.link, phone) !== 'copied') return; const h = e.innerHTML; e.textContent = t('Copied'); setTimeout(() => { e.innerHTML = h }, 1600) },
     made: async (e) => { const p = e.closest('.page'); e.disabled = true; try { const id = await host.project($('.line', p).value.trim(), all('.one input:checked', p).map((x) => x.value)); if (stack.at(-1).el === p) go('c', id) } catch (err) { e.disabled = false; tip(err.message) } },
     added: async (e) => {
@@ -651,10 +681,10 @@ const Baton = (root, host) => {
     root.addEventListener('mousedown', (ev) => { if (ev.target.closest('.home [data-a=clear]')) ev.preventDefault() })
     root.addEventListener('focusin', (ev) => { if (ev.target.type === 'search') seeking() }); root.addEventListener('focusout', (ev) => { if (ev.target.type === 'search' || ev.target.dataset.a === 'clear') setTimeout(seeking, 300) })
   }
-  root.addEventListener('scroll', (ev) => { const s = ev.target; if (s.parentNode === stack[0].el && os === 'ios' && !iphone) $('.top').classList.toggle('slid', s.scrollTop > 34); if (s !== scroller()) return; see(); const c = cur(); if (s.scrollTop < 300 && c.more && c.asked && !c.filling) older(c) }, true)
+  root.addEventListener('scroll', (ev) => { const s = ev.target; if (s.parentNode === stack[0].el && os === 'ios' && !iphone) $('.top').classList.toggle('slid', s.scrollTop > 34); if (s !== scroller()) return; if (gliding) glides(); see(); const c = cur(); if (s.scrollTop < 300 && c.more && c.asked && !c.filling) older(c) }, true)
   // A picture has come that nobody knew the size of. Until somebody moves, a conversation stays where it was opened.
   for (const e of ['load', 'error']) root.addEventListener(e, (ev) => { if (!ev.target.closest?.('.msgs')) return; if (put) put(); else if (pin) bottom(); see() }, true)
-  root.addEventListener('pointerdown', () => { put = null }, true)
+  root.addEventListener('pointerdown', () => { put = null; halt() }, true)
   root.addEventListener('keydown', (ev) => {
     if (ev.isComposing || ev.keyCode === 229) return
     const k = shut && ev.key === 'Tab' ? (ev.shiftKey ? 'ArrowUp' : 'ArrowDown') : ev.key, e = ev.target, box = e.closest('.menu,.rows'), names = $('.up [role=option]')
@@ -705,5 +735,9 @@ const Baton = (root, host) => {
       if (again && c?.more && !c.asked) fill(c).then((ok) => { if (ok && cur() === c) talk(c) })
     }, anew, get place() { const c = cur(); return { c: c?.id ?? '', to: c?.asked ? of(c.id).find((m) => !m.wait && !m.fail)?.id ?? '' : '' } }, get at() { const p = stack.at(-1); return { kind: p.kind, arg: p.arg } }, get unsent() { return [...msgs.values()].filter((m) => m.wait || m.fail) }, msg: (id) => msgs.get(id), has: (id) => chats.has(id),
     // What there is to read when this is opened without a connection
-    get known() { return { people: Object.values(people), chats: [...chats.values()].map(({ filling, waiting, asked, ...c }) => ({ ...c, more: true })), msgs: [...chats.values()].flatMap((c) => of(c.id).slice(c.asked ? -40 : -1)).filter((m) => !m.wait && !m.fail) } } }
+    // Somebody writes, and what they write is about to go out
+    get typing() { return performance.now() - typedAt < 2500 && !!$('.say textarea')?.value },
+    get known() { return { people: Object.values(people), chats: [...chats.values()].map(({ filling, waiting, asked, joins, era, whole, ...c }) => ({ ...c, whole: asked || whole, more: c.more || of(c.id).length > 40 })), msgs: [...chats.values()].flatMap((c) => of(c.id).filter((m) => !m.wait && !m.fail).slice(-40)).map((m) => m.files ? { ...m, files: m.files.map(({ local, ...f }) => f) } : m) } },
+    // And what of it there is, for the hub to say what is missing
+    get have() { return Object.fromEntries([...chats.values()].filter((c) => c.asked || c.whole).map((c) => [c.id, of(c.id).filter((m) => !m.wait && !m.fail)]).filter(([, l]) => l.length).map(([id, l]) => [id, { first: l[0].id, last: l.at(-1).id, sum: sum(l.map((m) => m.v ?? '').join('')) }])) } }
 }

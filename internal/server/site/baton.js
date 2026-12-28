@@ -5,7 +5,7 @@ const $ = (s, at = document) => at.querySelector(s), all = (s, at = document) =>
 const show = (el, on = true) => { if (el) el.hidden = !on }
 const zh = document.documentElement.lang.startsWith('zh')
 const send = async (path, body, method = 'POST', headers = {}) => {
-  const r = await fetch(path, { method, headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+  const r = await fetch(path, { method, headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(30000) })
   const d = await r.json().catch(() => ({}))
   if (!r.ok) throw Object.assign(new Error(d.error || r.statusText), { status: r.status })
   return d
@@ -27,10 +27,25 @@ const put = (sentence, mark, what) => {
 }
 
 // ---- What was written and is not sent yet, kept on the device. null: this browser keeps nothing, as in a private window
-const drawer = new Promise((yes, no) => { const r = indexedDB.open('baton', 1); r.onupgradeneeded = () => r.result.createObjectStore('out', { keyPath: 'id' }); r.onsuccess = () => yes(r.result); r.onerror = () => no(r.error); setTimeout(no, 2000) })
-drawer.catch(() => {})
-// A device that is full says so only at the end of the whole, not when it is asked.
-const store = async (f) => { try { const all = (await drawer).transaction('out', 'readwrite'), r = f(all.objectStore('out')); return await new Promise((yes) => { all.oncomplete = () => yes(r.result); all.onabort = () => yes(null) }) } catch { return null } }
+const base = (name, parts) => {
+  let db
+  const open = () => { const x = new Promise((yes, no) => { const r = indexedDB.open(name, 1); r.onupgradeneeded = () => { for (const p in parts) r.result.createObjectStore(p, parts[p]) }; r.onsuccess = () => { r.result.onclose = () => { db = null }; yes(r.result) }; r.onerror = () => no(r.error); setTimeout(no, 2000) }); x.catch(() => {}); return x }
+  return async (part, f) => {
+    // An iPhone that was asleep may have lost it, and has it when it is opened again
+    for (const last of [false, true]) try {
+      const all = (await (db ??= open())).transaction(part, 'readwrite'), r = f(all.objectStore(part))
+      // A device that is full says so only at the end of the whole, not when it is asked
+      return await new Promise((yes) => { all.oncomplete = () => yes(r.result); all.onabort = () => yes(null) })
+    } catch { db = null; if (last) return null }
+  }
+}
+const drawer = base('baton', { out: { keyPath: 'id' } }), store = (f) => drawer('out', f)
+// And what is there at once the next time: the conversations as they were last, and pictures. Not in the
+// Cache API, which stays locked for long when a page ends while it writes there.
+const shelf = base('baton-last', { talks: undefined, pictures: undefined })
+const within = (ms, p) => Promise.race([p, new Promise((yes) => setTimeout(yes, ms))])
+// Whoever is not signed in here any more leaves no conversation and no picture
+const forget = () => within(2000, Promise.all([shelf('talks', (s) => s.clear()), shelf('pictures', (s) => s.clear()), self.caches?.delete('baton-kept').catch(() => {})]))
 
 async function copy(text, button) {
   try { await navigator.clipboard.writeText(text) } catch {
@@ -71,16 +86,22 @@ if (join) {
   const enter = async (el, name) => {
     const b = $('.btn', el), oops = $('[data-fill=wrong]', el)
     b.disabled = true; show(oops, false)
-    try { location.replace((await send('/in', { token, name })).next) } catch (e) {
+    try { const { next } = await send('/in', { token, name }); await forget(); location.replace(next) } catch (e) {
       b.disabled = false
       if (e.status === 403) return look()
       wrong(oops, e)
     }
   }
+  let wait = 2000, soon = 0
   const look = async () => {
     if (!token) return state('none')
+    clearTimeout(soon)
     let i
-    try { i = await send('/api/look', { token }) } catch (e) { return state(e.status && e.status < 500 ? 'gone' : 'off') }
+    try { i = await send('/api/look', { token }) } catch (e) {
+      if (e.status && e.status < 500) return state('gone')
+      soon = setTimeout(look, wait = Math.min(wait * 1.5, 30000))
+      return state('off')
+    }
     // The app on the Home Screen always starts here. After the first time there is nothing left to do.
     if (location.search === '?app' && i.state !== 'open' && i.here || i.mine) return location.replace('/')
     const el = state(i.state === 'open' && i.own ? 'own' : i.state)
@@ -97,6 +118,7 @@ if (join) {
   })
   $('[data-act=again]').addEventListener('click', look)
   addEventListener('hashchange', () => location.reload())
+  addEventListener('online', () => { if (!$('[data-state=off]').hidden) look() })
   all('form[action="/lang"]').forEach((f) => { f.action += location.hash }) // the invite stays in the address when the language changes
   look()
 }
@@ -175,10 +197,10 @@ const bell = (alerts, after) => {
 
 // ---- When something is down, try again by itself
 if ($('[data-again]')) {
-  const h = $('[data-on]'); if (h && navigator.onLine) h.textContent = h.dataset.on
+  const h = $('[data-down]'); if (h && navigator.onLine) h.textContent = h.dataset.down
   let wait = 3000
   const again = async () => {
-    try { if ((await fetch(location.href, { headers: { Accept: 'text/html' }, cache: 'no-store' })).ok) return location.reload() } catch { /* not yet */ }
+    try { if ((await fetch(location.href, { headers: { Accept: 'text/html' }, cache: 'no-store', signal: AbortSignal.timeout(20000) })).ok) return location.reload() } catch { /* not yet */ }
     setTimeout(again, wait = Math.min(wait * 1.5, 30000))
   }
   setTimeout(again, wait)

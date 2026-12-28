@@ -1,0 +1,10 @@
+{{template "top" .}}
+<div class="sheet">
+<h1>{{t "How good is the line?"}}</h1>
+<p>{{t "Turn off a VPN first. It takes about a minute, and nothing of it is sent anywhere."}}</p>
+<table id="line" data-names="{{t "Baton now"}}|{{t "Singapore"}}|{{t "Hong Kong"}}|{{t "Tokyo"}}"><thead><tr><th>{{t "Place"}}</th><th>{{t "Usually"}}</th><th>{{t "Got stuck"}}</th></tr></thead><tbody></tbody></table>
+<button class="btn" id="begin">{{t "Measure"}}</button>
+<button class="link" id="copy" hidden>{{t "Copy"}}</button>
+</div>
+<script src="{{asset "line.js"}}" defer></script>
+{{template "end" .}}

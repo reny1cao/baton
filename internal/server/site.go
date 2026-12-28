@@ -101,7 +101,7 @@ func newSite() (*site, error) {
 		}
 	}
 	for said := range chinese {
-		if quoted := "'" + strings.ReplaceAll(said, "'", `\'`) + "'"; bytes.Contains(files["app.js"], []byte(quoted)) || bytes.Contains(files["site.js"], []byte(quoted)) {
+		if quoted := "'" + strings.ReplaceAll(said, "'", `\'`) + "'"; bytes.Contains(files["app.js"], []byte(quoted)) || bytes.Contains(files["site.js"], []byte(quoted)) || bytes.Contains(files["pictures.js"], []byte(quoted)) {
 			s.says = append(s.says, said)
 		}
 	}
@@ -323,7 +323,11 @@ func (h *Hub) render(w http.ResponseWriter, status int, name string, v *view) er
 	head.Set("X-Content-Type-Options", "nosniff")
 	head.Set("X-Frame-Options", "DENY")
 	head.Set("X-Robots-Tag", "noindex")
-	head.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; script-src 'self'; font-src 'self'; img-src 'self' blob: data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+	reach := "'self'"
+	if name == "line" { // line.js asks how far these are
+		reach += " https://*.amazonaws.com https://*.aliyuncs.com https://*.myqcloud.com"
+	}
+	head.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; script-src 'self'; font-src 'self'; img-src 'self' blob: data:; connect-src "+reach+"; manifest-src 'self'; worker-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
 	w.WriteHeader(status)
 	_, _ = w.Write(out)
 	return nil
@@ -368,11 +372,15 @@ func (h *Hub) sorry(w http.ResponseWriter, r *http.Request, no *refusal) {
 
 // browser finds the member whose cookie this is.
 func (h *Hub) browser(r *http.Request) (*client.Member, string, error) {
-	c, err := r.Cookie(cookieName)
-	if err != nil {
+	auth := ""
+	if c, err := r.Cookie(cookieName); err == nil {
+		auth = "Basic " + login64(c.Value)
+	} else if r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/m/") {
+		auth = h.passes.auth(r)
+	}
+	if auth == "" {
 		return nil, "", refuse(401, "Not signed in.")
 	}
-	auth := "Basic " + login64(c.Value)
 	as := r.Clone(r.Context())
 	as.Header.Set("Authorization", auth)
 	me, err := h.who(as)
@@ -476,7 +484,7 @@ func (h *Hub) visit(user, auth, ip string) (*client.Baton, error) {
 
 func isPage(p string) bool {
 	switch p {
-	case "/", "/join", "/in", "/out", "/lang", "/start", "/projects", "/arrivals", "/team", "/team/me", "/search", "/events", "/push", "/sw.js", "/app.webmanifest", "/favicon.ico", "/offline":
+	case "/", "/join", "/in", "/out", "/lang", "/start", "/projects", "/arrivals", "/team", "/team/me", "/search", "/events", "/push", "/sw.js", "/app.webmanifest", "/favicon.ico", "/offline", "/line":
 		return true
 	}
 	return strings.HasPrefix(p, "/p/") || strings.HasPrefix(p, "/c/") || strings.HasPrefix(p, "/m/") || strings.HasPrefix(p, "/static/") || strings.HasPrefix(p, "/team/devices/") || strings.HasPrefix(p, "/team/invites/")
@@ -505,6 +513,10 @@ func (h *Hub) page(w http.ResponseWriter, r *http.Request) error {
 		return nil
 	case p == "/offline":
 		return h.render(w, 200, "offline", h.view(r, nil))
+	case p == "/line":
+		v := h.view(r, nil)
+		v.Title = v.say("How good is the line?")
+		return h.render(w, 200, "line", v)
 	}
 	if r.Method != "GET" && r.Method != "HEAD" {
 		// Another site must not act with this person's cookie.
@@ -791,7 +803,10 @@ func (h *Hub) members(w http.ResponseWriter, r *http.Request, route string, v *v
 	case "POST /out":
 		// Ends this browser's access, not only its cookie.
 		http.SetCookie(w, h.cookie("", -time.Second))
-		w.Header().Set("Clear-Site-Data", `"storage"`) // what was written and not sent
+		// What was written and not sent. A worker that asks has done it, and could not finish if it went too (sw.js)
+		if r.Header.Get("Baton-Kept") == "" {
+			w.Header().Set("Clear-Site-Data", `"storage"`)
+		}
 		if id := thisDevice(r); id != "" {
 			if _, err := h.signOut(ctx, me.User, id); err != nil {
 				return err
@@ -864,19 +879,37 @@ func (h *Hub) file(w http.ResponseWriter, r *http.Request, b *client.Baton, boar
 	if m == nil || err != nil || n < 0 || n >= len(m.Files) || board.TakenBack(m.Env.ID) != nil {
 		return refuse(404, "Not found.")
 	}
-	data, err := b.File(r.Context(), m, m.Files[n])
-	if err != nil {
-		return err
-	}
-	h.measure(m.Files[n].BlobID, data)
 	head := w.Header()
-	if kind := picture(data); kind != "" && r.URL.Query().Has("look") {
+	key, q := pictureKey(m.From, m.Env.ID, n), r.URL.Query()
+	show := func(data []byte, kind string) error {
 		head.Set("Content-Type", kind)
 		head.Set("Content-Security-Policy", "sandbox; default-src 'none'")
 		head.Set("X-Content-Type-Options", "nosniff")
 		head.Set("Cache-Control", "private, max-age=3600")
-		_, _ = w.Write(data)
+		h.piece(w, r, data)
 		return nil
+	}
+	if q.Has("small") {
+		if data, kind := h.pics.small(key); kind != "" {
+			return show(data, kind)
+		}
+	}
+	data, err := b.File(r.Context(), m, m.Files[n])
+	if err != nil {
+		return err
+	}
+	kind := picture(data)
+	if kind != "" && isPicture(m.Files[n].Name, len(data)) {
+		h.pics.keep(key, data)
+	}
+	if kind != "" && q.Has("small") {
+		if small, as := h.pics.small(key); as != "" {
+			data, kind = small, as
+		}
+		return show(data, kind)
+	}
+	if kind != "" && q.Has("look") {
+		return show(data, kind)
 	}
 	if r.URL.Query().Has("text") {
 		if !readable(m.Files[n]) || !utf8.Valid(data) {
@@ -896,8 +929,14 @@ func (h *Hub) file(w http.ResponseWriter, r *http.Request, b *client.Baton, boar
 	head.Set("Content-Security-Policy", "sandbox")
 	head.Set("X-Content-Type-Options", "nosniff")
 	head.Set("Cache-Control", "private, no-store")
-	_, _ = w.Write(data)
+	h.piece(w, r, data)
 	return nil
+}
+
+// piece sends a file, or what a page still lacks of it after its connection broke.
+func (h *Hub) piece(w http.ResponseWriter, r *http.Request, data []byte) {
+	w.Header().Set("ETag", `"`+sha(string(data))[:32]+`"`)
+	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(data))
 }
 
 // table is a file with values in rows as people read it, or "" when it is none.
