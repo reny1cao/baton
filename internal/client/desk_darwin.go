@@ -227,7 +227,15 @@ func (d *desk) build(app objc.ID) error {
 	send(config, "setWebsiteDataStore:", store)
 	send(config, "setApplicationNameForUserAgent:", ns("BatonDesk"))
 	send(send(config, "userContentController"), "addScriptMessageHandler:name:", d.me, ns("baton"))
-	d.web = send(send(class("WKWebView"), "alloc"), "initWithFrame:configuration:", rect{Size: size{deskWidth, deskHeight}}, config)
+	// The page's window hangs from the menu bar and so lies higher than others. An input method
+	// puts its list of words behind it unless the view says how high that is.
+	view, err := objc.RegisterClass("BatonPage", objc.GetClass("WKWebView"), nil, nil, []objc.MethodDef{
+		on("windowLevel", func(me objc.ID, _ objc.SEL) int { return int(send(send(me, "window"), "level")) }),
+	})
+	if err != nil {
+		return err
+	}
+	d.web = send(send(objc.ID(view), "alloc"), "initWithFrame:configuration:", rect{Size: size{deskWidth, deskHeight}}, config)
 	send(d.web, "setNavigationDelegate:", d.me)
 	send(d.web, "setUIDelegate:", d.me)
 	send(d.web, "setValue:forKey:", send(class("NSNumber"), "numberWithBool:", false), ns("drawsBackground")) // no white flash at night

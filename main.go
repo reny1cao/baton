@@ -22,7 +22,7 @@ import (
 )
 
 // version is set when a release is built.
-var version = "0.4.0"
+var version = "0.4.1"
 
 const help = `Baton %s. You, the people you work with, and everybody's AI hand each other work.
 
