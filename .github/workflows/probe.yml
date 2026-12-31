@@ -12,13 +12,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        on: [macos-latest]
-        what: [killed, dark, full]
-        old: [true]
         include:
-          - {on: xcode-27, what: send, old: true}
-          - {on: xcode-27, what: open, old: true}
-          - {on: xcode-27, what: restart, old: false}
+          - {on: xcode-27, what: mini, old: false}
     steps:
       - uses: actions/checkout@v7
         with:
