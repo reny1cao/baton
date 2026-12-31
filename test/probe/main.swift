@@ -65,6 +65,19 @@ case "switch": // another app comes to the front while the window is open
   field(); look("field"); words("pinyin")
 case "open": // asked for from a terminal, or by a notification
   if panel() != nil { toggle() }; textEdit(); run(["/tmp/baton", "open"]); wait(2); look("opened"); row(); look("row"); field(); look("field"); words("pinyin")
+case "killed": // the part of WebKit that draws the page is started anew
+  if panel() == nil { toggle() }; row(); field(); toggle(); run(["/usr/bin/pkill", "-9", "-f", "com.apple.WebKit.WebContent"]); wait(2)
+  toggle(); wait(2); look("closed-killed"); row(); look("row"); field(); words("pinyin")
+  run(["/usr/bin/pkill", "-9", "-f", "com.apple.WebKit.WebContent"]); wait(1); toggle(); toggle(); wait(2); row(); look("open-killed"); field(); words("pinyin-again")
+case "dark": // a dark menu bar over a light system, then a colour of one's own
+  run(["/usr/bin/defaults", "write", "-g", "AppleAccentColor", "-int", "4"]); run(["/usr/bin/defaults", "write", "com.apple.universalaccess", "reduceTransparency", "-bool", "false"])
+  run(["/usr/bin/osascript", "-e", "tell application \"System Events\" to set picture of every desktop to \"/System/Library/Desktop Pictures/Solid Colors/Black.png\""]); wait(2)
+  run(["/bin/launchctl", "kickstart", "-k", "gui/\(getuid())/io.github.reny1cao.baton"]); wait(8)
+  toggle(); row(); look("row"); words("pinyin")
+case "full": // over an app in full screen
+  if panel() != nil { toggle() }; textEdit()
+  run(["/usr/bin/osascript", "-e", "tell application \"System Events\" to keystroke \"f\" using {command down, control down}"]); wait(3)
+  run(["/tmp/baton", "open"]); wait(3); look("opened"); row(); look("row"); field(); words("pinyin")
 default: break
 }
 list("end")

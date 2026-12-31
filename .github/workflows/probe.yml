@@ -7,16 +7,26 @@ permissions:
   contents: read
 jobs:
   mac:
-    runs-on: macos-latest
+    runs-on: ${{ matrix.on }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        what: [restart, send, file, switch, open]
+        on: [macos-latest]
+        what: [killed, dark, full]
+        old: [true]
+        include:
+          - {on: xcode-27, what: send, old: true}
+          - {on: xcode-27, what: open, old: true}
+          - {on: xcode-27, what: restart, old: false}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+        with:
+          fetch-depth: 0
+      - if: matrix.old
+        run: git checkout origin/main -- internal
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
