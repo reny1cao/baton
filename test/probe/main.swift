@@ -38,18 +38,33 @@ func input(_ id: String) {
 func field() { if let w = panel() { click(CGPoint(x: w.minX + 200, y: w.maxY - 35)); wait(0.6) } }
 func toggle() { if let m = mark() { click(m); wait(1.5) } }
 list("start")
-say("WKWebView has windowLevel: \(WKWebView.instancesRespond(to: Selector(("windowLevel"))))")
+let group = CommandLine.arguments[1]
 let pinyin = [3, 0, 3, 2] as [CGKeyCode]
 func type(_ t: [CGKeyCode]) { for c in t { key(c) }; wait(1) }
-input("com.apple.inputmethod.SCIM"); input("com.apple.inputmethod.SCIM.ITABC")
-if panel() == nil { toggle() }
-if let w = panel() { click(CGPoint(x: w.minX + 200, y: w.minY + 150)); wait(1.5) }
-type(pinyin); look("pinyin"); key(49); wait(0.6); look("chosen")
-toggle(); toggle(); look("reopened")
-field(); type(pinyin); look("reopened-pinyin"); key(49); wait(0.4); toggle()
-NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/TextEdit.app")); wait(4)
+func run(_ a: [String]) { let p = Process(); p.executableURL = URL(fileURLWithPath: a[0]); p.arguments = Array(a.dropFirst()); try! p.run(); p.waitUntilExit() }
 func edit() { if let t = windows().first(where: { $0.1 == 0 && $0.2.width > 300 && $0.2.height > 300 && !["Wallpaper", "Finder", "WindowManager"].contains($0.0) }) { click(CGPoint(x: t.2.midX - 150, y: t.2.midY)); wait(0.6) } }
-edit(); type(pinyin); key(49)
-toggle(); look("over-textedit"); field(); look("over-textedit-clicked")
-type(pinyin); look("over-textedit-pinyin"); key(49)
-edit(); say("closed by click away: \(panel() == nil)"); toggle(); look("again"); type(pinyin); look("again-pinyin")
+func textEdit() { NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/TextEdit.app")); wait(4); edit() }
+func row() { if let w = panel() { click(CGPoint(x: w.minX + 200, y: w.minY + 150)); wait(1.5) } }
+func words(_ t: String) { type(pinyin); look(t); key(49); wait(0.5) }
+input("com.apple.inputmethod.SCIM"); input("com.apple.inputmethod.SCIM.ITABC")
+switch group {
+case "restart": // opened for the first time long after it started
+  if panel() != nil { toggle() }
+  run(["/bin/launchctl", "kickstart", "-k", "gui/\(getuid())/io.github.reny1cao.baton"]); wait(8)
+  textEdit(); say("shown by itself: \(panel() != nil)"); toggle(); row(); look("row"); field(); look("field"); words("pinyin")
+case "send":
+  if panel() == nil { toggle() }; row(); words("pinyin"); key(36); wait(1.5); look("sent"); words("pinyin-after"); field(); look("field")
+case "file":
+  if panel() == nil { toggle() }; row()
+  if let w = panel() { click(CGPoint(x: w.minX + 36, y: w.maxY - 35)); wait(3) }; look("panel")
+  run(["/usr/bin/osascript", "-e", "tell application \"System Events\" to keystroke \"g\" using {command down, shift down}", "-e", "delay 1", "-e", "tell application \"System Events\" to keystroke \"/tmp/a.png\"", "-e", "delay 1", "-e", "tell application \"System Events\" to key code 36", "-e", "delay 1.5", "-e", "tell application \"System Events\" to key code 36"]); wait(2.5)
+  look("chosen"); field(); look("chosen-field"); words("pinyin"); key(36); wait(2); look("sent"); field(); words("pinyin-after")
+case "switch": // another app comes to the front while the window is open
+  if panel() == nil { toggle() }; row(); look("row")
+  NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/TextEdit.app")); wait(4); look("other-app")
+  field(); look("field"); words("pinyin")
+case "open": // asked for from a terminal, or by a notification
+  if panel() != nil { toggle() }; textEdit(); run(["/tmp/baton", "open"]); wait(2); look("opened"); row(); look("row"); field(); look("field"); words("pinyin")
+default: break
+}
+list("end")
