@@ -1,5 +1,6 @@
 import AppKit
 import Carbon
+import WebKit
 // Finds out what a person sees of the cursor and of the input method in Baton's window.
 let out = "/tmp/probe/"
 func wait(_ s: Double) { RunLoop.current.run(until: Date().addingTimeInterval(s)) }
@@ -37,21 +38,18 @@ func input(_ id: String) {
 func field() { if let w = panel() { click(CGPoint(x: w.minX + 200, y: w.maxY - 35)); wait(0.6) } }
 func toggle() { if let m = mark() { click(m); wait(1.5) } }
 list("start")
-let caret = CGPoint(x: 300, y: 600)
+say("WKWebView has windowLevel: \(WKWebView.instancesRespond(to: Selector(("windowLevel"))))")
 let pinyin = [3, 0, 3, 2] as [CGKeyCode]
 func type(_ t: [CGKeyCode]) { for c in t { key(c) }; wait(1) }
+input("com.apple.inputmethod.SCIM"); input("com.apple.inputmethod.SCIM.ITABC")
 if panel() == nil { toggle() }
 if let w = panel() { click(CGPoint(x: w.minX + 200, y: w.minY + 150)); wait(1.5) }
-look("conversation")
-input("com.apple.inputmethod.SCIM.ITABC")
 type(pinyin); look("pinyin"); key(49); wait(0.6); look("chosen")
-toggle(); say("closed: \(panel() == nil)"); toggle(); look("reopened")
-field(); look("reopened-clicked")
-type(pinyin); look("reopened-pinyin"); key(53); wait(0.4)
-click(caret); wait(1); say("closed by click away: \(panel() == nil)"); toggle(); look("after-away")
-field(); look("after-away-clicked")
-click(caret); wait(1)
+toggle(); toggle(); look("reopened")
+field(); type(pinyin); look("reopened-pinyin"); key(49); wait(0.4); toggle()
 NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/TextEdit.app")); wait(4)
-if let t = windows().first(where: { $0.1 == 0 && $0.2.width > 300 && $0.2.height > 300 && $0.0 != "Wallpaper" }) { click(CGPoint(x: t.2.midX - 100, y: t.2.midY)); wait(0.5) }
+func edit() { if let t = windows().first(where: { $0.1 == 0 && $0.2.width > 300 && $0.2.height > 300 && !["Wallpaper", "Finder", "WindowManager"].contains($0.0) }) { click(CGPoint(x: t.2.midX - 150, y: t.2.midY)); wait(0.6) } }
+edit(); type(pinyin); key(49)
 toggle(); look("over-textedit"); field(); look("over-textedit-clicked")
-type(pinyin); look("over-textedit-pinyin")
+type(pinyin); look("over-textedit-pinyin"); key(49)
+edit(); say("closed by click away: \(panel() == nil)"); toggle(); look("again"); type(pinyin); look("again-pinyin")

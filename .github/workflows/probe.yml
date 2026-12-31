@@ -9,8 +9,16 @@ jobs:
   mac:
     runs-on: macos-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        what: [before, after]
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - if: matrix.what == 'before'
+        run: git checkout origin/main -- internal
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
@@ -18,5 +26,5 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: probe
+          name: ${{ matrix.what }}
           path: /tmp/probe
