@@ -23,8 +23,6 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-        with:
-          fetch-depth: 0
       - if: matrix.old
         run: git checkout origin/main -- internal
       - uses: actions/setup-go@v7
