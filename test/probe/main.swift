@@ -20,7 +20,7 @@ func shot(_ n: String, _ r: CGRect? = nil) {
   try! p.run(); p.waitUntilExit()
 }
 func panel() -> CGRect? { windows().first { $0.0 == "Baton" && $0.2.height > 300 }?.2 }
-func mark() -> CGPoint? { windows().first { $0.0 == "Baton" && $0.2.height < 60 }.map { CGPoint(x: $0.2.midX, y: $0.2.midY) } }
+func mark() -> CGPoint? { windows().filter { $0.1 == 25 && $0.2.minY == 0 && $0.2.height < 60 }.map { CGPoint(x: $0.2.midX, y: $0.2.midY) }.min { $0.x < $1.x } }
 var n = 0
 func look(_ t: String) {
   n += 1; let k = String(format: "%02d-", n) + t
@@ -35,22 +35,23 @@ func input(_ id: String) {
   wait(1)
 }
 func field() { if let w = panel() { click(CGPoint(x: w.minX + 200, y: w.maxY - 35)); wait(0.6) } }
-func toggle() { if let m = markAt { click(m); wait(1.5) } }
+func toggle() { if let m = mark() { click(m); wait(1.5) } }
 list("start")
-var markAt = mark(); say("mark \(String(describing: markAt)) panel \(String(describing: panel()))")
+let caret = CGPoint(x: 300, y: 600)
+let pinyin = [3, 0, 3, 2] as [CGKeyCode]
+func type(_ t: [CGKeyCode]) { for c in t { key(c) }; wait(1) }
 if panel() == nil { toggle() }
-look("list")
 if let w = panel() { click(CGPoint(x: w.minX + 200, y: w.minY + 150)); wait(1.5) }
 look("conversation")
-field(); look("clicked")
-for c in [0, 11, 8] as [CGKeyCode] { key(c) }; wait(0.3); look("typed-abc")
+input("com.apple.inputmethod.SCIM.ITABC")
+type(pinyin); look("pinyin"); key(49); wait(0.6); look("chosen")
 toggle(); say("closed: \(panel() == nil)"); toggle(); look("reopened")
 field(); look("reopened-clicked")
-click(CGPoint(x: 300, y: 500)); wait(1); say("closed by click away: \(panel() == nil)"); toggle(); look("again")
-input("com.apple.inputmethod.SCIM"); input("com.apple.inputmethod.SCIM.ITABC")
-field()
-for c in [3, 0, 3, 2] as [CGKeyCode] { key(c) }; wait(1); look("pinyin")
-key(49); wait(0.6); look("chosen")
-NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/TextEdit.app")); wait(5)
-if panel() == nil { toggle() }; look("over-textedit"); field(); look("over-textedit-clicked")
-for c in [3, 0, 3, 2] as [CGKeyCode] { key(c) }; wait(1); look("over-textedit-pinyin")
+type(pinyin); look("reopened-pinyin"); key(53); wait(0.4)
+click(caret); wait(1); say("closed by click away: \(panel() == nil)"); toggle(); look("after-away")
+field(); look("after-away-clicked")
+click(caret); wait(1)
+NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/TextEdit.app")); wait(4)
+if let t = windows().first(where: { $0.1 == 0 && $0.2.width > 300 && $0.2.height > 300 && $0.0 != "Wallpaper" }) { click(CGPoint(x: t.2.midX - 100, y: t.2.midY)); wait(0.5) }
+toggle(); look("over-textedit"); field(); look("over-textedit-clicked")
+type(pinyin); look("over-textedit-pinyin")
